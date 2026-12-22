@@ -506,7 +506,7 @@ export class Picture {
         const occlusion = aoNode.getTextureNode() as unknown as { r: { mul: (v: unknown) => { add: (v: unknown) => unknown } } }
         picture = mul(asNode(picture), asNode(occlusion.r.mul(0.4).add(0.6)))
       }
-    } else if (this.quality === 'high' && depth) {
+    } else if (this.quality !== 'low' && depth && this.webgpu) {
       const aoNode = new GTAONode(depth, null as never, this.camera)
       aoNode.resolutionScale = 0.5
       aoNode.samples.value = 8

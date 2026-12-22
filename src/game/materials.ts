@@ -17,12 +17,15 @@ import { canopySway, sunDirShade, swayFromHeight, swayFromTip } from './wind.ts'
 export function townLeafMaterial(): MeshStandardNodeMaterial {
   const mat = new MeshStandardNodeMaterial({
     color: 0xffffff,
-    roughness: 0.95,
+    map: leafCardTexture(),
+    alphaTest: 0.42,
+    roughness: 0.88,
     metalness: 0,
-    emissive: 0x000000,
-    emissiveIntensity: 0,
+    emissive: 0x6d8a3c,
+    emissiveIntensity: 0.45,
     flatShading: false,
     vertexColors: true,
+    side: DoubleSide,
   })
   mat.transparent = true
   mat.opacityNode = attribute('fade', 'float')
@@ -37,12 +40,47 @@ export function townLeafMaterial(): MeshStandardNodeMaterial {
 export function solidCanopyMaterial(): MeshStandardNodeMaterial {
   const mat = new MeshStandardNodeMaterial({
     color: 0xffffff,
-    roughness: 0.95,
+    map: leafCardTexture(),
+    alphaTest: 0.42,
+    roughness: 0.92,
     metalness: 0,
     vertexColors: true,
+    side: DoubleSide,
   })
+  mat.transparent = true
   mat.positionNode = canopySway()
   return mat
+}
+
+let leafCard: CanvasTexture | null = null
+
+/** Soft leaf spray with a cut-out edge. Shared by every crown card. */
+export function leafCardTexture(): CanvasTexture {
+  if (leafCard) return leafCard
+  leafCard = canvasTex((g, s) => {
+    g.clearRect(0, 0, s, s)
+    for (let i = 0; i < 46; i++) {
+      const x = s * (0.18 + ((i * 47) % 100) / 160)
+      const y = s * (0.12 + ((i * 29) % 100) / 140)
+      const rx = s * (0.07 + (i % 5) * 0.012)
+      const ry = s * (0.05 + (i % 4) * 0.01)
+      g.fillStyle = i % 3 === 0 ? '#8eaa55' : i % 3 === 1 ? '#6f8f42' : '#b7c96a'
+      g.beginPath()
+      g.ellipse(x, y, rx, ry, (i % 7) * 0.4, 0, Math.PI * 2)
+      g.fill()
+    }
+    g.globalCompositeOperation = 'destination-in'
+    const mask = g.createRadialGradient(s * 0.5, s * 0.52, s * 0.08, s * 0.5, s * 0.5, s * 0.48)
+    mask.addColorStop(0, '#fff')
+    mask.addColorStop(0.72, '#fff')
+    mask.addColorStop(1, 'rgba(255,255,255,0)')
+    g.fillStyle = mask
+    g.fillRect(0, 0, s, s)
+    g.globalCompositeOperation = 'source-over'
+  }, 256)
+  leafCard.wrapS = ClampToEdgeWrapping
+  leafCard.wrapT = ClampToEdgeWrapping
+  return leafCard
 }
 
 /** Bark. Instance color picks oak brown or the mottled plane trunk. */
@@ -185,7 +223,41 @@ export function createTextures() {
   waterNormals.colorSpace = LinearSRGBColorSpace
   waterNormals.wrapS = RepeatWrapping
   waterNormals.wrapT = RepeatWrapping
-  return { wall, store, windows: windowsEmissive, soft, oak, waterNormals }
+  const asphalt = canvasTex((g, s) => {
+    g.fillStyle = '#6a6864'
+    g.fillRect(0, 0, s, s)
+    for (let i = 0; i < 900; i++) {
+      const n = (i * 17) % 40
+      g.fillStyle = `rgba(${70 + n},${68 + n},${64 + n},0.35)`
+      g.fillRect((i * 37) % s, (i * 53) % s, 2, 2)
+    }
+    g.strokeStyle = 'rgba(40,38,36,0.18)'
+    for (let y = 12; y < s; y += 28) {
+      g.beginPath()
+      g.moveTo(0, y)
+      g.lineTo(s, y + 6)
+      g.stroke()
+    }
+  })
+  const sidewalk = canvasTex((g, s) => {
+    g.fillStyle = '#d5cfc3'
+    g.fillRect(0, 0, s, s)
+    g.strokeStyle = 'rgba(120,112,100,0.35)'
+    g.lineWidth = 2
+    for (let x = 0; x <= s; x += 64) {
+      g.beginPath()
+      g.moveTo(x, 0)
+      g.lineTo(x, s)
+      g.stroke()
+    }
+    for (let y = 0; y <= s; y += 64) {
+      g.beginPath()
+      g.moveTo(0, y)
+      g.lineTo(s, y)
+      g.stroke()
+    }
+  })
+  return { wall, store, windows: windowsEmissive, soft, oak, waterNormals, asphalt, sidewalk }
 }
 
 export type Textures = ReturnType<typeof createTextures>

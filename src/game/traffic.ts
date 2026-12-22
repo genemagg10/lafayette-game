@@ -133,11 +133,15 @@ function person(color: number): THREE.Group {
   const g = new THREE.Group()
   const cloth = new THREE.MeshStandardMaterial({ color, roughness: 0.7 })
   const skin = new THREE.MeshStandardMaterial({ color: 0xe0b394, roughness: 0.65 })
-  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.45, 2, 6), cloth)
-  body.position.y = 0.85
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 8), skin)
-  head.position.y = 1.32
-  g.add(body, head)
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.42, 3, 8), cloth)
+  body.position.y = 0.92
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 8), skin)
+  head.position.y = 1.38
+  const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.05, 0.28, 2, 6), new THREE.MeshStandardMaterial({ color: 0x3d4654, roughness: 0.7 }))
+  leg.position.set(-0.07, 0.28, 0)
+  const leg2 = leg.clone()
+  leg2.position.x = 0.07
+  g.add(body, head, leg, leg2)
   return g
 }
 
@@ -160,7 +164,17 @@ function makeCar(color: number): {
     new THREE.MeshStandardMaterial({ color: 0x243038, roughness: 0.3 }),
   )
   cabin.position.set(0, 1.15, -0.1)
-  body.add(shell, cabin)
+  const lamp = new THREE.MeshStandardMaterial({ color: 0xfff4d2, emissive: 0xffe2a0, emissiveIntensity: 0.8, roughness: 0.3 })
+  const tail = new THREE.MeshStandardMaterial({ color: 0x6a1c18, emissive: 0xc4332a, emissiveIntensity: 0.7, roughness: 0.4 })
+  const headL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.1, 0.08), lamp)
+  headL.position.set(-0.55, 0.62, -1.92)
+  const headR = headL.clone()
+  headR.position.x = 0.55
+  const tailL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.1, 0.06), tail)
+  tailL.position.set(-0.55, 0.62, 1.92)
+  const tailR = tailL.clone()
+  tailR.position.x = 0.55
+  body.add(shell, cabin, headL, headR, tailL, tailR)
   const front: THREE.Object3D[] = []
   const wheels: THREE.Object3D[] = []
   const addWheel = (x: number, z: number, steered: boolean) => {

@@ -120,7 +120,7 @@ export class World {
     this.waterLevel = height.waterLevel
     scene.add(this.root)
 
-    this.roadMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0.02, vertexColors: true })
+    this.roadMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: textures.asphalt, roughness: 0.86, metalness: 0.04, vertexColors: true })
     this.windowMat = new THREE.MeshStandardMaterial({
       map: textures.wall,
       emissiveMap: textures.windows,
@@ -165,7 +165,7 @@ export class World {
       polygonOffsetFactor: -4,
       polygonOffsetUnits: -4,
     })
-    this.walkMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, vertexColors: true })
+    this.walkMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: textures.sidewalk, roughness: 0.92, vertexColors: true })
     this.trailMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, vertexColors: true })
     this.roadMat.polygonOffset = true
     this.roadMat.polygonOffsetFactor = -4
@@ -1447,7 +1447,7 @@ export class World {
       const roofWanted = facade?.hero === 'pioneer' || (facade && !facade.hero && hash01((sx * 4) | 0) > 0.78) ? roofShape || 'gabled' : roofShape
       this.blockers.add(key, poly, this.roofOf(poly, builtHeight), later ? 1973 : null)
       const shop = kind === 'c' || kind === 's' || (name.length > 2 && height > 4)
-      let target = home || dress ? paper : facade ? (later ? bartPaper : paper) : later ? (rich ? (shop ? bartShops : bartWalls) : bartPaper) : rich ? (shop ? shops : walls) : paper
+      let target = home || dress ? paper : facade ? (later ? bartPaper : facade.awning || shop ? shops : walls) : later ? (rich ? (shop ? bartShops : bartWalls) : bartPaper) : rich ? (shop ? shops : walls) : paper
       if (wallPaint === BATTEN_HEX) target = later ? bartBattens : battens
       this.extrude(poly, builtHeight, kind, target, later ? bartRoofs : roofs, rich, roofWanted, wallPaint, roofPaint, facade)
       let minY = Infinity
@@ -1455,7 +1455,7 @@ export class World {
         const sample = this.height.sample(poly[i * 2], poly[i * 2 + 1])
         if (sample < minY) minY = sample
       }
-      punchFacade(glass, awnings, poly, minY - 0.2, builtHeight, facade?.awning ?? 0)
+      punchFacade(glass, awnings, poly, minY - 0.2, builtHeight, facade?.awning ?? (shop ? 0x7a4a36 : 0))
       if (facade?.hero && !this.heroesPlaced.has(facade.hero)) {
         this.heroesPlaced.add(facade.hero)
         addHeroAccent(group, facade.hero, sx, sz, this.height.sample(sx, sz))
@@ -2645,7 +2645,7 @@ export class World {
       else dummy.scale.set(crown * 0.9, canopySY, crown * 0.9)
       dummy.updateMatrix()
       canopy.setMatrixAt(i, dummy.matrix)
-      color.setRGB(oak ? 0.42 : 1, oak ? 0.5 : 1, oak ? 0.3 : 1)
+      color.setRGB(oak ? 0.72 : 1, oak ? 0.82 : 1, oak ? 0.48 : 1)
       canopy.setColorAt(i, color)
       this.noteTree(group, x, z, y, 0.28, crown * 1.45, y + lift, i, trunkFade, canopyFade)
     }

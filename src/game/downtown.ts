@@ -12,21 +12,30 @@ const LEAF_HI = [0x8a / 255, 0xaa / 255, 0x62 / 255]
  * Body sits near #6e8a4a. The top facet is the lighter mix.
  */
 export function clusterCanopy(radius = 1): THREE.BufferGeometry {
-  const blobs: THREE.BufferGeometry[] = []
-  const lobes: [number, number, number, number][] = [
-    [0, 0.08, 0, 0.86],
-    [0.4, -0.02, 0.12, 0.72],
-    [-0.36, 0.04, -0.18, 0.64],
-    [0.14, 0.12, -0.4, 0.58],
-    [-0.22, -0.08, 0.38, 0.55],
+  // Layered alpha cards, not spheres. Six upright sprays plus two tilted
+  // shelves read as oak, plane, or redwood once the instance is scaled.
+  const cards: THREE.BufferGeometry[] = []
+  const sprays: [number, number, number, number, number][] = [
+    [0, 0.2, 0, 0, 1.05],
+    [0.12, 0.08, 0.06, 0.85, 0.95],
+    [-0.12, 0.28, -0.08, 1.7, 0.9],
+    [0.06, 0.5, 0.1, 2.55, 0.82],
+    [-0.08, 0.68, 0.04, 3.4, 0.74],
+    [0.16, 0.36, -0.12, 4.2, 0.78],
   ]
-  for (const [ox, oy, oz, scale] of lobes) {
-    const r = radius * Math.min(0.9, Math.max(0.55, scale))
-    const geo = new THREE.IcosahedronGeometry(r, 1)
-    geo.translate(ox * radius, oy * radius * 0.35, oz * radius)
-    blobs.push(geo)
+  for (const [ox, oy, oz, yaw, scale] of sprays) {
+    const w = radius * 1.55 * scale
+    const h = radius * 1.45 * scale
+    const card = new THREE.PlaneGeometry(w, h)
+    card.rotateY(yaw)
+    card.translate(ox * radius, (oy + 0.55) * radius, oz * radius)
+    cards.push(card)
   }
-  const merged = mergeGeometries(blobs) ?? blobs[0]
+  const shelf = new THREE.PlaneGeometry(radius * 1.7, radius * 1.15)
+  shelf.rotateX(-Math.PI / 2.4)
+  shelf.translate(0, radius * 0.85, 0)
+  cards.push(shelf)
+  const merged = mergeGeometries(cards) ?? cards[0]
   paintFoliage(merged)
   const phase = new Float32Array(merged.getAttribute('position').count)
   merged.setAttribute('phase', new THREE.BufferAttribute(phase, 1))
@@ -43,7 +52,7 @@ export function assignPhase(geo: THREE.BufferGeometry, count: number, seed: numb
 /** Top of the bole in local space. Crowns seat on this, not above it. */
 export const TRUNK_TOP = 3.15
 /** Lowest vertex of `clusterCanopy(1)`, with a little slack so the crown overlaps the bole. */
-export const CANOPY_BOTTOM = -0.9
+export const CANOPY_BOTTOM = 0.15
 
 /** Lift for an instanced crown so its bottom rests on the bole and tucks `tuck` meters over the limbs. */
 export function crownLift(trunkScaleY: number, canopyScaleY: number, tuck = 0.45): number {
@@ -548,7 +557,7 @@ export function plantBoulevard(
     const lift = crownLift(1, canopyScaleY)
     dummy.position.set(p.x, y + lift, p.z)
     if (plane) dummy.scale.set(crown * 0.86, canopyScaleY, crown * 0.86)
-    else dummy.scale.set(canopyScaleY * 1.6, canopyScaleY, canopyScaleY * 1.6)
+    else dummy.scale.set(canopyScaleY * 1.25, canopyScaleY, canopyScaleY * 1.25)
     dummy.updateMatrix()
     canopy.setMatrixAt(i, dummy.matrix)
     color.setRGB(1, 1, 1)

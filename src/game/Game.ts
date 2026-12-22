@@ -276,7 +276,7 @@ export class Game {
         reservoir: { x: place.x - 400, z: place.z },
         rim: { x: place.x + 420, z: place.z - 40 },
         overlook: { x: 480, z: -420 },
-        bart: { x: 420, z: -430 },
+        bart: { x: 120, z: -610 },
       }
       const at = look[id]
       if (at) this.pendingFace = { x: at.x, z: at.z }
@@ -1141,7 +1141,8 @@ export class Game {
     // A train hold frames the consist from the look target. Street heading
     // would turn down the freeway and stack the cars into one.
     const sideOn = face != null && new URLSearchParams(location.search).get('egg') === 'train'
-    const heading = sideOn ? prefer : this.world.streetHeading(sx, sz, prefer)
+    const heading = sideOn || (face && Math.hypot(sx - 32, sz + 577) < 80) ? prefer : this.world.streetHeading(sx, sz, prefer)
+    if (face && Math.hypot(sx - 32, sz + 577) < 80) this.cam.dist = 28
     if (sideOn) this.cam.dist = 22
     this.walker.place(sx, y, sz, heading)
     this.walker.heading = heading
@@ -1745,9 +1746,28 @@ export class Game {
     deck.frustumCulled = false
     roof.frustumCulled = false
     posts.frustumCulled = false
+    const laneMat = new THREE.MeshStandardMaterial({ color: 0x3f3e3b, roughness: 0.88 })
+    const paintMat = new THREE.MeshBasicMaterial({ color: 0xece7dc })
+    const lanes = new THREE.InstancedMesh(new THREE.BoxGeometry(10, 0.08, 7.2), laneMat, deckCount * 2)
+    const dashes = new THREE.InstancedMesh(new THREE.BoxGeometry(0.18, 0.02, 2.2), paintMat, deckCount * 2)
+    for (let i = 0; i < deckCount; i++) {
+      const spot = place(deckStart + i * step)
+      for (const side of [-1, 1]) {
+        dummy.rotation.set(0, spot.at.yaw, 0)
+        dummy.scale.set(1, 1, 1)
+        dummy.position.set(spot.at.x + spot.ox * side * 16, spot.ground + 0.06, spot.at.z + spot.oz * side * 16)
+        dummy.updateMatrix()
+        lanes.setMatrixAt(i * 2 + (side > 0 ? 1 : 0), dummy.matrix)
+        dummy.position.set(spot.at.x + spot.ox * side * 16, spot.ground + 0.12, spot.at.z + spot.oz * side * 16)
+        dummy.updateMatrix()
+        dashes.setMatrixAt(i * 2 + (side > 0 ? 1 : 0), dummy.matrix)
+      }
+    }
+    lanes.frustumCulled = false
+    dashes.frustumCulled = false
     const group = new THREE.Group()
     group.name = 'bart-platform'
-    group.add(deck, roof, posts)
+    group.add(deck, roof, posts, lanes, dashes)
     this.scene.add(group)
     this.bartPlatform = group
   }
