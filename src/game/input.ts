@@ -63,6 +63,8 @@ export class Input {
     }
     window.addEventListener('keydown', (e) => {
       if (typing(e)) return
+      this.usingTouch = false
+      this.applyTouch()
       this.keys.add(e.code)
       const pick = ({ Digit1: 'walk', Digit2: 'bike', Digit3: 'car', Digit4: 'heli', Digit5: 'fly', Digit6: 'drone' } as Record<string, string>)[e.code]
       if (pick && !e.repeat) this.queuedTravel = pick
@@ -92,7 +94,7 @@ export class Input {
       this.usingTouch = true
       this.applyTouch()
     }
-    if (matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0) armTouch()
+    if (matchMedia('(pointer: coarse)').matches) armTouch()
     const leftSide = (x: number) => x <= window.innerWidth * 0.5
     const onControl = (target: EventTarget | null) => (target as HTMLElement | null)?.closest?.('button, a, input')
     const takeStick = (id: number, x: number, y: number) => {

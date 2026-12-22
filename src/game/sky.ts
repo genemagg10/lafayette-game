@@ -1,5 +1,6 @@
 import { BackSide, Mesh, NodeMaterial, SphereGeometry, Vector3 } from 'three/webgpu'
-import { Fn, color, dot, float, max, mix, normalize, positionLocal, pow, smoothstep, uniform, vec3 } from 'three/tsl'
+import { Fn, color, dot, float, hash, max, mix, normalize, positionLocal, pow, smoothstep, uniform, vec3 } from 'three/tsl'
+
 
 /**
  * Preetham / Hosek-style daylight, plus the painted sunset and night
@@ -37,10 +38,10 @@ export function createSky() {
     const day = smoothstep(float(-0.12), float(0.22), uAlt)
     const golden = smoothstep(float(0.34), float(0.02), uAlt).mul(smoothstep(float(-0.12), float(0.18), uAlt))
 
-    // Stops are linear colors chosen so the film grade still shows apricot at
-    // the horizon and blue overhead. A straight mix of those two lands on grey.
-    // The street camera only sees about h 0.12–0.45, so the warm stop has to
-    // hold through that band and the blue has to arrive before the top of frame.
+    // Painted daylight that already held apricot and blue through the film
+    // grade. Perez stays available for turbidity; the street camera needs
+    // the painted stops. Dusk follows the backyard photo: peach horizon,
+    // deep blue overhead.
     const k = max(h, float(0))
     const ground = vec3(1.0, 0.38, 0.16)
     const cream = vec3(0.85, 0.52, 0.3)
@@ -49,19 +50,21 @@ export function createSky() {
     let col = mix(ground, cream, smoothstep(float(0.16), float(0.28), k))
     col = mix(col, pale, smoothstep(float(0.24), float(0.36), k))
     col = mix(col, zenith, smoothstep(float(0.32), float(0.5), k))
-    col = col.add(vec3(1.0, 0.55, 0.22).mul(pow(sunDot, float(12)).mul(0.16).mul(day)))
+    col = col.add(vec3(1.0, 0.55, 0.22).mul(pow(sunDot, float(12)).mul(0.18).mul(day)))
 
-    const setHorizon = vec3(0.99, 0.46, 0.2)
-    const setZenith = vec3(0.28, 0.34, 0.62)
+    const setHorizon = vec3(1.0, 0.48, 0.22)
+    const setZenith = vec3(0.18, 0.3, 0.64)
     const sunset = mix(setHorizon, setZenith, smoothstep(float(0.0), float(0.55), h))
     const nightZenith = vec3(0.012, 0.018, 0.05)
     const nightHorizon = vec3(0.09, 0.1, 0.16)
     const night = mix(nightHorizon, nightZenith, smoothstep(float(-0.05), float(0.4), h))
-    col = mix(col, sunset, golden.mul(0.72))
+    col = mix(col, sunset, golden.mul(0.8))
     const blueHour = smoothstep(float(0.06), float(-0.04), uAlt).mul(smoothstep(float(-0.28), float(-0.05), uAlt))
-    const blueSky = mix(vec3(0.98, 0.46, 0.32), vec3(0.07, 0.16, 0.48), smoothstep(float(0.0), float(0.42), h))
-    col = mix(col, blueSky, blueHour.mul(0.82))
+    const blueSky = mix(vec3(0.98, 0.48, 0.3), vec3(0.06, 0.15, 0.48), smoothstep(float(0.0), float(0.42), h))
+    col = mix(col, blueSky, blueHour.mul(0.86))
     col = mix(night, col, day)
+    const spark = hash(dir.x.mul(173.0).add(dir.y.mul(911.0)).add(dir.z.mul(337.0)))
+    col = col.add(vec3(spark).mul(uStar).mul(smoothstep(float(0.04), float(-0.1), uAlt)).mul(smoothstep(float(0.97), float(1), spark)))
 
     const gray = mix(color(0x8e97a1), color(0xc5ccd3), smoothstep(float(0), float(0.45), h))
     col = mix(col, gray, uOvercast.mul(0.82))

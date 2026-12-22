@@ -157,21 +157,9 @@ export class Atmosphere {
     this.wet = damp(this.wet, this.rain * 0.85 + this.fog * 0.15, 0.25, dt)
 
     const solar = sunForClock(this.minutes, this.season)
-    let altitude = solar.altitude
-    let azimuth = solar.azimuth
+    const altitude = solar.altitude
+    const azimuth = solar.azimuth
     const hour = this.minutes / 60
-    const afternoon = this.season === 'summer'
-      ? THREE.MathUtils.smoothstep(hour, 13.2, 14.4) * (1 - THREE.MathUtils.smoothstep(hour, 16.4, 17.5))
-      : 0
-    if (afternoon > 0.001) {
-      const wantAlt = (38 * Math.PI) / 180
-      const wantAz = (225 * Math.PI) / 180
-      altitude = THREE.MathUtils.lerp(altitude, wantAlt, afternoon)
-      let spin = wantAz - azimuth
-      while (spin > Math.PI) spin -= Math.PI * 2
-      while (spin < -Math.PI) spin += Math.PI * 2
-      azimuth += spin * afternoon
-    }
     this.sunAlt = altitude
     const cosA = Math.cos(altitude)
     this.sunDir.set(Math.sin(azimuth) * cosA, Math.sin(altitude), -Math.cos(azimuth) * cosA)
@@ -190,7 +178,7 @@ export class Atmosphere {
     this.moon.intensity = this.night * 0.35
     this.hemi.color.set(0xcfdcea)
     this.hemi.groundColor.set(0xb89a68)
-    this.hemi.intensity = 0.22 + day * 0.68
+    this.hemi.intensity = 0.18 + day * 0.62 + golden * 0.12
     const bounce = 0xb89a68
     bounceTint.value.set(bounce)
     this.fill.color.copy(this.sunWarm)
@@ -219,7 +207,7 @@ export class Atmosphere {
     this.sky.uOvercast.value = this.overcast
     this.sky.uStar.value = 1
     world.setSun(this.sunDir)
-    this.scene.environmentIntensity = 0.08 + day * 0.16
+    this.scene.environmentIntensity = 0.12 + day * 0.22 + golden * 0.08
     gradeGolden.value = golden
     gradeNight.value = this.night
     windTime.value = this.clock
@@ -232,7 +220,7 @@ export class Atmosphere {
     fogHeight.value = 18 + this.fog * 28
     fogDensity.value = 0.00015 + this.fog * 0.0004
     shaftGain.value = this.night * 0.02
-    farHaze.value = this.weather === 'fog' ? 0.5 : this.weather === 'rain' ? 0.16 : 0
+    farHaze.value = this.weather === 'fog' ? 0.55 : this.weather === 'rain' ? 0.18 : golden * 0.22 + blue * 0.16
     shaftColor.value.set(golden > 0.2 ? 1 : 0.9, golden > 0.2 ? 0.68 : 0.9, golden > 0.2 ? 0.34 : 0.78)
 
     this.fogColor.copy(golden > 0.3 ? this.dusk : day > 0.4 ? this.dayFog : this.nightFog)
@@ -240,7 +228,7 @@ export class Atmosphere {
     if (this.fog > 0.2) this.fogColor.lerp(this.bankFog, this.fog * 0.7)
     if (this.morning > 0.2) this.fogColor.lerp(this.morningFog, this.morning * 0.45)
     fogTint.value.copy(this.fogColor)
-    renderer.toneMappingExposure = 1 + golden * 0.06 - this.night * 0.22 - this.overcast * 0.06
+    renderer.toneMappingExposure = 1.04 + golden * 0.1 + blue * 0.04 - this.night * 0.2 - this.overcast * 0.06
 
     shared.time.value = this.clock
     shared.wind.value = 0.12 + this.wind * 0.55

@@ -17,6 +17,11 @@ import { blurAmount, createTextures, eraFilm, gradeGolden } from './materials.ts
 import { Picture, prefersMobile, type Quality } from './pipeline.ts'
 import { Meadow } from './meadow.ts'
 import { Horizon } from './horizon.ts'
+import { loadDiablo } from './diablo.ts'
+import { dressCc0Props, loadCc0Maps, loadHdri } from './cc0.ts'
+import { buildFreeway } from './freeway.ts'
+import { dressLandmarks } from './landmarks.ts'
+import { Wildlife } from './wildlife.ts'
 import { addBanners } from './banners.ts'
 import { projectSun, shaftGain, valleyFog } from './wind.ts'
 import { Wash } from './wash.ts'
@@ -146,6 +151,7 @@ export class Game {
   private picture!: Picture
   private meadow!: Meadow
   private horizon!: Horizon
+  private wildlife: Wildlife | null = null
   private readonly look = new THREE.Vector3()
   private readonly scene = new THREE.Scene()
   private readonly camera: THREE.PerspectiveCamera
@@ -272,7 +278,7 @@ export class Game {
         reservoir: { x: place.x - 400, z: place.z },
         rim: { x: place.x + 420, z: place.z - 40 },
         overlook: { x: 480, z: -420 },
-        bart: { x: 420, z: -430 },
+        bart: { x: 120, z: -610 },
       }
       const at = look[id]
       if (at) this.pendingFace = { x: at.x, z: at.z }
@@ -340,13 +346,26 @@ export class Game {
       this.meta = meta
       this.hud.loading('Raising the hills and the reservoir…')
       const height = new Heightfield(terrainBuf, meta.terrain)
+      const cc0 = this.picture.renderer ? await loadCc0Maps(this.picture.renderer, base) : null
       this.world = new World(this.scene, meta, height, roads, water, tileset, textures, base)
+      if (cc0) this.world.applyCc0(cc0)
       this.world.setStorefronts(storefronts)
+      this.scene.add(buildFreeway(BART_MEDIAN, (x, z) => height.sample(x, z)))
+      void dressCc0Props(this.scene, base, (x, z) => height.sample(x, z))
+      if (this.quality === 'high') {
+        const hdri = await loadHdri(base)
+        if (hdri) this.scene.environment = hdri
+      }
       this.hud.loading('Streaming downtown tiles…')
       await this.world.preload(meta.spawn.x, meta.spawn.z, 1)
       this.meadow = new Meadow(this.scene, height, this.quality)
       this.meadow.keepOff = (x, z) => this.world.paved(x, z)
       this.horizon = new Horizon(this.scene, height, textures.oak)
+      const diablo = await loadDiablo(base)
+      if (diablo) this.horizon.useDiablo(diablo)
+      dressLandmarks(this.scene, height)
+      this.wildlife = new Wildlife(this.scene)
+      this.wildlife.onHonk = () => this.audio.honkGoose()
       addBanners(this.scene, height)
       this.buildTrain()
       this.resize()
@@ -705,6 +724,7 @@ export class Game {
     const agl = this.mode === 'title' ? this.camera.position.y - ground : pos.agl
     projectSun(this.camera, this.atmo.sunDir)
     this.horizon?.update(this.camera)
+    this.wildlife?.update(dt, this.atmo.time, this.atmo.sunAlt, { x: pos.x, z: pos.z })
     const watch = this.townClock?.getObjectByName('watch')
     if (watch) watch.rotation.y = Math.sin(now / 900) * 0.35
     if (!this.picture.busy) {
@@ -804,7 +824,8 @@ export class Game {
     if (this.juice && this.activities && this.rewards && !this.portals?.inside) {
       const here = this.position()
       this.juice.update(dt, this.active instanceof Car ? this.active : null)
-      const note = this.activities.update(dt, here.x, here.y, here.z, this.world, this.discover)
+      const dusk = this.atmo.sunAlt < 0.22 && this.atmo.sunAlt > -0.12
+      const note = this.activities.update(dt, here.x, here.y, here.z, this.world, this.discover, dusk)
       if (note) {
         if (note.gems > 0) this.rewards.grant(note.gems, note.text)
         else this.hud.toast(note.text)
@@ -1130,7 +1151,8 @@ export class Game {
     // A train hold frames the consist from the look target. Street heading
     // would turn down the freeway and stack the cars into one.
     const sideOn = face != null && new URLSearchParams(location.search).get('egg') === 'train'
-    const heading = sideOn ? prefer : this.world.streetHeading(sx, sz, prefer)
+    const heading = sideOn || (face && Math.hypot(sx - 32, sz + 577) < 80) ? prefer : this.world.streetHeading(sx, sz, prefer)
+    if (face && Math.hypot(sx - 32, sz + 577) < 80) this.cam.dist = 28
     if (sideOn) this.cam.dist = 22
     this.walker.place(sx, y, sz, heading)
     this.walker.heading = heading
@@ -1150,6 +1172,14 @@ export class Game {
     this.audio.engine(engine, pos.speed)
     this.camera.getWorldDirection(this.ear)
     this.audio.hear(this.camera.position, this.ear, this.heli, this.car)
+    const lake = this.meta?.places.find((place) => place.id === 'reservoir')
+    const station = this.meta?.places.find((place) => place.id === 'bart')
+    const waterNear = lake ? Math.max(0, 1 - Math.hypot(pos.x - lake.x, pos.z - lake.z) / 280) : 0
+    const stationNear = station ? Math.max(0, 1 - Math.hypot(pos.x - station.x, pos.z - station.z) / 220) : 0
+    const townNear = Math.max(0, 1 - Math.hypot(pos.x - 453, pos.z + 430) / 420)
+    const kind = waterNear > 0.35 ? 'water' : stationNear > 0.4 ? 'station' : townNear > 0.25 ? 'town' : 'hills'
+    const near = Math.max(waterNear, stationNear, townNear, 0.35)
+    this.audio.placeBed(kind, this.atmo.night, near)
   }
 
   private swapMemory(swap: { kind: 'enter' | 'exit'; x: number; y: number; z: number; heading: number; title: string; blurb: string; credit: string }): void {
@@ -1726,9 +1756,28 @@ export class Game {
     deck.frustumCulled = false
     roof.frustumCulled = false
     posts.frustumCulled = false
+    const laneMat = new THREE.MeshStandardMaterial({ color: 0x3f3e3b, roughness: 0.88 })
+    const paintMat = new THREE.MeshBasicMaterial({ color: 0xece7dc })
+    const lanes = new THREE.InstancedMesh(new THREE.BoxGeometry(10, 0.08, 7.2), laneMat, deckCount * 2)
+    const dashes = new THREE.InstancedMesh(new THREE.BoxGeometry(0.18, 0.02, 2.2), paintMat, deckCount * 2)
+    for (let i = 0; i < deckCount; i++) {
+      const spot = place(deckStart + i * step)
+      for (const side of [-1, 1]) {
+        dummy.rotation.set(0, spot.at.yaw, 0)
+        dummy.scale.set(1, 1, 1)
+        dummy.position.set(spot.at.x + spot.ox * side * 16, spot.ground + 0.06, spot.at.z + spot.oz * side * 16)
+        dummy.updateMatrix()
+        lanes.setMatrixAt(i * 2 + (side > 0 ? 1 : 0), dummy.matrix)
+        dummy.position.set(spot.at.x + spot.ox * side * 16, spot.ground + 0.12, spot.at.z + spot.oz * side * 16)
+        dummy.updateMatrix()
+        dashes.setMatrixAt(i * 2 + (side > 0 ? 1 : 0), dummy.matrix)
+      }
+    }
+    lanes.frustumCulled = false
+    dashes.frustumCulled = false
     const group = new THREE.Group()
     group.name = 'bart-platform'
-    group.add(deck, roof, posts)
+    group.add(deck, roof, posts, lanes, dashes)
     this.scene.add(group)
     this.bartPlatform = group
   }

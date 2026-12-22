@@ -6,6 +6,7 @@ import type { Heightfield } from './height.ts'
 import { hash01 } from './math.ts'
 import { impostorMaterial } from './materials.ts'
 import type { Season } from './types.ts'
+import { buildDiablo, type DiabloGrid } from './diablo.ts'
 
 /**
  * Mt. Diablo and a ring of ridge impostors past the heightfield,
@@ -15,18 +16,21 @@ export class Horizon {
   private readonly peakTint = uniform(new Color(0xd7c4a2))
   private readonly ridgeTint = uniform(new Color(0x8eaa78))
   private readonly label: Sprite
-  private readonly peak: Mesh
+  private peak: Mesh
   private readonly cards: InstancedMesh
+  private readonly height: Heightfield
+  private readonly group: Group
 
   constructor(scene: Scene, height: Heightfield, oak: CanvasTexture) {
-    // Past the heightfield, so a cone base cannot rise inside the valley
-    // as a pyramid behind the station. Broad and low: a massif on the
-    // horizon, not a spike over Hwy 24.
+    // Fallback cone until the DEM mesh arrives. Broad and low, past the
+    // heightfield, so a pyramid cannot stand in the Hwy 24 corridor.
+    this.height = height
     const edge = height.originX + height.sizeX
     const midZ = -180
     const peakX = edge + 1600
     const group = new Group()
     group.name = 'horizon'
+    this.group = group
 
     this.peak = this.mass(1500, 720, this.peakTint)
     this.peak.position.set(peakX, 80, midZ)
@@ -105,6 +109,15 @@ export class Horizon {
 
     scene.add(group)
     this.setSeason('summer')
+  }
+
+  /** Replace the stand-in cone with the Terrarium DEM massif. */
+  useDiablo(grid: DiabloGrid): void {
+    const mesh = buildDiablo(grid, this.height, this.peakTint)
+    this.group.remove(this.peak)
+    this.peak.geometry.dispose()
+    this.peak = mesh
+    this.group.add(mesh)
   }
 
   setSeason(season: Season): void {
