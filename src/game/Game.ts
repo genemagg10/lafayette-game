@@ -17,6 +17,9 @@ import { blurAmount, createTextures, eraFilm, gradeGolden } from './materials.ts
 import { Picture, prefersMobile, type Quality } from './pipeline.ts'
 import { Meadow } from './meadow.ts'
 import { Horizon } from './horizon.ts'
+import { loadDiablo } from './diablo.ts'
+import { dressLandmarks } from './landmarks.ts'
+import { Wildlife } from './wildlife.ts'
 import { addBanners } from './banners.ts'
 import { projectSun, shaftGain, valleyFog } from './wind.ts'
 import { Wash } from './wash.ts'
@@ -146,6 +149,7 @@ export class Game {
   private picture!: Picture
   private meadow!: Meadow
   private horizon!: Horizon
+  private wildlife: Wildlife | null = null
   private readonly look = new THREE.Vector3()
   private readonly scene = new THREE.Scene()
   private readonly camera: THREE.PerspectiveCamera
@@ -347,6 +351,11 @@ export class Game {
       this.meadow = new Meadow(this.scene, height, this.quality)
       this.meadow.keepOff = (x, z) => this.world.paved(x, z)
       this.horizon = new Horizon(this.scene, height, textures.oak)
+      const diablo = await loadDiablo(base)
+      if (diablo) this.horizon.useDiablo(diablo)
+      dressLandmarks(this.scene, height)
+      this.wildlife = new Wildlife(this.scene)
+      this.wildlife.onHonk = () => this.audio.honkGoose()
       addBanners(this.scene, height)
       this.buildTrain()
       this.resize()
@@ -705,6 +714,7 @@ export class Game {
     const agl = this.mode === 'title' ? this.camera.position.y - ground : pos.agl
     projectSun(this.camera, this.atmo.sunDir)
     this.horizon?.update(this.camera)
+    this.wildlife?.update(dt, this.atmo.time, this.atmo.sunAlt, { x: pos.x, z: pos.z })
     const watch = this.townClock?.getObjectByName('watch')
     if (watch) watch.rotation.y = Math.sin(now / 900) * 0.35
     if (!this.picture.busy) {
@@ -804,7 +814,8 @@ export class Game {
     if (this.juice && this.activities && this.rewards && !this.portals?.inside) {
       const here = this.position()
       this.juice.update(dt, this.active instanceof Car ? this.active : null)
-      const note = this.activities.update(dt, here.x, here.y, here.z, this.world, this.discover)
+      const dusk = this.atmo.sunAlt < 0.22 && this.atmo.sunAlt > -0.12
+      const note = this.activities.update(dt, here.x, here.y, here.z, this.world, this.discover, dusk)
       if (note) {
         if (note.gems > 0) this.rewards.grant(note.gems, note.text)
         else this.hud.toast(note.text)
@@ -1150,6 +1161,14 @@ export class Game {
     this.audio.engine(engine, pos.speed)
     this.camera.getWorldDirection(this.ear)
     this.audio.hear(this.camera.position, this.ear, this.heli, this.car)
+    const lake = this.meta?.places.find((place) => place.id === 'reservoir')
+    const station = this.meta?.places.find((place) => place.id === 'bart')
+    const waterNear = lake ? Math.max(0, 1 - Math.hypot(pos.x - lake.x, pos.z - lake.z) / 280) : 0
+    const stationNear = station ? Math.max(0, 1 - Math.hypot(pos.x - station.x, pos.z - station.z) / 220) : 0
+    const townNear = Math.max(0, 1 - Math.hypot(pos.x - 453, pos.z + 430) / 420)
+    const kind = waterNear > 0.35 ? 'water' : stationNear > 0.4 ? 'station' : townNear > 0.25 ? 'town' : 'hills'
+    const near = Math.max(waterNear, stationNear, townNear, 0.35)
+    this.audio.placeBed(kind, this.atmo.night, near)
   }
 
   private swapMemory(swap: { kind: 'enter' | 'exit'; x: number; y: number; z: number; heading: number; title: string; blurb: string; credit: string }): void {

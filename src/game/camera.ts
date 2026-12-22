@@ -77,7 +77,8 @@ export class ChaseCamera {
     }
 
     const pace = Math.abs(speed)
-    const elasticTarget = kind === 'fly' || kind === 'heli' ? Math.min(1, pace / 28) : Math.min(1, pace / 16)
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+    const elasticTarget = reduce ? 0 : kind === 'fly' || kind === 'heli' ? Math.min(1, pace / 28) : Math.min(1, pace / 16)
     this.elastic = damp(this.elastic, elasticTarget, 2.4, dt)
     if (kind !== 'foot') {
       this.yaw += heading - this.lastHeading

@@ -210,7 +210,7 @@ export class Traffic {
   constructor(scene: THREE.Scene, roads: Road[], world: World, lake: { x: number; z: number }) {
     const drive = chain(roads.filter((r) => r.d === 0 && r.b === 0 && r.w >= 6 && /primary|secondary|tertiary|residential|unclassified/.test(r.t)))
     const colors = [0xd4564e, 0xf2f4f6, 0x355f8a, 0xe6c15a, 0x2f2f33, 0x7aa0a6]
-    for (let i = 0; i < Math.min(8, drive.length); i++) {
+    for (let i = 0; i < Math.min(14, drive.length); i++) {
       const speed = 7 + hash01(i) * 4
       this.spawnCar(scene, drive[i], hash01(i + 3) * drive[i].len, i % 2 === 0 ? 1.4 : -1.4, colors[i % colors.length], speed, i)
     }

@@ -9,30 +9,39 @@ import {
   WebGPURenderer,
   type Camera,
   type DirectionalLight,
+  type PerspectiveCamera,
   type Texture,
 } from 'three/webgpu'
 import {
   Fn,
   Loop,
   add,
+  diffuseColor,
   dot,
   float,
   getViewPosition,
   length,
   max,
   mix,
+  mrt,
   mul,
+  normalView,
   normalize,
+  output,
+  packNormalToRGB,
   pow,
   screenUV,
   smoothstep,
   texture3D,
+  unpackRGBToNormal,
   vec2,
   vec3,
   vec4,
+  velocity,
 } from 'three/tsl'
 import { pass } from 'three/tsl'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
+import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
 import { createLut, fogHeight } from './grade.ts'
 import { camPos, camWorld, dofGain, invProj, overcastShade, shaftColor, shaftGain, sunClip, sunDirShade, sunOn, valleyFog } from './wind.ts'
 import GTAONode from 'three/addons/tsl/display/GTAONode.js'
@@ -61,7 +70,7 @@ type AdapterInfo = {
  * One predicate feeds the starting tier, the reflector, and the cascade choice.
  */
 export function prefersMobile(): boolean {
-  return matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 820
+  return matchMedia('(pointer: coarse)').matches
 }
 
 export class Picture {
@@ -211,7 +220,7 @@ export class Picture {
     const low = this.quality === 'low' || this.economy
     const vivid = this.quality === 'high' && this.webgpu && !this.isMobile() && !this.economy
     if (!vivid) this.clearCascades()
-    const size = low ? 256 : 1024
+    const size = low ? 256 : vivid ? 2048 : 1024
     this.sun.shadow.mapSize.set(size, size)
     this.sun.shadow.radius = 14
     this.sun.shadow.bias = -0.0002
@@ -377,12 +386,12 @@ export class Picture {
   }
 
   private cascades(): void {
-    const csm = new CSMShadowNode(this.sun, { cascades: 2, maxFar: 220, mode: 'practical', lightMargin: 48 })
+    const csm = new CSMShadowNode(this.sun, { cascades: 3, maxFar: 340, mode: 'practical', lightMargin: 64 })
     this.csm = csm
     csm.fade = true
     const shadow = this.sun.shadow as { shadowNode?: CSMShadowNode; mapSize: { set: (w: number, h: number) => void } }
     shadow.shadowNode = csm
-    shadow.mapSize.set(1024, 1024)
+    shadow.mapSize.set(2048, 2048)
   }
 
   refreshEnvironment(sky: Sky): void {
@@ -395,7 +404,7 @@ export class Picture {
     this.env?.dispose()
     this.env = next
     this.scene.environment = next.texture
-    this.scene.environmentIntensity = 0.28
+    this.scene.environmentIntensity = 0.36
   }
 
   setQuality(quality: Quality): void {
@@ -454,6 +463,19 @@ export class Picture {
   private compose(): void {
     const asNode = (value: unknown) => value as never
     const scenePass = pass(this.scene, this.camera)
+    const vividGpu = this.webgpu && this.quality === 'high' && !this.economy && !this.isMobile()
+    if (vividGpu) {
+      try {
+        scenePass.setMRT(mrt({
+          output,
+          diffuseColor,
+          normal: packNormalToRGB(normalView),
+          velocity,
+        }))
+      } catch (err) {
+        console.warn(err)
+      }
+    }
     const color = scenePass.getTextureNode('output')
     let picture: unknown = color
 
@@ -461,7 +483,30 @@ export class Picture {
     // Sampling it throws "reading 'depthTexture'" and the shaft march calls
     // a swizzle `.oneMinus()` that production builds used to drop.
     const depth = this.webgpu && this.quality !== 'low' ? scenePass.getTextureNode('depth') : null
-    if (this.quality === 'high' && depth) {
+    if (vividGpu && depth) {
+      try {
+        const normalTex = scenePass.getTextureNode('normal')
+        const sceneNormal = unpackRGBToNormal(normalTex)
+        const giPass = ssgi(color, depth, sceneNormal, this.camera as PerspectiveCamera)
+        giPass.sliceCount.value = 2
+        giPass.stepCount.value = 8
+        const gi = giPass.getGINode()
+        const ao = giPass.getAONode()
+        const diffuse = scenePass.getTextureNode('diffuseColor')
+        picture = vec4(
+          add(color.rgb.mul(ao.mul(0.55).add(0.45)), diffuse.rgb.mul(gi).mul(0.55)),
+          float(1),
+        )
+      } catch (err) {
+        console.warn(err)
+        const aoNode = new GTAONode(depth, null as never, this.camera)
+        aoNode.resolutionScale = 0.5
+        aoNode.samples.value = 12
+        aoNode.radius.value = 0.4
+        const occlusion = aoNode.getTextureNode() as unknown as { r: { mul: (v: unknown) => { add: (v: unknown) => unknown } } }
+        picture = mul(asNode(picture), asNode(occlusion.r.mul(0.4).add(0.6)))
+      }
+    } else if (this.quality === 'high' && depth) {
       const aoNode = new GTAONode(depth, null as never, this.camera)
       aoNode.resolutionScale = 0.5
       aoNode.samples.value = 8
@@ -502,8 +547,8 @@ export class Picture {
 
     this.bloomNode = null
     if (this.quality !== 'low' && this.bloomOn && !this.economy) {
-      const glow = bloom(color, this.quality === 'high' ? 0.04 : 0.025, 0.18, 0.985)
-      glow.setResolutionScale(this.quality === 'high' ? 0.5 : 0.35)
+      const glow = bloom(color, this.quality === 'high' ? 0.055 : 0.025, 0.2, 0.98)
+      glow.setResolutionScale(this.quality === 'high' ? 0.55 : 0.35)
       this.bloomNode = glow
       picture = add(asNode(picture), asNode(glow))
     }

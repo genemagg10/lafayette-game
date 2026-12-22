@@ -4,6 +4,7 @@ This extract is made available under the Open Database License (ODbL) 1.0.
 https://opendatacommons.org/licenses/odbl/
 
 Elevation: USGS 3DEP 1 m DEM, public domain.
+Mt. Diablo horizon: Mapzen/AWS Terrain Tiles (Terrarium), compositing USGS 3DEP, SRTM, and other public-domain elevation sources.
 Tiles CA_NoCAL_Wildfires_B5b_2018 x57y420 and x58y420, resampled to the playable grid.
 Where it has data, CA_AlamedaCounty_2021_B21 x57y420 is preferred.
 https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/

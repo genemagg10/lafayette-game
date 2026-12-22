@@ -20,6 +20,9 @@ export class Activities {
   private carrying: 'surfboard' | 'book' | null = null
   private hunt: { x: number; z: number; left: number } | null = null
   private huntReady = true
+  private plazaNoted = false
+  private duskNoted = false
+  private readonly plaza: Pin
   private readonly greeted = new Set<string>()
   private readonly huntStart: Pin
   private readonly board: Pin
@@ -37,6 +40,7 @@ export class Activities {
     this.library = stand(world, library.x, library.z + 12)
     this.board = shore(world, reservoir.x, reservoir.z)
     this.book = stand(world, plaza.x + 8, plaza.z + 6)
+    this.plaza = stand(world, plaza.x, plaza.z)
     this.huntStart = stand(world, 508, -360)
     for (let i = 0; i < 2; i++) {
       const column = makeBeam(0xf2c14e, 8)
@@ -69,7 +73,7 @@ export class Activities {
     return ''
   }
 
-  update(dt: number, x: number, y: number, z: number, world: World, discover: Discover): ActivityNote | null {
+  update(dt: number, x: number, y: number, z: number, world: World, discover: Discover, dusk = false): ActivityNote | null {
     this.pulse += dt
     const bob = 1 + Math.sin(this.pulse * 2.2) * 0.04
     let note: ActivityNote | null = null
@@ -123,6 +127,14 @@ export class Activities {
     if (this.carrying) this.boardBeam.visible = true
     this.boardBeam.scale.set(1, bob, 1)
     this.bookBeam.scale.set(1, bob, 1)
+
+    if (!this.plazaNoted && close(world, x, y, z, this.plaza)) {
+      this.plazaNoted = true
+      note = { text: 'Plaza lawn. Stay as long as you like.', gems: 2 }
+    } else if (!this.duskNoted && dusk && Math.hypot(x - 118.6, z + 795.9) < 48) {
+      this.duskNoted = true
+      note = { text: 'Geese over the overlook.', gems: 3 }
+    }
 
     if (this.tour && open.length) {
       const spot = open.find((item) => Math.hypot(item.x - x, item.z - z) > 28) ?? open[0]

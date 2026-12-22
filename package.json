@@ -9,6 +9,7 @@
     "preview": "vite preview --host 127.0.0.1 --port 4731 --strictPort",
     "bake": "node scripts/bake-map.mjs",
     "tiles": "node scripts/pack-tiles.mjs",
+    "diablo": "node scripts/bake-diablo.mjs",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

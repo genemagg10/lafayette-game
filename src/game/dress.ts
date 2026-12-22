@@ -16,7 +16,7 @@ export function dressTown(
     if (!/diablo boulevard/i.test(road.n) || road.d) continue
     const n = road.p.length / 3
     let carry = 8
-    for (let i = 0; i < n - 1 && spots.length < 48; i++) {
+    for (let i = 0; i < n - 1 && spots.length < 72; i++) {
       const ax = road.p[i * 3]
       const az = road.p[i * 3 + 1]
       const bx = road.p[(i + 1) * 3]
@@ -26,11 +26,11 @@ export function dressTown(
       const dx = (bx - ax) / len
       const dz = (bz - az) / len
       let d = carry
-      while (d < len && spots.length < 48) {
+      while (d < len && spots.length < 72) {
         const x = ax + dx * d
         const z = az + dz * d
         const along = (x - spawn.x) ** 2 + (z - spawn.z) ** 2
-        if (along < 680 * 680 && along > 16 * 16 && hash01((x * 3) | 0) > 0.42) {
+        if (along < 680 * 680 && along > 16 * 16 && hash01((x * 3) | 0) > 0.28) {
           const side = hash01((z * 5) | 0) > 0.5 ? 1 : -1
           const curb = 7.8
           const px = x - dz * curb * side
@@ -96,7 +96,7 @@ export function dressTown(
   benchGeo.translate(0, 0.48, 0)
   const legGeo = new THREE.BoxGeometry(1.3, 0.4, 0.08)
   legGeo.translate(0, 0.2, 0)
-  const count = Math.min(16, spots.length)
+    const count = Math.min(24, spots.length)
   const wood = new THREE.MeshStandardMaterial({ color: 0x8d5a3c, roughness: 0.8 })
   const iron = new THREE.MeshStandardMaterial({ color: 0x2b3138, roughness: 0.6 })
   const seats = new THREE.InstancedMesh(benchGeo, wood, count)

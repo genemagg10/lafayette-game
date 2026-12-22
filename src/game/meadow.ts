@@ -19,10 +19,10 @@ import { leafMaterial } from './materials.ts'
 import type { Season } from './types.ts'
 import { camPos, swayFromTip, viewProj } from './wind.ts'
 
-const BLADE_MAX = 11000
-const FLOWER_MAX = 2600
-const CARPET_MAX = 9000
-const TUFT_MAX = 1600
+const BLADE_MAX = 18000
+const FLOWER_MAX = 3600
+const CARPET_MAX = 12000
+const TUFT_MAX = 2200
 
 function crossGeo(height: number, width: number, painted: boolean): BufferGeometry {
   const positions: number[] = []
@@ -223,9 +223,9 @@ export class Meadow {
     const high = this.quality === 'high'
     const mid = this.quality === 'medium'
     const aloft = agl > 48
-    const bladeR = aloft ? (high ? 26 : 14) : high ? 50 : mid ? 36 : 22
-    const bladeStep = high ? 0.85 : mid ? 1.15 : 1.6
-    const flowerR = Math.min(bladeR, this.season === 'winter' ? 0 : high ? 42 : 28)
+    const bladeR = aloft ? (high ? 32 : 14) : high ? 64 : mid ? 36 : 22
+    const bladeStep = high ? 0.72 : mid ? 1.15 : 1.6
+    const flowerR = Math.min(bladeR, this.season === 'winter' ? 0 : high ? 52 : 28)
     const flowerStep = this.season === 'spring' ? 1.65 : 4.6
     let blades = 0
     let flowers = 0
