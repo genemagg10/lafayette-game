@@ -18,6 +18,8 @@ import { Picture, prefersMobile, type Quality } from './pipeline.ts'
 import { Meadow } from './meadow.ts'
 import { Horizon } from './horizon.ts'
 import { loadDiablo } from './diablo.ts'
+import { dressCc0Props, loadCc0Maps, loadHdri } from './cc0.ts'
+import { buildFreeway } from './freeway.ts'
 import { dressLandmarks } from './landmarks.ts'
 import { Wildlife } from './wildlife.ts'
 import { addBanners } from './banners.ts'
@@ -344,8 +346,16 @@ export class Game {
       this.meta = meta
       this.hud.loading('Raising the hills and the reservoir…')
       const height = new Heightfield(terrainBuf, meta.terrain)
+      const cc0 = this.picture.renderer ? await loadCc0Maps(this.picture.renderer, base) : null
       this.world = new World(this.scene, meta, height, roads, water, tileset, textures, base)
+      if (cc0) this.world.applyCc0(cc0)
       this.world.setStorefronts(storefronts)
+      this.scene.add(buildFreeway(BART_MEDIAN, (x, z) => height.sample(x, z)))
+      void dressCc0Props(this.scene, base, (x, z) => height.sample(x, z))
+      if (this.quality === 'high') {
+        const hdri = await loadHdri(base)
+        if (hdri) this.scene.environment = hdri
+      }
       this.hud.loading('Streaming downtown tiles…')
       await this.world.preload(meta.spawn.x, meta.spawn.z, 1)
       this.meadow = new Meadow(this.scene, height, this.quality)

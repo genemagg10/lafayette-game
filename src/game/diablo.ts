@@ -39,7 +39,7 @@ export function buildDiablo(grid: DiabloGrid, height: Heightfield, _tint: Return
   const targetX = east + 2400
   const targetZ = -180
   // Wider than the first bake so the two summits read as one broad mountain.
-  const scaleXZ = 0.34
+  const scaleXZ = 0.42
   const valley = 90
   const cols = grid.cols * 2 - 1
   const rows = grid.rows * 2 - 1
@@ -59,6 +59,26 @@ export function buildDiablo(grid: DiabloGrid, height: Heightfield, _tint: Return
       elevs[row * cols + col] = a * (1 - ct) * (1 - rt) + b * ct * (1 - rt) + c * (1 - ct) * rt + d * ct * rt
     }
   }
+  // Low-pass the DEM so the ridgeline is a rounded massif, not a noisy spike.
+  for (let pass = 0; pass < 4; pass++) {
+    const next = new Float32Array(elevs.length)
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < cols; col++) {
+        let sum = 0
+        let n = 0
+        for (let dz = -2; dz <= 2; dz++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            const rr = Math.min(rows - 1, Math.max(0, row + dz))
+            const cc = Math.min(cols - 1, Math.max(0, col + dx))
+            sum += elevs[rr * cols + cc]
+            n += 1
+          }
+        }
+        next[row * cols + col] = sum / n
+      }
+    }
+    elevs.set(next)
+  }
   const positions = new Float32Array(cols * rows * 3)
   const colors = new Float32Array(cols * rows * 3)
   const grass = new Color(0xc6b06a)
@@ -75,7 +95,7 @@ export function buildDiablo(grid: DiabloGrid, height: Heightfield, _tint: Return
       const elev = elevs[i]
       positions[i * 3] = targetX + (real.x - peak.x) * scaleXZ
       // Slightly compressed height so the massif stays broad, not a spike.
-      positions[i * 3 + 1] = Math.max(8, (elev - valley) * 0.92)
+      positions[i * 3 + 1] = Math.max(8, (elev - valley) * 0.68)
       positions[i * 3 + 2] = targetZ + (real.z - peak.z) * scaleXZ
     }
   }

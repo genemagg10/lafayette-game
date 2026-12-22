@@ -98,6 +98,7 @@ export class World {
   private reflective: WaterMesh | null = null
   private readonly sunDir = new THREE.Vector3(0.2, 0.8, 0.3)
   private readonly paperMat: THREE.Material
+  private readonly brickMat: THREE.Material
   private readonly battenMat: THREE.Material
   private readonly roofMat: THREE.Material
   private readonly parkMat: THREE.MeshStandardMaterial
@@ -146,6 +147,7 @@ export class World {
       roughness: 0.35,
     })
     this.paperMat = facadeMaterial(0.9)
+    this.brickMat = facadeMaterial(0.88)
     this.battenMat = battenMaterial()
     this.townGlassMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -155,6 +157,7 @@ export class World {
       metalness: 0.15,
       envMapIntensity: 0.15,
       vertexColors: true,
+      side: THREE.DoubleSide,
     })
     this.roofMat = facadeMaterial(0.9)
     this.parkMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, vertexColors: true })
@@ -203,6 +206,31 @@ export class World {
   tagSpan(obj: THREE.Object3D, startYear: number | null, endYear: number | null): void {
     this.eraBits.push({ obj, startYear, endYear })
     obj.visible = spanVisible({ startYear, endYear }, this.eraYear)
+  }
+
+  /** Swap canvas placeholders for the Poly Haven maps once they arrive. */
+  applyCc0(maps: { asphalt: THREE.Texture; grass: THREE.Texture; plaster: THREE.Texture; brick: THREE.Texture; wood: THREE.Texture; concrete: THREE.Texture }): void {
+    const road = this.roadMat as THREE.MeshStandardMaterial
+    road.map = maps.asphalt
+    road.needsUpdate = true
+    const walk = this.walkMat as THREE.MeshStandardMaterial
+    walk.map = maps.concrete
+    walk.needsUpdate = true
+    const paper = this.paperMat as THREE.MeshStandardMaterial
+    paper.map = maps.plaster
+    paper.needsUpdate = true
+    const brick = this.brickMat as THREE.MeshStandardMaterial
+    brick.map = maps.brick
+    brick.needsUpdate = true
+    const batten = this.battenMat as THREE.MeshStandardMaterial
+    batten.map = maps.wood
+    batten.needsUpdate = true
+    const terrain = this.root.getObjectByName('terrain') as THREE.Mesh | undefined
+    const mat = terrain?.material as THREE.MeshStandardMaterial | undefined
+    if (mat) {
+      mat.map = maps.grass
+      mat.needsUpdate = true
+    }
   }
 
   setEra(year: number): void {
@@ -1112,15 +1140,18 @@ export class World {
         if (inDowntown(x, z) && (f & F_WATER) === 0) {
           const nearBuilding = this.buildingNear(ii, jj)
           const park = (f & F_PARK) !== 0 && (f & F_BUILDING) === 0 && !nearBuilding
-          hex = park ? 0x82945f : 0xd9d0c2
+          hex = park ? 0x6f8f4e : 0x7d9458
           vary = 1
           cover = park ? 2 : 0
         } else if (f & F_WATER) {
           hex = 0x8a7a58
           vary = 1
           cover = 0
-        } else if (this.hwyValley(x, z) || elev >= h.waterLevel + 18) {
-          hex = hillHex
+        } else if (this.hwyValley(x, z)) {
+          hex = season === 'summer' ? (n > 0.78 ? 0xb7a56a : n > 0.4 ? 0x6f8a4e : 0x8a7350) : 0x5f7d45
+          cover = 2
+        } else if (elev >= h.waterLevel + 18) {
+          hex = season === 'summer' ? (n > 0.7 ? 0xc4b07a : 0x8a9a58) : hillHex
           cover = 1
           if (season === 'spring' && n > 0.9) hex = n > 0.96 ? 0xe7a0b8 : 0xf2d36b
           else if (season === 'winter' && n > 0.92) hex = 0x6d8a48
@@ -1372,6 +1403,7 @@ export class World {
     const walls = new MeshBuilder()
     const shops = new MeshBuilder()
     const paper = new MeshBuilder()
+    const brick = new MeshBuilder()
     const battens = new MeshBuilder()
     const roofs = new MeshBuilder()
     const bartWalls = new MeshBuilder()
@@ -1427,9 +1459,16 @@ export class World {
         this.blockers.add(key, poly, this.roofOf(poly, dress.height), null)
         continue
       }
-      if (facade && inDowntown(sx, sz) && !later && facade.stories > 2) facade = { ...facade, stories: 2 }
+      // Mt Diablo Blvd is mostly one- and two-story retail. A baked height near
+      // 11 m is the apartments default, and that is the only downtown block that
+      // keeps a third story. Everything else stays low even if the extract guessed tall.
+      const boulevard = inDowntown(sx, sz) && !later
+      if (facade && boulevard) {
+        const stories = height >= 10.2 ? 3 : height >= 7.15 ? 2 : 1
+        facade = { ...facade, stories }
+      }
       let builtHeight = facade ? storyHeight(facade.stories) : height
-      if (inDowntown(sx, sz) && !later) builtHeight = Math.min(builtHeight, storyHeight(2))
+      if (boulevard) builtHeight = height >= 10.2 ? Math.min(9.6, Math.max(height, 8.8)) : height >= 7.15 ? 6.2 : 4.2
       else if (later) builtHeight = Math.min(16, Math.max(builtHeight, height))
       let wallPaint = facade ? facade.wall : wallHex
       let roofPaint = facade ? facade.roof : roofHex
@@ -1447,15 +1486,16 @@ export class World {
       const roofWanted = facade?.hero === 'pioneer' || (facade && !facade.hero && hash01((sx * 4) | 0) > 0.78) ? roofShape || 'gabled' : roofShape
       this.blockers.add(key, poly, this.roofOf(poly, builtHeight), later ? 1973 : null)
       const shop = kind === 'c' || kind === 's' || (name.length > 2 && height > 4)
-      let target = home || dress ? paper : facade ? (later ? bartPaper : facade.awning || shop ? shops : walls) : later ? (rich ? (shop ? bartShops : bartWalls) : bartPaper) : rich ? (shop ? shops : walls) : paper
+      let target = home || dress ? paper : facade ? (later ? bartPaper : paper) : later ? (rich ? (shop ? bartShops : bartWalls) : bartPaper) : rich ? (shop ? shops : walls) : paper
       if (wallPaint === BATTEN_HEX) target = later ? bartBattens : battens
+      else if (facade && !later && (facade.wall === 0x9a5a44 || facade.wall === 0x8e4e3c || facade.wall === 0xa46652)) target = brick
       this.extrude(poly, builtHeight, kind, target, later ? bartRoofs : roofs, rich, roofWanted, wallPaint, roofPaint, facade)
       let minY = Infinity
       for (let i = 0; i < n; i++) {
         const sample = this.height.sample(poly[i * 2], poly[i * 2 + 1])
         if (sample < minY) minY = sample
       }
-      punchFacade(glass, awnings, poly, minY - 0.2, builtHeight, facade?.awning ?? (shop ? 0x7a4a36 : 0))
+      punchFacade(glass, awnings, poly, minY - 0.2, builtHeight, facade?.awning ?? (shop || boulevard ? 0x7a4a36 : 0))
       if (facade?.hero && !this.heroesPlaced.has(facade.hero)) {
         this.heroesPlaced.add(facade.hero)
         addHeroAccent(group, facade.hero, sx, sz, this.height.sample(sx, sz))
@@ -1487,6 +1527,7 @@ export class World {
     this.addMesh(group, walls, this.windowMat, true)
     this.addMesh(group, shops, this.storeMat, true)
     this.addMesh(group, paper, this.paperMat, true)
+    this.addMesh(group, brick, this.brickMat, true)
     this.addMesh(group, battens, this.battenMat, true)
     this.addMesh(group, roofs, this.roofMat, true)
     this.addMesh(group, glass, this.townGlassMat, false)

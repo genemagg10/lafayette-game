@@ -211,7 +211,7 @@ const AWNING = [0x7a4a36, 0x3f5a4a]
 export const BATTEN_HEX = 0xcfc6b4
 
 export function inDowntown(x: number, z: number): boolean {
-  return x > 140 && x < 980 && z > -640 && z < -300
+  return x > 20 && x < 1040 && z > -720 && z < -220
 }
 
 export function coreBoulevard(name: string, x: number, z: number): boolean {
@@ -353,9 +353,9 @@ export function punchFacade(
     if (len < 2.2) continue
     const ux = dx / len
     const uz = dz / len
-    const ox = uz * 0.08
-    const oz = -ux * 0.08
-    const bays = Math.max(1, Math.round(len / 1.2))
+    const ox = uz * 0.16
+    const oz = -ux * 0.16
+    const bays = Math.max(1, Math.round(len / 2.4))
     const floors = height > 8.4 ? 3 : height > 5.2 ? 2 : 1
     const bandTop = storefront ? Math.min(y0 + 3.2, y0 + height - 0.35) : 0
     if (storefront && bandTop - y0 > 1.4) {

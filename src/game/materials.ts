@@ -320,7 +320,7 @@ function hillCoverTexture(): CanvasTexture {
   }
   hillTex = canvasTex((g, size) => {
     // Cooler than the painted straw. The grade warms it back toward #cdb07a.
-    g.fillStyle = '#c8c090'
+    g.fillStyle = '#8aa05c'
     g.fillRect(0, 0, size, size)
     // Stamp across the tile edges so a repeat does not show a straight seam.
     const wrap = (x: number, y: number, draw: (px: number, py: number) => void) => {
