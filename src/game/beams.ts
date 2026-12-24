@@ -201,7 +201,7 @@ function close(world: World, x: number, y: number, z: number, pin: Pin): boolean
 export function makeBeam(color: number, height: number): THREE.Group {
   const group = new THREE.Group()
   const light = new MeshBasicNodeMaterial({ color, transparent: true, depthWrite: false, side: THREE.DoubleSide })
-  light.opacityNode = uv().y.oneMinus().pow(1.6).mul(0.36)
+  light.opacityNode = uv().y.oneMinus().pow(2.4).mul(0.42)
   const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, height, 28, 1, true), light)
   shaft.position.y = height * 0.5
   const ring = new THREE.Mesh(

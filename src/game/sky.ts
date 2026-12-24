@@ -112,8 +112,15 @@ export function createSky() {
     const col = mix(noon, dusk, golden).toVar()
     col.assign(mix(night, col, day))
 
-    const spark = hash(dir.x.mul(173.0).add(dir.y.mul(911.0)).add(dir.z.mul(337.0)))
-    col.addAssign(vec3(spark).mul(smoothstep(float(0.04), float(-0.1), uAlt)).mul(smoothstep(float(0.985), float(1), spark)).mul(0.8))
+    // One star at most in each cell of a grid around the eye, set off-centre so no rows show.
+    const starAt = dir.mul(170)
+    const cell = starAt.floor()
+    const seed = cell.dot(vec3(1, 353, 719)).add(200000)
+    const place = vec3(hash(seed.add(1200000)), hash(seed.add(400000)), hash(seed.add(800000))).mul(0.5).add(0.25)
+    const near = smoothstep(float(0.24), float(0.05), starAt.sub(cell).sub(place).length())
+    const bright = pow(smoothstep(float(0.965), float(1), hash(seed)), float(2)).mul(1.1)
+    const dark = smoothstep(float(0.02), float(-0.12), uAlt).mul(smoothstep(float(0.02), float(0.3), h))
+    col.addAssign(vec3(0.86, 0.92, 1).mul(near).mul(bright).mul(dark))
 
     const sunTint = mix(vec3(1, 0.94, 0.82), vec3(1, 0.55, 0.24), golden)
     const glow = pow(sunDot, float(9)).mul(0.13).add(pow(sunDot, float(220)).mul(0.7))
