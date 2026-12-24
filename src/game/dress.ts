@@ -9,7 +9,7 @@ import { parkedCar, type CarState } from './cars.ts'
 
 /** A clipped shrub: a ball with its leaves standing off it. */
 function shrub(): THREE.BufferGeometry {
-  const geo = mergeVertices(new THREE.IcosahedronGeometry(0.42, 5).deleteAttribute('uv').deleteAttribute('normal'))
+  const geo = mergeVertices(new THREE.IcosahedronGeometry(0.42, 3).deleteAttribute('uv').deleteAttribute('normal'))
   const pos = geo.getAttribute('position')
   for (let i = 0; i < pos.count; i++) {
     const push = 0.86 + hash01(i * 7) * 0.24
@@ -96,7 +96,7 @@ export function dressTown(
   const dummy = new THREE.Object3D()
   const potGeo = new THREE.LatheGeometry(
     [[0, 0.44], [0.33, 0.44], [0.35, 0.52], [0.4, 0.52], [0.41, 0.47], [0.36, 0.2], [0.29, 0.02], [0.29, 0]].reverse().map(([x, y]) => new THREE.Vector2(x, y)),
-    18,
+    12,
   )
   const pots = new THREE.InstancedMesh(potGeo, new THREE.MeshStandardMaterial({ color: 0x8c8780, roughness: 0.85 }), spots.length)
   const shrubs = new THREE.InstancedMesh(shrub(), foliageMaterial(0x4a6b36, 0.9, 0.08), spots.length)

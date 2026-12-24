@@ -1,4 +1,6 @@
 import * as THREE from 'three'
+import { MeshBasicNodeMaterial } from 'three/webgpu'
+import { uv } from 'three/tsl'
 import type { Discover } from './discover.ts'
 import type { World } from './world.ts'
 
@@ -195,19 +197,19 @@ function close(world: World, x: number, y: number, z: number, pin: Pin): boolean
   return Math.abs(y - world.surface(pin.x, pin.z, null)) < 5
 }
 
-function makeBeam(color: number, height: number): THREE.Group {
+/** A ring on the ground under a soft column of light that fades out as it rises. */
+export function makeBeam(color: number, height: number): THREE.Group {
   const group = new THREE.Group()
-  const shaft = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.28, 0.85, height, 8, 1, true),
-    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide }),
-  )
+  const light = new MeshBasicNodeMaterial({ color, transparent: true, depthWrite: false, side: THREE.DoubleSide })
+  light.opacityNode = uv().y.oneMinus().pow(1.6).mul(0.36)
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, height, 28, 1, true), light)
   shaft.position.y = height * 0.5
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(1.15, 1.85, 22),
-    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false }),
+    new THREE.RingGeometry(1.4, 1.62, 40),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false }),
   )
   ring.rotation.x = -Math.PI / 2
-  ring.position.y = 0.18
+  ring.position.y = 0.14
   group.add(shaft, ring)
   return group
 }

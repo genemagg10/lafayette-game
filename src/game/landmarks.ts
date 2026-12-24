@@ -6,14 +6,13 @@ function ground(height: Heightfield, x: number, z: number): number {
   return height.sample(x, z)
 }
 
-/** Plaza, library porch, Town Hall Theatre, and a readable Park Theatre blade. */
+/** Plaza, library porch and Town Hall Theatre. */
 export function dressLandmarks(scene: THREE.Scene, height: Heightfield): THREE.Group {
   const root = new THREE.Group()
   root.name = 'landmarks'
   root.add(plaza(height))
   root.add(library(height))
   root.add(townHall(height))
-  root.add(theaterBlade(height))
   scene.add(root)
   return root
 }
@@ -139,26 +138,5 @@ function townHall(height: Heightfield): THREE.Group {
   )
   sign.position.set(0, 5.4, 4.08)
   g.add(body, roof, sign)
-  return g
-}
-
-function theaterBlade(height: Heightfield): THREE.Group {
-  const g = new THREE.Group()
-  g.name = 'park-theatre-blade'
-  const x = 368.8
-  const z = -418
-  g.position.set(x, ground(height, x, z), z)
-  const board = new THREE.Mesh(
-    new THREE.BoxGeometry(0.28, 4.6, 1.5),
-    new THREE.MeshStandardMaterial({ color: 0xf4efe4, emissive: 0xffb24a, emissiveIntensity: 0.7, roughness: 0.4 }),
-  )
-  board.position.set(4.6, 6.6, 0)
-  const face = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.35, 4.2),
-    new THREE.MeshBasicMaterial({ map: shopSignTexture('PARK'), toneMapped: false, side: THREE.DoubleSide }),
-  )
-  face.position.set(4.76, 6.6, 0)
-  face.rotation.y = Math.PI / 2
-  g.add(board, face)
   return g
 }

@@ -1,13 +1,16 @@
+import type { Front } from './facades.ts'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { Heightfield } from './height.ts'
 import { hash01 } from './math.ts'
 
-
 /**
  * A crown built from leaf sprays on six overlapping lobes. Every vertex carries the
  * normal of the rounded crown rather than of its card, so the sun wraps the whole
  * tree, and the inside of the crown is painted darker than the rim.
+ *
+ * Two crowns share the buffers: the full one, then one of a few large sprays for the
+ * distance. `crownDetail` picks between them with the draw range.
  */
 export function clusterCanopy(radius = 1): THREE.BufferGeometry {
   const lobes: [number, number, number, number][] = [
@@ -30,15 +33,14 @@ export function clusterCanopy(radius = 1): THREE.BufferGeometry {
   const forward = new THREE.Vector3(0, 0, 1)
   let salt = 3
   const rnd = () => hash01(++salt * 7)
-  for (const [lx, ly, lz, lr] of lobes) {
-    const cards = Math.round(26 * lr + 4)
+  const spray = ([lx, ly, lz, lr]: [number, number, number, number], cards: number, spread: number) => {
     for (let i = 0; i < cards; i++) {
       // Fibonacci sphere: even cover with no pole.
       const y = 1 - ((i + 0.5) / cards) * 2
       const ring = Math.sqrt(1 - y * y)
       const ang = i * 2.399963 + lr * 9
       out.set(Math.cos(ang) * ring, y, Math.sin(ang) * ring)
-      const size = lr * (0.62 + rnd() * 0.24)
+      const size = lr * (0.62 + rnd() * 0.24) * spread
       q.setFromUnitVectors(forward, out)
       tilt.setFromAxisAngle(forward, rnd() * Math.PI * 2)
       q.multiply(tilt)
@@ -68,6 +70,9 @@ export function clusterCanopy(radius = 1): THREE.BufferGeometry {
       index.push(at, at + 1, at + 2, at, at + 2, at + 3)
     }
   }
+  for (const lobe of lobes) spray(lobe, Math.round(26 * lobe[3] + 4), 1)
+  const full = index.length
+  for (const lobe of lobes) spray(lobe, 5, 1.45)
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3))
@@ -75,7 +80,19 @@ export function clusterCanopy(radius = 1): THREE.BufferGeometry {
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
   geo.setAttribute('phase', new THREE.BufferAttribute(new Float32Array(pos.length / 3), 1))
   geo.setIndex(index)
+  geo.userData.crown = { full, far: index.length - full }
+  geo.setDrawRange(0, full)
   return geo
+}
+
+/** Show the light crown once the nearest tree of an instanced wood is this far off. */
+export function crownDetail(mesh: THREE.InstancedMesh, eye: THREE.Vector3, reach = 130): void {
+  const parts = mesh.geometry.userData.crown as { full: number; far: number } | undefined
+  if (!parts) return
+  if (!mesh.boundingSphere) mesh.computeBoundingSphere()
+  const ball = mesh.boundingSphere
+  const far = ball !== null && ball.center.distanceTo(eye) - ball.radius > reach
+  mesh.geometry.setDrawRange(far ? parts.full : 0, far ? parts.far : parts.full)
 }
 
 /** Per-instance phase so the 4s sway does not lock a whole row. */
@@ -329,63 +346,102 @@ export function shopSignTexture(title: string): THREE.CanvasTexture {
   return tex
 }
 
-/** +1 when the boulevard (about z = -432) lies south of the building. */
-function towardStreet(z: number): number {
-  return Math.sign(-432 - z) || -1
+/** Letters stacked for a sign that hangs out over the pavement. */
+function bladeTexture(word: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas')
+  canvas.width = 128
+  canvas.height = 512
+  const g = canvas.getContext('2d')
+  if (!g) throw new Error('Canvas unavailable')
+  g.fillStyle = '#8f1f26'
+  g.fillRect(0, 0, 128, 512)
+  g.strokeStyle = '#ffd98a'
+  g.lineWidth = 6
+  g.strokeRect(9, 9, 110, 494)
+  g.fillStyle = '#fff3d0'
+  g.font = '700 92px Outfit, sans-serif'
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  const step = 460 / word.length
+  for (let i = 0; i < word.length; i++) g.fillText(word[i], 64, 30 + step * (i + 0.5))
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = 4
+  return tex
 }
 
-export function addHeroAccent(group: THREE.Group, hero: HeroId, x: number, z: number, y: number): void {
-  const face = towardStreet(z)
+/** The wall a hero building shows the boulevard, which runs near z = -432. */
+function streetFront(fronts: Front[]): Front | null {
+  let best: Front | null = null
+  let most = 0
+  for (const front of fronts) {
+    const mx = (front.x1 + front.x2) / 2
+    const mz = (front.z1 + front.z2) / 2
+    const toward = front.nz * Math.sign(-432 - mz) + Math.abs(front.nx) * 0.1 + mx * 1e-6
+    const score = Math.hypot(front.x2 - front.x1, front.z2 - front.z1) * Math.max(0, toward)
+    if (score <= most) continue
+    most = score
+    best = front
+  }
+  return best
+}
+
+/** The one feature that marks out a landmark building, fixed to its street wall. */
+export function addHeroAccent(group: THREE.Group, hero: HeroId, fronts: Front[]): void {
+  const front = streetFront(fronts)
+  if (!front) return
+  const width = Math.hypot(front.x2 - front.x1, front.z2 - front.z1)
+  // Local +Z points out from the wall, and the origin is the foot of the wall's middle.
+  const accent = new THREE.Group()
+  const reserve = (span: number) => front.taken.push([(width - span) / 2, (width + span) / 2])
+  accent.position.set((front.x1 + front.x2) / 2, front.base, (front.z1 + front.z2) / 2)
+  accent.rotation.y = Math.atan2(front.nx, front.nz)
   if (hero === 'theater') {
-    // Side marquee [S]. The letters also face along the boulevard so the street view can read them.
-    const mz = z + face * 4.4
-    const board = new THREE.Mesh(
-      new THREE.BoxGeometry(7.2, 1.6, 0.35),
-      new THREE.MeshStandardMaterial({ color: 0xf7f1e4, emissive: 0xffb03a, emissiveIntensity: 0.85, roughness: 0.4 }),
+    const span = Math.min(7.6, width * 0.7)
+    reserve(span)
+    const red = new THREE.MeshStandardMaterial({ color: 0x8f1f26, roughness: 0.5 })
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(span, 1, 1.9), red)
+    canopy.position.set(0, 3.95, 0.95)
+    const letters = new THREE.MeshBasicMaterial({ map: shopSignTexture('PARK THEATER') })
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(span - 0.3, 0.82), letters)
+    face.position.set(0, 3.95, 1.92)
+    const bulbs = new THREE.Mesh(
+      new THREE.BoxGeometry(span + 0.08, 0.09, 1.98),
+      new THREE.MeshStandardMaterial({ color: 0xfff1c2, emissive: 0xffd27a, emissiveIntensity: 1.1, roughness: 0.3 }),
     )
-    board.position.set(x, y + 6.4, mz)
-    const neon = new THREE.Mesh(
-      new THREE.BoxGeometry(5.4, 0.55, 0.08),
-      new THREE.MeshStandardMaterial({ color: 0xfff1c2, emissive: 0xffe28a, emissiveIntensity: 1.4, roughness: 0.2 }),
-    )
-    neon.position.set(x, y + 6.45, mz + face * 0.22)
-    const letters = shopSignTexture('PARK')
-    const front = new THREE.Mesh(
-      new THREE.PlaneGeometry(4.6, 1.05),
-      new THREE.MeshBasicMaterial({ map: letters, toneMapped: false, side: THREE.DoubleSide }),
-    )
-    front.position.set(x, y + 6.45, mz + face * 0.28)
-    const blade = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.5, 1.05),
-      new THREE.MeshBasicMaterial({ map: letters, toneMapped: false, side: THREE.DoubleSide }),
-    )
-    blade.rotation.y = Math.PI / 2
-    blade.position.set(x + 3.5, y + 6.45, mz)
-    group.add(board, neon, front, blade)
-    return
-  }
-  if (hero === 'garrett') {
+    bulbs.position.set(0, 3.42, 0.95)
+    const spine = new THREE.Mesh(new THREE.BoxGeometry(0.3, 4.4, 1.15), red)
+    spine.position.set(0, 6.75, 0.72)
+    accent.add(canopy, face, bulbs, spine)
+    const blade = new THREE.MeshBasicMaterial({ map: bladeTexture('PARK') })
+    for (const side of [-1, 1]) {
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.05, 4.2), blade)
+      sign.position.set(side * 0.16, 6.75, 0.72)
+      sign.rotation.y = (side * Math.PI) / 2
+      accent.add(sign)
+    }
+  } else if (hero === 'garrett') {
     const turret = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.35, 1.5, 12.2, 8),
-      new THREE.MeshStandardMaterial({ color: 0x8e4038, roughness: 0.78, flatShading: true }),
+      new THREE.CylinderGeometry(1.35, 1.5, 9.4, 16),
+      new THREE.MeshStandardMaterial({ color: 0x8e4038, roughness: 0.78 }),
     )
-    turret.position.set(x + 4.2, y + 6.1, z + face * 3.2)
-    const cap = new THREE.Mesh(
-      new THREE.ConeGeometry(1.9, 2.4, 8),
-      new THREE.MeshStandardMaterial({ color: 0x3a3330, roughness: 0.7, flatShading: true }),
-    )
-    cap.position.set(x + 4.2, y + 13.2, z + face * 3.2)
-    group.add(turret, cap)
-    return
+    turret.position.set(width / 2 - 0.9, 4.7, -0.6)
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(1.8, 2.2, 16), new THREE.MeshStandardMaterial({ color: 0x3a3330, roughness: 0.7 }))
+    cap.position.set(width / 2 - 0.9, 10.5, -0.6)
+    accent.add(turret, cap)
+  } else if (hero === 'pioneer') {
+    const wood = new THREE.MeshStandardMaterial({ color: 0x6e4a34, roughness: 0.8 })
+    const span = Math.min(8.5, width * 0.9)
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(span, 0.16, 1.9), wood)
+    canopy.position.set(0, 3.2, 0.95)
+    accent.add(canopy)
+    for (const side of [-1, 1]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 3.2, 0.14), wood)
+      post.position.set(side * (span / 2 - 0.2), 1.6, 1.75)
+      accent.add(post)
+    }
   }
-  if (hero === 'pioneer') {
-    const canopy = new THREE.Mesh(
-      new THREE.BoxGeometry(8.5, 0.16, 1.6),
-      new THREE.MeshStandardMaterial({ color: 0x6e4a34, roughness: 0.8 }),
-    )
-    canopy.position.set(x, y + 3.2, z + face * 3.4)
-    group.add(canopy)
-  }
+  group.add(accent)
 }
 
 export interface BlvdTree {

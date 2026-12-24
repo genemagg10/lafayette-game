@@ -52,6 +52,7 @@ export class Hud {
   private hereX = 0
   private hereZ = 0
   private miniSpan = 220
+  private route: number[] | null = null
   private reveal: ((x: number, z: number) => boolean) | null = null
   private marks: { name: string; x: number; z: number }[] = []
   private seals: { name: string; x: number; z: number; found: boolean }[] = []
@@ -840,6 +841,8 @@ export class Hud {
     gems: string
     distance: string
     activity: string
+    /** Flat x, z pairs to draw as the way to go. */
+    route: number[] | null
     miniSpan: number
   }): void {
     const set = (id: string, text: string) => {
@@ -870,6 +873,7 @@ export class Hud {
     this.hereX = state.x
     this.hereZ = state.z
     this.miniSpan = state.miniSpan
+    this.route = state.route
     this.drawMini(state.x, state.z, state.heading)
     if (this.mapOpen) this.paintMap()
   }
@@ -1008,6 +1012,36 @@ export class Hud {
     }
   }
 
+  /** Draw the way to go and return where it ends on the canvas. */
+  private drawRoute(ctx: CanvasRenderingContext2D, route: number[], width: number, to: (x: number, z: number) => [number, number]): [number, number] {
+    let end: [number, number] = [0, 0]
+    ctx.beginPath()
+    for (let i = 0; i < route.length; i += 2) {
+      end = to(route[i], route[i + 1])
+      if (i === 0) ctx.moveTo(end[0], end[1])
+      else ctx.lineTo(end[0], end[1])
+    }
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    ctx.strokeStyle = '#7a4d05'
+    ctx.lineWidth = width + 2
+    ctx.stroke()
+    ctx.strokeStyle = '#f2b33d'
+    ctx.lineWidth = width
+    ctx.stroke()
+    return end
+  }
+
+  private drawFlag(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+    ctx.beginPath()
+    ctx.arc(x, y, 7, 0, Math.PI * 2)
+    ctx.fillStyle = '#f2b33d'
+    ctx.fill()
+    ctx.lineWidth = 2.5
+    ctx.strokeStyle = '#1c2430'
+    ctx.stroke()
+  }
+
   drawMini(x: number, z: number, heading: number): void {
     const canvas = document.getElementById('mini') as HTMLCanvasElement | null
     if (!canvas) return
@@ -1038,6 +1072,13 @@ export class Hud {
       }
     }
     this.drawRoads(ctx, w, h, { x, z, span }, null)
+    if (this.route) {
+      const end = this.drawRoute(ctx, this.route, 5, (px, pz) => [w / 2 + ((px - x) / span) * (w / 2), h / 2 + ((pz - z) / span) * (h / 2)])
+      const ex = end[0] - w / 2
+      const ey = end[1] - h / 2
+      const inside = Math.min(1, (w / 2 - 12) / Math.max(1, Math.hypot(ex, ey)))
+      this.drawFlag(ctx, w / 2 + ex * inside, h / 2 + ey * inside)
+    }
     const now = performance.now()
     this.nibs = this.nibs.filter((nib) => now - nib.at < 700)
     ctx.lineCap = 'round'
@@ -1107,6 +1148,10 @@ export class Hud {
     const now = performance.now()
     if (this.atlas) this.drawAtlas(ctx, now)
     else this.drawRoads(ctx, canvas.width, canvas.height, null, null)
+    if (this.route) {
+      const [ex, ey] = this.drawRoute(ctx, this.route, 4, (x, z) => this.project(x, z))
+      this.drawFlag(ctx, ex, ey)
+    }
     const pins = this.seals.length ? this.seals : this.marks.map((mark) => ({ ...mark, found: true }))
     const colors = ['#2f5d34', '#1d4e89', '#9e2430', '#b8924a', '#7a4a36']
     ctx.textAlign = 'center'

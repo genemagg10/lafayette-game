@@ -5,7 +5,7 @@ import { WaterMesh } from 'three/addons/objects/WaterMesh.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Blockers, MeshBuilder, appendRibbon, drapePath, pointInPoly, tint } from './geom.ts'
 import { Heightfield, F_BUILDING, F_PARK, F_PARKING, F_ROAD, F_URBAN, F_WATER } from './height.ts'
-import { badgeTexture, battenMaterial, facadeMaterial, foliageMaterial, glassMaterial, waterMaterial, pavingMaterial, hillDry, hillMaterial, impostorMaterial, makeSignTexture, pillTexture, poiAccent, streetNameTexture, townLeafMaterial, trunkMaterial, type Textures } from './materials.ts'
+import { badgeTexture, battenMaterial, facadeMaterial, foliageMaterial, glassMaterial, waterMaterial, pavingMaterial, hillDry, hillMaterial, makeSignTexture, pillTexture, poiAccent, streetNameTexture, townLeafMaterial, trunkMaterial, type Textures } from './materials.ts'
 import { dressTown } from './dress.ts'
 import { dressFacade, type Front } from './facades.ts'
 import { SignBoard } from './signs.ts'
@@ -16,12 +16,13 @@ import { dressFifties } from './period.ts'
 import { forwardFromHeading, hash01, headingFromForward, wrapAngle } from './math.ts'
 import { addHouseLots } from './houses.ts'
 import { parseOsmColor, town } from './palette.ts'
-import { BATTEN_HEX, addHeroAccent, assignPhase, clusterCanopy, coreBoulevard, crownLift, facadeFor, greyIntersection, inDowntown, noteHero, plantBoulevard, storyHeight, treeTrunk, type BlvdTree, type Facade, type HeroId } from './downtown.ts'
+import { BATTEN_HEX, addHeroAccent, assignPhase, clusterCanopy, coreBoulevard, crownLift, facadeFor, greyIntersection, inDowntown, noteHero, plantBoulevard, storyHeight, treeTrunk, type BlvdTree, type Facade, type HeroId, crownDetail } from './downtown.ts'
 import { tileKey, tileOf, type TileSet, type VectorTile } from './tiles.ts'
 import { parkedCar, type CarState } from './cars.ts'
 import { signalGreen } from './traffic.ts'
 import { StreetLamps, type Lamp } from './lamps.ts'
 import type { Meta, Road, Season, WaterFile } from './types.ts'
+import type { Quality } from './pipeline.ts'
 
 interface TreeOccluder {
   x: number
@@ -48,6 +49,13 @@ interface Seg {
   paved: boolean
   name: string
   cls: string
+}
+
+interface Oak {
+  x: number
+  z: number
+  n: number
+  s: number
 }
 
 /** A dozen thin stalks leaning out of one root. */
@@ -101,16 +109,17 @@ export class World {
   private terrainColors: Float32Array | null = null
   private terrainAttr: Record<'position' | 'normal' | 'color' | 'ground', THREE.BufferAttribute> | null = null
   private terrain: TerrainChunks | null = null
-  /** Below 1, hills coarsen closer to the camera. Set by the quality tier. */
-  terrainReach = 1
+  /** Below 1, hills coarsen closer to the camera. */
+  private terrainReach = 1
   private groundCover: Float32Array | null = null
   private terrainCarved = false
   /** Grid window lowered since the last normal pass. */
   private carve = { i0: Infinity, i1: -1, j0: Infinity, j1: -1 }
   private season: Season = 'summer'
   private readonly canopies: THREE.InstancedMesh[] = []
+  /** Hillside crowns, which stay for good, unlike the ones that come and go with a tile. */
+  private readonly woods: THREE.InstancedMesh[] = []
   private readonly occluders: TreeOccluder[] = []
-  private readonly cardMats: THREE.MeshStandardMaterial[] = []
   private segCell = 40
   private readonly poles: { x: number; z: number; r: number }[] = []
   private readonly drivePolys: number[][] = []
@@ -122,8 +131,6 @@ export class World {
   private trunkMat: THREE.Material
   private canopyMat: THREE.Material
   private reedMat: THREE.Material
-  private impostorMat: THREE.Material
-  private impostorGeo: THREE.BufferGeometry
   private reservoir: THREE.Mesh | null = null
   private reflective: WaterMesh | null = null
   private readonly sunDir = new THREE.Vector3(0.2, 0.8, 0.3)
@@ -136,6 +143,8 @@ export class World {
   private readonly walkMat: MeshStandardNodeMaterial
   private readonly trailMat: THREE.MeshStandardMaterial
   private eraYear = 2026
+  /** Rings of 512 m tiles kept around the player. */
+  private tileReach = 2
   private readonly parkedCars = new Map<string, CarState[]>()
   private readonly heroesPlaced = new Set<string>()
   readonly townGlassMat: MeshStandardNodeMaterial
@@ -206,11 +215,6 @@ export class World {
     this.trunkMat = trunkMaterial()
     this.canopyMat = townLeafMaterial()
     this.reedMat = foliageMaterial(0x6a8f45, 0.9, 0.85)
-    this.impostorMat = impostorMaterial(textures.oak)
-    const card = new THREE.PlaneGeometry(4.4, 5.4)
-    card.translate(0, 2.7, 0)
-    const crossed = card.clone().rotateY(Math.PI / 2)
-    this.impostorGeo = mergeGeometries([card, crossed]) ?? card
 
     this.indexRoads()
     this.root.add(this.buildTerrain())
@@ -306,6 +310,12 @@ export class World {
         this.insertSeg(seg)
       }
     }
+  }
+
+  /** How far the hills stay fine and the town stays built, by quality tier. */
+  setQuality(quality: Quality): void {
+    this.terrainReach = quality === 'high' ? 1 : quality === 'medium' ? 0.7 : 0.45
+    this.tileReach = quality === 'low' ? 1 : 2
   }
 
   /**
@@ -778,11 +788,8 @@ export class World {
     this.paint(this.terrainColors, season)
     this.terrainAttr.color.needsUpdate = true
     this.terrainAttr.ground.needsUpdate = true
-    hillDry.value = season === 'summer' ? 1 : season === 'spring' ? 0.45 : 0
+    hillDry.value = season === 'summer' ? 1 : season === 'spring' ? 0.12 : 0
     for (const canopy of this.canopies) this.paintCanopy(canopy)
-    const tintHex = season === 'summer' ? 0xc6b15a : season === 'spring' ? 0x9ed07a : 0x6aaa78
-    ;(this.impostorMat as THREE.MeshStandardMaterial).color.setHex(tintHex)
-    for (const cards of this.cardMats) cards.color.setHex(tintHex)
   }
 
   /** Fetch and build the tiles around a point before the first frame. */
@@ -923,7 +930,7 @@ export class World {
     this.terrain?.update(camera.position, this.terrainReach)
     this.pickWater(camera.position)
     this.lamps?.update(camera.position)
-    const radius = airborne ? 3 : 2
+    const radius = this.tileReach + (airborne ? 1 : 0)
     this.forTiles(x, z, radius, (key, tx, tz) => {
       if (this.built.has(key) || this.empty.has(key) || this.inflight.has(key)) return
       void this.fetchTile(tx, tz, key)
@@ -938,15 +945,10 @@ export class World {
     const [cx, cz] = tileOf(x, z, this.tileset.originX, this.tileset.originZ, this.tileset.tileMeters)
     for (const [key, group] of this.built) {
       const [ix, iz] = key.split(',').map(Number)
-      const lod = group.userData.lod as
-        | { detail: THREE.Object3D[]; far: THREE.Object3D; mat?: THREE.MeshStandardMaterial }
-        | undefined
-      if (lod) {
-        lod.far.visible = false
-        for (const mesh of lod.detail) mesh.visible = true
-      }
+      for (const child of group.children) if (child instanceof THREE.InstancedMesh) crownDetail(child, camera.position)
       if (Math.abs(ix - cx) > radius + 1 || Math.abs(iz - cz) > radius + 1) this.unloadTile(key, group)
     }
+    for (const wood of this.woods) crownDetail(wood, camera.position)
     const camX = camera.position.x
     const camZ = camera.position.z
     const ranked = this.labels.map((sprite) => ({
@@ -1029,13 +1031,6 @@ export class World {
       if (obj.userData.label) drop.add(obj)
     })
     if (drop.size) this.labels.splice(0, this.labels.length, ...this.labels.filter((sprite) => !drop.has(sprite)))
-    const lod = group.userData.lod as { mat?: THREE.Material } | undefined
-    if (lod?.mat) {
-      lod.mat.dispose()
-      const mats = this.cardMats
-      const at = mats.indexOf(lod.mat as THREE.MeshStandardMaterial)
-      if (at >= 0) mats.splice(at, 1)
-    }
     this.blockers.clear(key)
     this.parkedCars.delete(key)
     this.streetNames.splice(
@@ -1535,7 +1530,7 @@ export class World {
       for (const front of lay) fronts.push(front)
       if (facade?.hero && !this.heroesPlaced.has(facade.hero)) {
         this.heroesPlaced.add(facade.hero)
-        addHeroAccent(group, facade.hero, sx, sz, this.height.sample(sx, sz))
+        addHeroAccent(group, facade.hero, lay)
       }
     }
     if (homes.length) {
@@ -2602,7 +2597,7 @@ export class World {
     const group = new THREE.Group()
     group.name = 'hill-cover'
     const h = this.height
-    const oaks: { x: number; z: number; n: number; s: number }[] = []
+    const oaks: Oak[] = []
     const keep = (x: number, z: number, n: number, roadPad: number, scale = 1) => {
       if (oaks.length >= 700) return
       if (inDowntown(x, z) || this.onFreeway(x, z)) return
@@ -2710,7 +2705,19 @@ export class World {
     if (group.children.length) this.root.add(group)
   }
 
-  private plantOaks(group: THREE.Group, spots: { x: number; z: number; n: number; s: number }[]): void {
+  /** Plant oaks in square districts, so a hillside out of view or far away can be skipped or drawn light. */
+  private plantOaks(group: THREE.Group, spots: Oak[]): void {
+    const plots = new Map<string, Oak[]>()
+    for (const spot of spots) {
+      const key = `${Math.floor(spot.x / 700)},${Math.floor(spot.z / 700)}`
+      const plot = plots.get(key)
+      if (plot) plot.push(spot)
+      else plots.set(key, [spot])
+    }
+    for (const plot of plots.values()) this.plantWood(group, plot)
+  }
+
+  private plantWood(group: THREE.Group, spots: Oak[]): void {
     const count = spots.length
     const trunkGeo = this.trunkGeo.clone()
     const canopyGeo = this.canopyGeo.clone()
@@ -2750,6 +2757,7 @@ export class World {
     canopy.castShadow = true
     canopy.receiveShadow = true
     canopy.userData.canopy = true
+    this.woods.push(canopy)
     group.add(trunks, canopy)
   }
 
@@ -2821,31 +2829,7 @@ export class World {
     canopy.receiveShadow = true
     canopy.userData.canopy = true
     this.canopies.push(canopy)
-    const cardMat = (this.impostorMat as THREE.MeshStandardMaterial).clone()
-    cardMat.transparent = true
-    cardMat.opacity = 0
-    this.cardMats.push(cardMat)
-    const cards = new THREE.InstancedMesh(this.impostorGeo, cardMat, count)
-    for (let i = 0; i < count; i++) {
-      const x = kept[i * 3]
-      const z = kept[i * 3 + 1]
-      const y = this.height.sample(x, z)
-      dummy.position.set(x, y, z)
-      dummy.rotation.set(0, hash01(i * 3) * Math.PI, 0)
-      dummy.scale.set(1, 0.9 + hash01(i + 4) * 0.35, 1)
-      dummy.updateMatrix()
-      cards.setMatrixAt(i, dummy.matrix)
-    }
-    cards.visible = false
-    group.add(trunks, canopy, cards)
-    const lod: { detail: THREE.Object3D[]; far: THREE.Object3D; mat?: THREE.MeshStandardMaterial } = group.userData.lod ?? {
-      detail: [],
-      far: cards,
-    }
-    lod.detail.push(trunks, canopy)
-    lod.far = cards
-    lod.mat = cardMat
-    group.userData.lod = lod
+    group.add(trunks, canopy)
   }
 
   private paintCanopy(mesh: THREE.InstancedMesh): void {

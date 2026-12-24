@@ -34,6 +34,8 @@ import { ERA_BY_ID, asToday, loadEra, loadEraCopy, saveEra, type EraId, type Era
 import { loadHistory } from './history.ts'
 import { Juice, Rewards } from './arcade.ts'
 import { Activities } from './beams.ts'
+import { Deliveries } from './deliveries.ts'
+import { RoadGraph } from './route.ts'
 import { createTownClock } from './period.ts'
 import { StreetAtlas } from './streets.ts'
 import type { CamKind, CamMode, Meta, RideKind, Road, WaterFile } from './types.ts'
@@ -148,6 +150,15 @@ function dingBubble(): THREE.Sprite {
   return sprite
 }
 
+/** What to give up, in order, when frames run slow. */
+const PACE = [
+  { scale: 1, trim: false, drop: false },
+  { scale: 0.84, trim: false, drop: false },
+  { scale: 0.7, trim: false, drop: false },
+  { scale: 0.7, trim: true, drop: false },
+  { scale: 0.7, trim: true, drop: true },
+]
+
 export class Game {
   private picture!: Picture
   private meadow!: Meadow
@@ -183,6 +194,7 @@ export class Game {
   private juice!: Juice
   private rewards!: Rewards
   private activities!: Activities
+  private deliveries!: Deliveries
   private meta!: Meta
   private ride: RideKind = 'foot'
   private active: Mount | null = null
@@ -197,7 +209,11 @@ export class Game {
   private last = 0
   private fps = 60
   private ema = 16.7
-  private adaptSteps = 0
+  /** Rung of the PACE ladder. */
+  private pace = 0
+  private paceHeld = false
+  private stepFrom = 0
+  private idleSteps = 0
   private fastFor = 0
   private sinceStep = 0
   private qualityLock = false
@@ -220,6 +236,8 @@ export class Game {
   private bird = 2
   private readonly coarse = matchMedia('(pointer: coarse)').matches
   private quality: Quality = prefersMobile() ? 'medium' : 'high'
+  /** The tier before any slow frames pulled it down. */
+  private chosen: Quality = this.quality
   private streets: StreetAtlas | null = null
   private readonly dev = new URLSearchParams(location.search).has('debug')
   private filmFrom = 0
@@ -290,6 +308,8 @@ export class Game {
     this.hud.onBloom = (on) => this.picture?.setBloom(on)
     this.hud.onQuality = (quality) => {
       this.qualityLock = true
+      this.chosen = quality
+      this.pace = 0
       this.picture?.setEconomy(false)
       this.applyQuality(quality)
     }
@@ -351,6 +371,7 @@ export class Game {
       this.hud.loading('Raising the hills and the reservoir…')
       const height = new Heightfield(terrainBuf, meta.terrain)
       this.world = new World(this.scene, meta, height, roads, water, tileset, textures, base)
+      this.world.setQuality(this.quality)
       this.world.setStorefronts(storefronts)
       this.scene.add(buildFreeway(BART_MEDIAN, (x, z) => height.sample(x, z)))
       this.hud.loading('Streaming downtown tiles…')
@@ -417,6 +438,12 @@ export class Game {
         spotAt('library', 818, -436),
         spotAt('reservoir', -813, 845),
         spotAt('plaza', 536, -428),
+      )
+      this.deliveries = new Deliveries(
+        this.scene,
+        this.world,
+        new RoadGraph(roads, (x, z, dx, dz, name) => this.world.sibling(x, z, dx, dz, name) > 0),
+        meta.pois,
       )
       this.juice.onStyle = (points) => {
         this.rewards.grant(1, `+${points} style`)
@@ -527,10 +554,9 @@ export class Game {
     const w = window.innerWidth
     const h = window.innerHeight
     const long = Math.max(w, h)
-    const trimmed = this.quality === 'low' || this.picture.economy
-    const cap = trimmed ? 0.75 : this.quality === 'medium' ? 1.25 : 1.5
-    const limit = trimmed ? long : this.quality === 'high' ? 1600 : this.quality === 'medium' ? 1280 : long
-    const pr = Math.min(window.devicePixelRatio || 1, cap, limit / Math.max(1, long), trimmed ? 0.75 : 8)
+    // A phone packs three pixels into each of ours. Past these edges the eye gains nothing.
+    const [cap, edge] = { high: [2, 1920], medium: [1.75, 1440], low: [1.25, 1024] }[this.quality]
+    const pr = Math.min(window.devicePixelRatio || 1, cap, edge / Math.max(1, long)) * PACE[this.pace].scale
     this.picture.renderer.setPixelRatio(pr)
     this.picture.renderer.setSize(w, h, false)
     this.camera.aspect = w / Math.max(1, h)
@@ -542,7 +568,7 @@ export class Game {
     this.atmo.shadows = quality !== 'low' && !this.picture.economy
     this.meadow?.setQuality(quality)
     this.traffic?.setQuality(quality)
-    if (this.world) this.world.terrainReach = quality === 'high' ? 1 : quality === 'medium' ? 0.7 : 0.45
+    this.world?.setQuality(quality)
     this.picture.setQuality(quality)
     this.syncWater()
     this.resize()
@@ -841,10 +867,13 @@ export class Game {
       const here = this.position()
       this.juice.update(dt, this.active instanceof Car ? this.active : null)
       const dusk = this.atmo.sunAlt < 0.22 && this.atmo.sunAlt > -0.12
+      if (this.eraId !== 'today') this.deliveries.clear()
+      const run = this.eraId === 'today' ? this.deliveries.update(dt, here.x, here.y, here.z, this.world) : null
       const note = this.activities.update(dt, here.x, here.y, here.z, this.world, this.discover, dusk)
-      if (note) {
-        if (note.gems > 0) this.rewards.grant(note.gems, note.text)
-        else this.hud.toast(note.text)
+      for (const item of [note, run]) {
+        if (!item) continue
+        if (item.gems > 0) this.rewards.grant(item.gems, item.text)
+        else this.hud.toast(item.text)
       }
       this.rewards.step(here.x, here.z, this.discover.placeCount().found)
     }
@@ -1319,47 +1348,67 @@ export class Game {
       heading: pos.heading,
       gems: this.rewards?.gemsLabel() ?? '0 gems',
       distance: this.rewards?.distanceLabel() ?? '0 m',
-      activity: this.activities?.label() ?? '',
+      activity: this.deliveries?.label() || this.activities?.label() || '',
+      route: this.deliveries?.route?.points ?? null,
       miniSpan: flying || this.ride === 'heli' ? 700 : 220,
     })
   }
 
+  /**
+   * Hold the frame rate by giving up sharpness first, then shadows and glow, then a tier.
+   * A phone in low power mode draws 30 frames whatever we do. When two steps down change
+   * nothing at 30, take the picture back and leave it alone.
+   */
   private maybeAdapt(dt: number): void {
-    if (this.photo || this.qualityLock || !this.picture) return
+    if (this.photo || this.qualityLock || !this.picture || this.paceHeld) return
     const presented = this.picture.presented
     if (presented === this.sawPresent) return
     this.sawPresent = presented
     if (presented < 120) return
     const ms = Math.min(80, Math.max(1, dt * 1000))
-    this.ema = this.ema * 0.9 + ms * 0.1
-    const fps = 1000 / this.ema
     this.sinceStep += dt
-    const canDrop = !this.picture.economy || this.quality === 'high'
-    if (fps < 34 && this.adaptSteps < 2 && canDrop && this.sinceStep > 1.2) {
-      this.adaptSteps += 1
-      this.sinceStep = 0
-      this.fastFor = 0
-      if (!this.picture.economy) this.picture.setEconomy(true)
-      else this.applyQuality('medium')
-      this.atmo.shadows = this.quality !== 'low' && !this.picture.economy
-      this.resize()
-      this.noteSoftened()
-    } else if (fps > 55 && this.adaptSteps > 0 && (this.picture.economy || this.quality !== 'high')) {
-      this.fastFor += dt
-      if (this.fastFor > 5) {
-        this.adaptSteps -= 1
-        this.fastFor = 0
-        this.sinceStep = 0
-        if (this.quality !== 'high') this.applyQuality('high')
-        else {
-          this.picture.setEconomy(false)
-          this.atmo.shadows = true
-          this.resize()
-        }
+    // The first frames after a step pay for new buffers and say nothing about the new pace.
+    if (this.sinceStep < 0.6) return
+    this.ema = this.ema ? this.ema * 0.94 + ms * 0.06 : ms
+    if (this.sinceStep < 2.2) return
+    const fps = 1000 / this.ema
+    if (this.stepFrom > 0) {
+      const stuck = Math.abs(fps - 30) < 1.6 && Math.abs(this.stepFrom - 30) < 1.6
+      this.stepFrom = 0
+      this.idleSteps = stuck ? this.idleSteps + 1 : 0
+      if (this.idleSteps >= 2) {
+        this.paceHeld = true
+        this.setPace(0)
+        return
       }
-    } else if (fps <= 55) {
+    }
+    if (fps < 38 && this.pace < PACE.length - 1) {
+      this.stepFrom = fps
+      this.fastFor = 0
+      this.setPace(this.pace + 1)
+      if (this.pace >= 3) this.noteSoftened()
+    } else if (fps > 56 && this.pace > 0) {
+      this.fastFor += dt
+      if (this.fastFor > 6) {
+        this.fastFor = 0
+        this.setPace(this.pace - 1)
+      }
+    } else {
       this.fastFor = 0
     }
+  }
+
+  private setPace(pace: number): void {
+    this.pace = pace
+    this.sinceStep = 0
+    this.ema = 0
+    const step = PACE[pace]
+    const lower = this.chosen === 'high' ? 'medium' : 'low'
+    const tier = step.drop ? lower : this.chosen
+    if (this.picture.economy !== step.trim) this.picture.setEconomy(step.trim)
+    if (this.quality !== tier) this.applyQuality(tier)
+    this.atmo.shadows = this.quality !== 'low' && !step.trim
+    this.resize()
   }
 
   private toldSoft = false

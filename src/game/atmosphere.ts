@@ -207,7 +207,7 @@ export class Atmosphere {
     this.moon.intensity = this.night * 0.55
     this.hemi.color.copy(this.skyFill).lerp(this.grayFog, this.overcast)
     this.hemi.groundColor.set(0x8a7a5c)
-    this.hemi.intensity = 0.1 + day * (0.42 + this.overcast * 0.7) + golden * 0.1
+    this.hemi.intensity = 0.2 + day * (0.42 + this.overcast * 0.7) + golden * 0.32
     bounceTint.value.set(0xb89a68)
     this.sun.castShadow = this.shadows && day > 0.02
 
@@ -217,7 +217,7 @@ export class Atmosphere {
     this.sky.uOvercast.value = this.overcast
     this.sky.uDrift.value.set(this.clock * 0.00042, this.clock * 0.00019)
     world.setSun(this.sunDir)
-    this.scene.environmentIntensity = 0.3 + day * 0.42
+    this.scene.environmentIntensity = 0.36 + day * 0.48
     gradeGolden.value = golden
     gradeNight.value = this.night
     windTime.value = this.clock
