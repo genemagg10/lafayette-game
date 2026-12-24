@@ -48,7 +48,9 @@ export class Input {
   private spaceDownAt = 0
   private flyHoldSent = false
   private stickId = -1
-  private lookId = -1
+  private stick: HTMLElement | null = null
+  private knob: HTMLElement | null = null
+  private readonly stickAt = { x: 0, y: 0 }
   private stickX = 0
   private stickY = 0
   private btn = new Set<string>()
@@ -86,107 +88,85 @@ export class Input {
       this.zoom += e.deltaY
     }, { passive: true })
 
-    const stick = document.getElementById('stick')
-    const knob = document.getElementById('knob')
-    const look = document.getElementById('lookpad')
+    this.stick = document.getElementById('stick')
+    this.knob = document.getElementById('knob')
     this.touchRoot = document.getElementById('touch')
-    const armTouch = () => {
-      this.usingTouch = true
-      this.applyTouch()
-    }
-    if (matchMedia('(pointer: coarse)').matches) armTouch()
-    const leftSide = (x: number) => x <= window.innerWidth * 0.5
-    const onControl = (target: EventTarget | null) => (target as HTMLElement | null)?.closest?.('button, a, input')
-    const takeStick = (id: number, x: number, y: number) => {
-      if (!stick || !this.touchWanted || !leftSide(x) || this.stickId >= 0 && this.stickId !== id) return
-      this.stickId = id
-      this.moveStickAt(x, y, stick, knob)
-    }
-    window.addEventListener('touchstart', (e) => {
-      armTouch()
-      const t = e.changedTouches[0]
-      if (!t || onControl(e.target)) return
-      if (!leftSide(t.clientX) || !this.touchWanted) return
-      takeStick(t.identifier, t.clientX, t.clientY)
-    }, { passive: false })
-    window.addEventListener('touchmove', (e) => {
-      if (!stick || this.stickId < 0) return
-      for (const t of e.changedTouches) {
-        if (t.identifier === this.stickId || leftSide(t.clientX)) this.moveStickAt(t.clientX, t.clientY, stick, knob)
-      }
-    }, { passive: false })
-    const endStick = (e: TouchEvent) => {
-      let held = false
-      for (const t of e.touches) if (leftSide(t.clientX)) held = true
-      if (!held) this.releaseStick(knob)
-    }
-    window.addEventListener('touchend', endStick)
-    window.addEventListener('touchcancel', endStick)
-
-    const pointerStick = (e: PointerEvent) => {
-      if (e.pointerType === 'mouse' || !stick || onControl(e.target)) return
-      armTouch()
-      if (e.type === 'pointerdown') {
-        if (!this.touchWanted || !leftSide(e.clientX)) return
-        this.stickId = e.pointerId
-        try {
-          stick.setPointerCapture?.(e.pointerId)
-        } catch {
-          // The pointer started on the road, not the stick. Window moves still track it.
-        }
-        this.moveStickAt(e.clientX, e.clientY, stick, knob)
-      } else if (e.pointerId === this.stickId) {
-        this.moveStickAt(e.clientX, e.clientY, stick, knob)
-      }
-    }
-    window.addEventListener('pointerdown', pointerStick)
-    window.addEventListener('pointermove', pointerStick)
-    window.addEventListener('pointerup', (e) => {
-      if (e.pointerId === this.stickId) this.releaseStick(knob)
-    })
-    window.addEventListener('pointercancel', (e) => {
-      if (e.pointerId === this.stickId) this.releaseStick(knob)
-    })
-
-    look?.addEventListener('touchstart', (e) => {
-      this.lookId = e.changedTouches[0].identifier
-    }, { passive: true })
-    look?.addEventListener('touchmove', (e) => {
-      for (const t of e.changedTouches) {
-        if (t.identifier === this.lookId) {
-          this.lookX += t.clientX - (this.prevLookX || t.clientX)
-          this.lookY += t.clientY - (this.prevLookY || t.clientY)
-          this.prevLookX = t.clientX
-          this.prevLookY = t.clientY
-        }
-      }
-    }, { passive: true })
-    const endLook = (e: TouchEvent) => {
-      for (const t of e.changedTouches) {
-        if (t.identifier === this.lookId) {
-          this.lookId = -1
-          this.prevLookX = 0
-          this.prevLookY = 0
-        }
-      }
-    }
-    look?.addEventListener('touchend', endLook)
-    look?.addEventListener('touchcancel', endLook)
-
+    if (matchMedia('(pointer: coarse)').matches) this.usingTouch = true
+    this.bindFingers()
     this.applyTouch()
 
     document.querySelectorAll<HTMLButtonElement>('#touch [data-act]').forEach((button) => {
-      const act = button.dataset.act || ''
+      // The label and the action change with the ride, so read the action at the press.
+      let held = ''
       const down = (e: Event) => {
-        this.btn.add(act)
+        held = button.dataset.act || ''
+        this.btn.add(held)
         e.preventDefault()
       }
-      const up = () => this.btn.delete(act)
-      button.addEventListener('touchstart', down, { passive: false })
-      button.addEventListener('touchend', up)
+      const up = () => this.btn.delete(held)
       button.addEventListener('pointerdown', down)
       button.addEventListener('pointerup', up)
+      button.addEventListener('pointercancel', up)
       button.addEventListener('pointerleave', up)
+    })
+  }
+
+  /**
+   * Left half walks, right half looks, and two fingers on the right zoom.
+   * The stick comes to wherever the thumb lands, so nobody has to look down for it.
+   */
+  private bindFingers(): void {
+    const looks = new Map<number, { x: number; y: number }>()
+    let spread = 0
+    const gap = () => {
+      const [a, b] = [...looks.values()]
+      return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0
+    }
+    window.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse') return
+      this.usingTouch = true
+      this.applyTouch()
+      const target = e.target as HTMLElement
+      const onScene = target === this.view || (this.touchRoot?.contains(target) && !target.closest('button'))
+      if (!this.touchWanted || !onScene) return
+      if (e.clientX < window.innerWidth * 0.45 && this.stickId < 0) {
+        this.stickId = e.pointerId
+        this.plantStick(e.clientX, e.clientY)
+      } else {
+        looks.set(e.pointerId, { x: e.clientX, y: e.clientY })
+        spread = gap()
+      }
+    })
+    window.addEventListener('pointermove', (e) => {
+      if (e.pointerId === this.stickId) {
+        this.moveStick(e.clientX, e.clientY)
+        return
+      }
+      const last = looks.get(e.pointerId)
+      if (!last) return
+      if (looks.size === 1) {
+        this.lookX += e.clientX - last.x
+        this.lookY += e.clientY - last.y
+      }
+      last.x = e.clientX
+      last.y = e.clientY
+      if (looks.size === 2) {
+        const now = gap()
+        this.zoom += (spread - now) * 4
+        spread = now
+      }
+    })
+    const lift = (e: PointerEvent) => {
+      looks.delete(e.pointerId)
+      if (e.pointerId === this.stickId) this.releaseStick()
+    }
+    window.addEventListener('pointerup', lift)
+    window.addEventListener('pointercancel', lift)
+    // A call or the app switcher can take the finger away without telling the page.
+    document.addEventListener('visibilitychange', () => {
+      looks.clear()
+      this.releaseStick()
+      this.btn.clear()
     })
   }
 
@@ -206,32 +186,47 @@ export class Input {
     canvas.addEventListener('contextmenu', (e) => e.preventDefault())
   }
 
-  private prevLookX = 0
-  private prevLookY = 0
-
-  private releaseStick(knob: HTMLElement | null): void {
+  private releaseStick(): void {
     this.stickId = -1
     this.stickX = 0
     this.stickY = 0
-    if (knob) knob.style.transform = 'translate(-50%, -50%)'
+    if (this.stick) {
+      this.stick.style.left = ''
+      this.stick.style.top = ''
+      this.stick.style.bottom = ''
+      this.stick.classList.remove('held')
+    }
+    if (this.knob) this.knob.style.transform = 'translate(-50%, -50%)'
   }
 
-  private moveStickAt(clientX: number, clientY: number, stick: HTMLElement, knob: HTMLElement | null): void {
-    const rect = stick.getBoundingClientRect()
-    const max = rect.width * 0.36
-    if (!(max > 8)) return
-    const cx = rect.left + rect.width / 2
-    const cy = rect.top + rect.height / 2
-    let dx = clientX - cx
-    let dy = clientY - cy
+  private plantStick(x: number, y: number): void {
+    const stick = this.stick
+    if (!stick) return
+    const half = stick.offsetWidth / 2
+    this.stickAt.x = Math.max(half + 6, x)
+    this.stickAt.y = Math.min(window.innerHeight - half - 6, Math.max(half + 6, y))
+    stick.style.left = `${this.stickAt.x - half}px`
+    stick.style.top = `${this.stickAt.y - half}px`
+    stick.style.bottom = 'auto'
+    stick.classList.add('held')
+    this.moveStick(x, y)
+  }
+
+  private moveStick(x: number, y: number): void {
+    const max = (this.stick?.offsetWidth ?? 110) * 0.4
+    let dx = x - this.stickAt.x
+    let dy = y - this.stickAt.y
     const len = Math.hypot(dx, dy)
-    if (len > max && len > 0) {
+    if (len > max) {
       dx = (dx / len) * max
       dy = (dy / len) * max
     }
-    this.stickX = dx / max
-    this.stickY = dy / max
-    if (knob) knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`
+    // The middle is dead, so a resting thumb does not creep.
+    const pull = Math.min(1, len / max)
+    const live = pull < 0.12 ? 0 : (pull - 0.12) / 0.88 / pull
+    this.stickX = (dx / max) * live
+    this.stickY = (dy / max) * live
+    if (this.knob) this.knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`
   }
 
   private down(code: string): boolean {
@@ -267,10 +262,12 @@ export class Input {
     this.throttle = Math.max(-1, Math.min(1, my))
     const rt = trigger(7)
     const lt = trigger(6)
+    if (this.btn.has('gas')) this.throttle = 1
+    if (this.btn.has('brake')) this.throttle = -1
     if (rt > 0.05) this.throttle = Math.max(this.throttle, rt)
     if (lt > 0.05) this.throttle = Math.min(this.throttle, -lt)
 
-    const deflected = Math.hypot(this.stickX, this.stickY) > 0.86
+    const deflected = Math.hypot(this.stickX, this.stickY) > 0.93
     this.sprint = this.down('ShiftLeft') || this.down('ShiftRight') || btn(7) || this.btn.has('run') || deflected
     this.handbrake = this.down('Space') || btn(0) || this.btn.has('jump')
     let ascend = 0

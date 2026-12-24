@@ -7,7 +7,10 @@
 }
 
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; overflow: hidden; touch-action: none; }
+html, body {
+  margin: 0; height: 100%; overflow: hidden; touch-action: none; overscroll-behavior: none;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+}
 button, input { font: inherit; }
 button { cursor: pointer; }
 #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
@@ -824,11 +827,13 @@ body:has(#loading:not([hidden])) #touch,
 body:has(#title:not([hidden])) #touch,
 body:has(#cast:not([hidden])) #touch { display: none !important; }
 #stick {
-  pointer-events: auto; position: absolute; left: 1.2rem; bottom: 1.4rem;
+  pointer-events: auto; position: absolute;
+  left: calc(1.2rem + env(safe-area-inset-left)); bottom: calc(1.4rem + env(safe-area-inset-bottom));
   width: 128px; height: 128px; border-radius: 50%;
   background: rgba(244, 239, 228, 0.35); border: 2px solid rgba(28, 36, 48, 0.25);
-  touch-action: none;
+  touch-action: none; opacity: 0.6; transition: opacity 0.2s;
 }
+#stick.held { opacity: 1; }
 #knob {
   position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; border-radius: 50%;
   background: rgba(47, 93, 52, 0.85); transform: translate(-50%, -50%);
@@ -849,6 +854,15 @@ body:has(#cast:not([hidden])) #touch { display: none !important; }
   background: #9e2430; color: #fff; font-weight: 700;
   box-shadow: 0 10px 22px rgba(28, 36, 48, 0.28);
 }
+#pedals { display: flex; align-items: flex-end; gap: 0.55rem; }
+#pedals [hidden] { display: none; }
+#gas, #brake {
+  width: 72px; height: 72px; border-radius: 22px; padding: 0; font-weight: 700; color: #fff;
+  background: rgba(28, 36, 48, 0.82); box-shadow: 0 10px 22px rgba(28, 36, 48, 0.28);
+}
+#gas { height: 96px; background: #2f5d34; }
+#touch-actions button { touch-action: none; }
+#touch-actions button:active { filter: brightness(1.25); }
 #context-btn.spring { animation: spring 0.38s ease; }
 @keyframes spring {
   0% { transform: scale(0.86); }
@@ -931,7 +945,7 @@ body:has(#cast:not([hidden])) #touch { display: none !important; }
   #gems, #distance { text-shadow: 0 1px 0 rgba(255, 252, 247, 0.85); }
   #mini { width: 72px; height: 72px; }
   #menu-sheet { top: max(10.8rem, calc(env(safe-area-inset-top) + 10.2rem)); }
-  #stick { width: 104px; height: 104px; left: 0.45rem; bottom: 0.5rem; }
+  #stick { width: 104px; height: 104px; left: calc(0.6rem + env(safe-area-inset-left)); bottom: calc(0.7rem + env(safe-area-inset-bottom)); }
   #context-btn { width: 68px; height: 68px; }
   #prompt { bottom: 30%; max-width: 72vw; }
 }

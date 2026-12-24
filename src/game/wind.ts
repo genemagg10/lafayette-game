@@ -39,8 +39,9 @@ export function swayFromTip() {
   return sway(attribute('tip', 'float'))
 }
 
+/** Bends with height above the plant's own root. `positionLocal` already holds world metres once a mesh is instanced. */
 export function swayFromHeight(scale = 0.5) {
-  return sway(positionLocal.y.max(0).mul(scale))
+  return sway(positionGeometry.y.max(0).mul(scale))
 }
 
 /**
@@ -67,7 +68,7 @@ export function canopySway() {
 
 export function clothMaterial(hex: number): MeshStandardNodeMaterial {
   const material = new MeshStandardNodeMaterial({ color: hex, roughness: 0.68, metalness: 0.03, side: DoubleSide })
-  material.positionNode = positionLocal.add(sway(positionLocal.y.negate().max(0).mul(1.5)) as never)
+  material.positionNode = positionLocal.add(sway(positionGeometry.y.negate().max(0).mul(1.5)) as never)
   return material
 }
 
@@ -87,7 +88,6 @@ export const sunDirShade = uniform(new Vector3(0.25, 0.85, 0.2))
 export const bounceTint = uniform(new Color(0xd4b36a))
 export const shaftGain = uniform(0.35)
 export const shaftColor = uniform(new Vector3(1, 0.78, 0.42))
-export const dofGain = uniform(0.32)
 export const valleyFog = uniform(0)
 export const farHaze = uniform(0)
 export const invProj = uniform(new Matrix4())

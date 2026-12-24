@@ -283,6 +283,13 @@ export class AudioBus {
     this.tone(311, 0.38, 'square', 0.05)
   }
 
+  /** Another driver, somewhere near. */
+  passingHorn(distance: number): void {
+    const gain = 0.05 / (1 + Math.max(0, distance) * 0.12)
+    this.tone(415, 0.24, 'sawtooth', gain)
+    this.tone(330, 0.24, 'square', gain * 0.5)
+  }
+
   foot(bright = true): void {
     if (!this.ctx || !this.master || Math.random() > 0.85) return
     const t = this.ctx.currentTime

@@ -2,21 +2,59 @@ import * as THREE from 'three'
 import type { Heightfield } from './height.ts'
 import { F_WATER } from './height.ts'
 import type { Road } from './types.ts'
-import { hash01 } from './math.ts'
+import { hash01, headingFromForward } from './math.ts'
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
+import { foliageMaterial } from './materials.ts'
+import { parkedCar, type CarState } from './cars.ts'
 
-/** Parked cars, planters, and benches along Mt. Diablo Boulevard. */
+/** A clipped shrub: a ball with its leaves standing off it. */
+function shrub(): THREE.BufferGeometry {
+  const geo = mergeVertices(new THREE.IcosahedronGeometry(0.42, 5).deleteAttribute('uv').deleteAttribute('normal'))
+  const pos = geo.getAttribute('position')
+  for (let i = 0; i < pos.count; i++) {
+    const push = 0.86 + hash01(i * 7) * 0.24
+    pos.setXYZ(i, pos.getX(i) * push, pos.getY(i) * push * 0.9 + 0.82, pos.getZ(i) * push)
+  }
+  geo.computeVertexNormals()
+  return geo
+}
+
+/** Seat and back of a street bench, one slat at a time. Local z runs along the bench. */
+function slats(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = []
+  for (let i = 0; i < 4; i++) parts.push(new THREE.BoxGeometry(0.095, 0.035, 1.7).translate(-0.17 + i * 0.112, 0.45, 0))
+  for (let i = 0; i < 3; i++) parts.push(new THREE.BoxGeometry(0.03, 0.095, 1.7).rotateZ(-0.2).translate(0.235 + i * 0.024, 0.57 + i * 0.118, 0))
+  return mergeGeometries(parts) ?? parts[0]
+}
+
+function ironwork(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = []
+  for (const z of [-0.72, 0.72]) {
+    parts.push(new THREE.BoxGeometry(0.045, 0.43, 0.05).translate(-0.17, 0.215, z))
+    parts.push(new THREE.BoxGeometry(0.045, 0.9, 0.05).rotateZ(-0.16).translate(0.245, 0.44, z))
+    parts.push(new THREE.BoxGeometry(0.42, 0.035, 0.05).translate(0.01, 0.42, z))
+    parts.push(new THREE.BoxGeometry(0.4, 0.03, 0.05).translate(0.02, 0.66, z))
+    parts.push(new THREE.BoxGeometry(0.03, 0.23, 0.05).translate(-0.16, 0.54, z))
+  }
+  return mergeGeometries(parts) ?? parts[0]
+}
+
+/** Planters and benches along Mt. Diablo Boulevard. Returns the cars parked at its curbs. */
 export function dressTown(
   root: THREE.Object3D,
   roads: Road[],
   height: Heightfield,
   spawn: { x: number; z: number },
-): void {
-  const spots: { x: number; z: number; h: number; salt: number }[] = []
+  sibling: (x: number, z: number, dx: number, dz: number, name: string) => number,
+  nearJunction: (x: number, z: number, name: string, slack: number) => boolean,
+): CarState[] {
+  const cars: CarState[] = []
+  const spots: { x: number; z: number; h: number; side: number; salt: number }[] = []
   for (const road of roads) {
     if (!/diablo boulevard/i.test(road.n) || road.d) continue
     const n = road.p.length / 3
     let carry = 8
-    for (let i = 0; i < n - 1 && spots.length < 72; i++) {
+    for (let i = 0; i < n - 1 && spots.length < 150; i++) {
       const ax = road.p[i * 3]
       const az = road.p[i * 3 + 1]
       const bx = road.p[(i + 1) * 3]
@@ -26,88 +64,75 @@ export function dressTown(
       const dx = (bx - ax) / len
       const dz = (bz - az) / len
       let d = carry
-      while (d < len && spots.length < 72) {
+      while (d < len && spots.length < 150) {
         const x = ax + dx * d
         const z = az + dz * d
         const along = (x - spawn.x) ** 2 + (z - spawn.z) ** 2
         if (along < 680 * 680 && along > 16 * 16 && hash01((x * 3) | 0) > 0.28) {
-          const side = hash01((z * 5) | 0) > 0.5 ? 1 : -1
-          const curb = 7.8
-          const px = x - dz * curb * side
-          const pz = z + dx * curb * side
-          if ((height.flag(px, pz) & F_WATER) === 0) {
-            spots.push({ x: px, z: pz, h: Math.atan2(dx, -dz), salt: spots.length * 17 + ((x * 10) | 0) })
+          const gap = sibling(x, z, dx, dz, road.n)
+          const side = gap ? -Math.sign(gap) : hash01((z * 5) | 0) > 0.5 ? 1 : -1
+          const at = (off: number) => ({ x: x - dz * off * side, z: z + dx * off * side })
+          const salt = spots.length * 17 + ((x * 10) | 0)
+          // Street furniture stands back from the curb. The car sits in the bay beside it.
+          const walk = at(gap ? 8.8 : road.w * 0.5 + 1.8)
+          if ((height.flag(walk.x, walk.z) & F_WATER) === 0) {
+            spots.push({ ...walk, h: Math.atan2(dx, -dz), side, salt })
+            // Leave the corners clear, so nobody parks on a crosswalk.
+            if (gap && hash01(salt + 3) > 0.25 && !nearJunction(x, z, road.n, 11)) {
+              const bay = at(4.55)
+              // Parked with the traffic, so the other carriageway is on the left.
+              const way = gap < 0 ? 1 : -1
+              cars.push(parkedCar(bay.x, height.sample(bay.x, bay.z) + 0.1, bay.z, headingFromForward(dx * way, dz * way), salt))
+            }
           }
         }
-        d += 26
+        d += 11
       }
       carry = d - len
     }
   }
-  if (!spots.length) return
+  if (!spots.length) return cars
 
-  const paint = [0xf4efe4, 0x3d7a6a, 0xc4553a, 0x243044, 0xe7c36a, 0x6d7c8a]
-  const bodyGeo = new THREE.BoxGeometry(1.7, 0.48, 4.05)
-  bodyGeo.translate(0, 0.62, 0)
-  const cabinGeo = new THREE.BoxGeometry(1.52, 0.42, 1.85)
-  cabinGeo.translate(0, 1.02, -0.1)
-  const bodyMat = new THREE.MeshStandardMaterial({ roughness: 0.42, metalness: 0.18 })
-  const glass = new THREE.MeshStandardMaterial({ color: 0x1c2a33, roughness: 0.12, metalness: 0.45 })
-  const bodies = new THREE.InstancedMesh(bodyGeo, bodyMat, spots.length)
-  const cabins = new THREE.InstancedMesh(cabinGeo, glass, spots.length)
-  bodies.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(spots.length * 3), 3)
   const dummy = new THREE.Object3D()
-  const color = new THREE.Color()
-  for (let i = 0; i < spots.length; i++) {
-    const s = spots[i]
-    dummy.position.set(s.x, height.sample(s.x, s.z), s.z)
-    dummy.rotation.set(0, -s.h + (hash01(s.salt) > 0.5 ? Math.PI : 0), 0)
-    dummy.scale.set(1, 1, 1)
-    dummy.updateMatrix()
-    bodies.setMatrixAt(i, dummy.matrix)
-    cabins.setMatrixAt(i, dummy.matrix)
-    color.setHex(paint[s.salt % paint.length])
-    bodies.setColorAt(i, color)
+  const potGeo = new THREE.LatheGeometry(
+    [[0, 0.44], [0.33, 0.44], [0.35, 0.52], [0.4, 0.52], [0.41, 0.47], [0.36, 0.2], [0.29, 0.02], [0.29, 0]].reverse().map(([x, y]) => new THREE.Vector2(x, y)),
+    18,
+  )
+  const pots = new THREE.InstancedMesh(potGeo, new THREE.MeshStandardMaterial({ color: 0x8c8780, roughness: 0.85 }), spots.length)
+  const shrubs = new THREE.InstancedMesh(shrub(), foliageMaterial(0x4a6b36, 0.9, 0.08), spots.length)
+  for (const mesh of [pots, shrubs]) {
+    mesh.castShadow = true
+    mesh.receiveShadow = true
   }
-  bodies.castShadow = false
-  bodies.receiveShadow = false
-  cabins.castShadow = false
-  cabins.receiveShadow = false
-  root.add(bodies, cabins)
-
-  const potGeo = new THREE.CylinderGeometry(0.42, 0.5, 0.55, 7)
-  potGeo.translate(0, 0.28, 0)
-  const shrubGeo = new THREE.SphereGeometry(0.55, 7, 6)
-  shrubGeo.translate(0, 0.95, 0)
-  const pots = new THREE.InstancedMesh(potGeo, new THREE.MeshStandardMaterial({ color: 0xc4553a, roughness: 0.8 }), spots.length)
-  const shrubs = new THREE.InstancedMesh(shrubGeo, new THREE.MeshStandardMaterial({ color: 0x2f5d34, roughness: 0.9 }), spots.length)
   for (let i = 0; i < spots.length; i++) {
     const s = spots[i]
     const side = hash01(s.salt + 3) > 0.5 ? 1 : -1
-    dummy.position.set(s.x + Math.cos(s.h) * 1.8 * side, height.sample(s.x, s.z), s.z + Math.sin(s.h) * 1.8 * side)
-    dummy.rotation.set(0, 0, 0)
+    dummy.position.set(s.x + Math.sin(s.h) * 1.8 * side, height.sample(s.x, s.z) + 0.1, s.z - Math.cos(s.h) * 1.8 * side)
+    dummy.rotation.set(0, s.salt, 0)
     dummy.updateMatrix()
     pots.setMatrixAt(i, dummy.matrix)
     shrubs.setMatrixAt(i, dummy.matrix)
   }
   root.add(pots, shrubs)
 
-  const benchGeo = new THREE.BoxGeometry(1.4, 0.08, 0.42)
-  benchGeo.translate(0, 0.48, 0)
-  const legGeo = new THREE.BoxGeometry(1.3, 0.4, 0.08)
-  legGeo.translate(0, 0.2, 0)
-    const count = Math.min(24, spots.length)
-  const wood = new THREE.MeshStandardMaterial({ color: 0x8d5a3c, roughness: 0.8 })
-  const iron = new THREE.MeshStandardMaterial({ color: 0x2b3138, roughness: 0.6 })
-  const seats = new THREE.InstancedMesh(benchGeo, wood, count)
-  const legs = new THREE.InstancedMesh(legGeo, iron, count)
+  const count = Math.min(24, spots.length)
+  const wood = new THREE.MeshStandardMaterial({ color: 0x7a5236, roughness: 0.75 })
+  const iron = new THREE.MeshStandardMaterial({ color: 0x1f2526, roughness: 0.5, metalness: 0.4 })
+  const seats = new THREE.InstancedMesh(slats(), wood, count)
+  const legs = new THREE.InstancedMesh(ironwork(), iron, count)
   for (let i = 0; i < count; i++) {
     const s = spots[i * 2] ?? spots[i]
-    dummy.position.set(s.x, height.sample(s.x, s.z), s.z)
-    dummy.rotation.set(0, -s.h, 0)
+    dummy.position.set(s.x, height.sample(s.x, s.z) + 0.1, s.z)
+    // The back is toward the shops, and the seat looks at the road.
+    dummy.rotation.set(0, -s.h + (s.side > 0 ? 0 : Math.PI), 0)
     dummy.updateMatrix()
     seats.setMatrixAt(i, dummy.matrix)
     legs.setMatrixAt(i, dummy.matrix)
   }
+  for (const mesh of [seats, legs]) {
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+  }
   root.add(seats, legs)
+  return cars
 }

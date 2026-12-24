@@ -1,45 +1,81 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { MeshBuilder } from './geom.ts'
 import type { Heightfield } from './height.ts'
 import { hash01 } from './math.ts'
 
-const LEAF_LO = [0x62 / 255, 0x78 / 255, 0x3e / 255]
-const LEAF_HI = [0x8a / 255, 0xaa / 255, 0x62 / 255]
 
 /**
- * Five lobes, each offset by up to 0.4 of the crown radius.
- * Body sits near #6e8a4a. The top facet is the lighter mix.
+ * A crown built from leaf sprays on six overlapping lobes. Every vertex carries the
+ * normal of the rounded crown rather than of its card, so the sun wraps the whole
+ * tree, and the inside of the crown is painted darker than the rim.
  */
 export function clusterCanopy(radius = 1): THREE.BufferGeometry {
-  // Layered alpha cards, not spheres. Six upright sprays plus two tilted
-  // shelves read as oak, plane, or redwood once the instance is scaled.
-  const cards: THREE.BufferGeometry[] = []
-  const sprays: [number, number, number, number, number][] = [
-    [0, 0.2, 0, 0, 1.05],
-    [0.12, 0.08, 0.06, 0.85, 0.95],
-    [-0.12, 0.28, -0.08, 1.7, 0.9],
-    [0.06, 0.5, 0.1, 2.55, 0.82],
-    [-0.08, 0.68, 0.04, 3.4, 0.74],
-    [0.16, 0.36, -0.12, 4.2, 0.78],
+  const lobes: [number, number, number, number][] = [
+    [0, 0.86, 0, 0.72],
+    [0.52, 0.72, 0.18, 0.5],
+    [-0.46, 0.78, 0.3, 0.52],
+    [0.1, 0.7, -0.54, 0.5],
+    [-0.28, 1.16, -0.2, 0.46],
+    [0.26, 1.2, 0.16, 0.44],
   ]
-  for (const [ox, oy, oz, yaw, scale] of sprays) {
-    const w = radius * 1.55 * scale
-    const h = radius * 1.45 * scale
-    const card = new THREE.PlaneGeometry(w, h)
-    card.rotateY(yaw)
-    card.translate(ox * radius, (oy + 0.55) * radius, oz * radius)
-    cards.push(card)
+  const pos: number[] = []
+  const nor: number[] = []
+  const uvs: number[] = []
+  const col: number[] = []
+  const index: number[] = []
+  const q = new THREE.Quaternion()
+  const tilt = new THREE.Quaternion()
+  const out = new THREE.Vector3()
+  const v = new THREE.Vector3()
+  const forward = new THREE.Vector3(0, 0, 1)
+  let salt = 3
+  const rnd = () => hash01(++salt * 7)
+  for (const [lx, ly, lz, lr] of lobes) {
+    const cards = Math.round(26 * lr + 4)
+    for (let i = 0; i < cards; i++) {
+      // Fibonacci sphere: even cover with no pole.
+      const y = 1 - ((i + 0.5) / cards) * 2
+      const ring = Math.sqrt(1 - y * y)
+      const ang = i * 2.399963 + lr * 9
+      out.set(Math.cos(ang) * ring, y, Math.sin(ang) * ring)
+      const size = lr * (0.62 + rnd() * 0.24)
+      q.setFromUnitVectors(forward, out)
+      tilt.setFromAxisAngle(forward, rnd() * Math.PI * 2)
+      q.multiply(tilt)
+      tilt.setFromEuler(new THREE.Euler((rnd() - 0.5) * 1.3, (rnd() - 0.5) * 1.3, 0))
+      q.multiply(tilt)
+      const cx = lx + out.x * lr * 0.74
+      const cy = ly + out.y * lr * 0.62
+      const cz = lz + out.z * lr * 0.74
+      const at = pos.length / 3
+      const shade = 0.86 + rnd() * 0.26
+      for (const [u, w] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        v.set(u * size, w * size, 0).applyQuaternion(q)
+        const x = cx + v.x
+        const yy = cy + v.y
+        const z = cz + v.z
+        pos.push(x * radius, yy * radius, z * radius)
+        v.set(x * 0.9, yy - 0.72, z * 0.9)
+        const depth = Math.min(1, v.length() / 0.95)
+        v.normalize()
+        v.y += 0.22
+        v.normalize()
+        nor.push(v.x, v.y, v.z)
+        uvs.push((u + 1) / 2, (w + 1) / 2)
+        const ao = (0.34 + depth * 0.5 + Math.max(0, v.y) * 0.24) * shade
+        col.push(ao, ao, ao * 0.94)
+      }
+      index.push(at, at + 1, at + 2, at, at + 2, at + 3)
+    }
   }
-  const shelf = new THREE.PlaneGeometry(radius * 1.7, radius * 1.15)
-  shelf.rotateX(-Math.PI / 2.4)
-  shelf.translate(0, radius * 0.85, 0)
-  cards.push(shelf)
-  const merged = mergeGeometries(cards) ?? cards[0]
-  paintFoliage(merged)
-  const phase = new Float32Array(merged.getAttribute('position').count)
-  merged.setAttribute('phase', new THREE.BufferAttribute(phase, 1))
-  return merged
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3))
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
+  geo.setAttribute('phase', new THREE.BufferAttribute(new Float32Array(pos.length / 3), 1))
+  geo.setIndex(index)
+  return geo
 }
 
 /** Per-instance phase so the 4s sway does not lock a whole row. */
@@ -62,9 +98,9 @@ export function crownLift(trunkScaleY: number, canopyScaleY: number, tuck = 0.45
 const BARK_LO = [0x6a / 255, 0x4e / 255, 0x3c / 255]
 const BARK_HI = [0x8a / 255, 0x6a / 255, 0x50 / 255]
 
-/** Another 30% off the last bole. Short limbs stay inside the crown. */
+/** A tapered bole. Short limbs stay inside the crown. */
 export function treeTrunk(): THREE.BufferGeometry {
-  const bole = new THREE.CylinderGeometry(0.092, 0.143, 3.15, 7)
+  const bole = new THREE.CylinderGeometry(0.1, 0.17, 3.15, 8)
   bole.translate(0, 1.58, 0)
   const parts: THREE.BufferGeometry[] = [bole]
   const limbs: [number, number, number][] = [
@@ -73,8 +109,8 @@ export function treeTrunk(): THREE.BufferGeometry {
     [4.4, 0.36, 2.88],
   ]
   for (const [yaw, pitch, y] of limbs) {
-    const limb = new THREE.CylinderGeometry(0.021, 0.038, 0.62, 4)
-    limb.translate(0, 0.31, 0)
+    const limb = new THREE.CylinderGeometry(0.035, 0.075, 0.95, 5)
+    limb.translate(0, 0.47, 0)
     limb.rotateZ(pitch)
     limb.rotateY(yaw)
     limb.translate(0, y, 0)
@@ -150,28 +186,6 @@ export function chaparralClump(): THREE.BufferGeometry {
   merged.setAttribute('color', new THREE.BufferAttribute(colors, 3))
   merged.setAttribute('phase', new THREE.BufferAttribute(new Float32Array(painted.count), 1))
   return merged
-}
-
-function paintFoliage(geo: THREE.BufferGeometry): void {
-  const pos = geo.getAttribute('position')
-  const colors = new Float32Array(pos.count * 3)
-  let minY = Infinity
-  let maxY = -Infinity
-  for (let i = 0; i < pos.count; i++) {
-    const y = pos.getY(i)
-    if (y < minY) minY = y
-    if (y > maxY) maxY = y
-  }
-  for (let i = 0; i < pos.count; i++) {
-    const n = hash01(i * 17 + Math.round(pos.getY(i) * 40))
-    const t = (pos.getY(i) - minY) / (maxY - minY || 1)
-    const mix = Math.min(1, Math.max(0, n * 0.65 + t * 0.35))
-    const lift = 0.94 + n * 0.12
-    colors[i * 3] = (LEAF_LO[0] + (LEAF_HI[0] - LEAF_LO[0]) * mix) * lift
-    colors[i * 3 + 1] = (LEAF_LO[1] + (LEAF_HI[1] - LEAF_LO[1]) * mix) * lift
-    colors[i * 3 + 2] = (LEAF_LO[2] + (LEAF_HI[2] - LEAF_LO[2]) * mix) * lift
-  }
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
 }
 
 /**
@@ -315,128 +329,6 @@ export function shopSignTexture(title: string): THREE.CanvasTexture {
   return tex
 }
 
-/**
- * Window bays at 1.2 m with 1.6 m sills and a 6 cm frame.
- * A storefront (any awning) gets a 3.2 m ground-floor glass band.
- */
-export function punchFacade(
-  glass: MeshBuilder,
-  awnings: MeshBuilder,
-  poly: number[],
-  y0: number,
-  height: number,
-  awning: number,
-): void {
-  const n = poly.length / 2
-  let longest = 0
-  let longI = 0
-  for (let i = 0; i < n; i++) {
-    const len = Math.hypot(poly[((i + 1) % n) * 2] - poly[i * 2], poly[((i + 1) % n) * 2 + 1] - poly[i * 2 + 1])
-    if (len > longest) {
-      longest = len
-      longI = i
-    }
-  }
-  const glassColor = new THREE.Color(0x3d4a52)
-  const frame = new THREE.Color(0x2c2824)
-  const warm = new THREE.Color(0xffe1a8)
-  const cloth = new THREE.Color(awning || 0x7a4a36)
-  const storefront = awning !== 0
-  for (let i = 0; i < n; i++) {
-    const x1 = poly[i * 2]
-    const z1 = poly[i * 2 + 1]
-    const x2 = poly[((i + 1) % n) * 2]
-    const z2 = poly[((i + 1) % n) * 2 + 1]
-    const dx = x2 - x1
-    const dz = z2 - z1
-    const len = Math.hypot(dx, dz)
-    if (len < 2.2) continue
-    const ux = dx / len
-    const uz = dz / len
-    const ox = uz * 0.16
-    const oz = -ux * 0.16
-    const bays = Math.max(1, Math.round(len / 2.4))
-    const floors = height > 8.4 ? 3 : height > 5.2 ? 2 : 1
-    const bandTop = storefront ? Math.min(y0 + 3.2, y0 + height - 0.35) : 0
-    if (storefront && bandTop - y0 > 1.4) {
-      const yb = y0 + 0.12
-      const pane = new THREE.Color(0x3d4a52)
-      quad(glass, x1 + ox, yb, z1 + oz, x2 + ox, yb, z2 + oz, x2 + ox, bandTop, z2 + oz, x1 + ox, bandTop, z1 + oz, pane)
-      quad(glass, x1 + ox, bandTop - 0.06, z1 + oz, x2 + ox, bandTop - 0.06, z2 + oz, x2 + ox, bandTop, z2 + oz, x1 + ox, bandTop, z1 + oz, frame)
-      for (let b = 0; b <= bays; b++) {
-        const t = b / bays
-        const cx = x1 + dx * t + ox
-        const cz = z1 + dz * t + oz
-        quad(
-          glass,
-          cx - ux * 0.03, yb, cz - uz * 0.03,
-          cx + ux * 0.03, yb, cz + uz * 0.03,
-          cx + ux * 0.03, bandTop, cz + uz * 0.03,
-          cx - ux * 0.03, bandTop, cz - uz * 0.03,
-          frame,
-        )
-      }
-    }
-    const firstFloor = storefront ? 1 : 0
-    for (let f = firstFloor; f < floors; f++) {
-      const sill = y0 + (storefront ? 3.45 : 1.05) + (f - firstFloor) * 2.4
-      const top = sill + 1.6
-      if (top > y0 + height - 0.2) continue
-      for (let b = 0; b < bays; b++) {
-        const t = (b + 0.5) / bays
-        const cx = x1 + dx * t + ox
-        const cz = z1 + dz * t + oz
-        const hw = 0.42
-        const lit = hash01((cx * 10 + f) | 0) > 0.86 ? warm : glassColor
-        quad(
-          glass,
-          cx - ux * (hw + 0.06), sill - 0.06, cz - uz * (hw + 0.06),
-          cx + ux * (hw + 0.06), sill - 0.06, cz + uz * (hw + 0.06),
-          cx + ux * (hw + 0.06), top + 0.06, cz + uz * (hw + 0.06),
-          cx - ux * (hw + 0.06), top + 0.06, cz - uz * (hw + 0.06),
-          frame,
-        )
-        quad(
-          glass,
-          cx - ux * hw, sill, cz - uz * hw,
-          cx + ux * hw, sill, cz + uz * hw,
-          cx + ux * hw, top, cz + uz * hw,
-          cx - ux * hw, top, cz - uz * hw,
-          lit,
-        )
-      }
-    }
-    if (awning && i === longI && len > 4) {
-      const y = storefront ? y0 + 3.2 : y0 + Math.min(3.15, height * 0.42)
-      const reach = 1.05
-      awnings.tri(
-        x1, y, z1,
-        x2, y, z2,
-        x1 + ox * reach * 14, y + 0.08, z1 + oz * reach * 14,
-        cloth,
-      )
-      awnings.tri(
-        x2, y, z2,
-        x2 + ox * reach * 14, y + 0.08, z2 + oz * reach * 14,
-        x1 + ox * reach * 14, y + 0.08, z1 + oz * reach * 14,
-        cloth,
-      )
-    }
-  }
-}
-
-function quad(
-  b: MeshBuilder,
-  x1: number, y1: number, z1: number,
-  x2: number, y2: number, z2: number,
-  x3: number, y3: number, z3: number,
-  x4: number, y4: number, z4: number,
-  color: THREE.Color,
-): void {
-  b.tri(x1, y1, z1, x2, y2, z2, x3, y3, z3, color)
-  b.tri(x1, y1, z1, x3, y3, z3, x4, y4, z4, color)
-}
-
 /** +1 when the boulevard (about z = -432) lies south of the building. */
 function towardStreet(z: number): number {
   return Math.sign(-432 - z) || -1
@@ -552,7 +444,7 @@ export function plantBoulevard(
     bark.multiplyScalar(0.94 + n * 0.1)
     trunks.setColorAt(i, bark)
     const jitter = 0.82 + hash01(i * 9 + 2) * 0.36
-    const crown = (plane ? 1.25 : 1.35) * jitter
+    const crown = (plane ? 2.0 : 1.75) * jitter
     const canopyScaleY = plane ? crown * 1.35 : crown * 0.78
     const lift = crownLift(1, canopyScaleY)
     dummy.position.set(p.x, y + lift, p.z)
@@ -573,8 +465,8 @@ export function plantBoulevard(
     })
   }
   trunks.castShadow = true
-  canopy.castShadow = false
-  canopy.receiveShadow = false
+  canopy.castShadow = true
+  canopy.receiveShadow = true
   trunks.userData.unique = true
   canopy.userData.unique = true
   group.add(trunks, canopy)

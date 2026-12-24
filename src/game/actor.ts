@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 import type { World } from './world.ts'
 import { clamp, damp, dampAngle, forwardFromHeading, headingFromForward, rightFromHeading, wrapAngle } from './math.ts'
-import { buildKid, KIDS, type Kid, type KidId, type KidRig } from './kids.ts'
+import { KIDS, type Kid, type KidId, type KidRig } from './kids.ts'
+import type { Person } from './people.ts'
 import { sampleWind, windTime } from './wind.ts'
 
 export interface FlightInput {
@@ -46,33 +47,32 @@ export class Walker {
   private bob = 0
   private landT = 0
   private landKind: 'soft' | 'pound' = 'soft'
-  private hips!: THREE.Group
-  private cape!: THREE.Group
-  private capeTip!: THREE.Group
-  private backpack!: THREE.Mesh
-  private head!: THREE.Group
-  private leftLeg!: THREE.Group
-  private rightLeg!: THREE.Group
-  private leftArm!: THREE.Group
-  private rightArm!: THREE.Group
+  private body!: Person
+  private cape!: THREE.Bone
+  private capeTip!: THREE.Bone
+  private backpack!: THREE.Object3D
+  private squash = 1
+  private gait = 0
+  private runMix = 0
+  private clock = 0
   private readonly rigs: Record<KidId, KidRig>
 
-  constructor(id: KidId = 'milo') {
+  constructor(rigs: Record<KidId, KidRig>, id: KidId = 'milo') {
     this.kid = KIDS[id]
     this.group.rotation.order = 'YXZ'
     this.group.name = id
-    this.rigs = {
-      milo: buildKid(KIDS.milo),
-      juniper: buildKid(KIDS.juniper),
-    }
-    this.group.add(this.rigs.milo.hips, this.rigs.juniper.hips, this.rigs.milo.ring, this.rigs.juniper.ring)
+    this.rigs = rigs
+    this.group.add(rigs.milo.body.root, rigs.juniper.body.root, rigs.milo.ring, rigs.juniper.ring)
     this.useRig(id)
   }
 
   swap(id: KidId): void {
     if (this.kid.id === id) return
     this.useRig(id)
-    if (this.sitting) this.restLimbs()
+  }
+
+  get hipY(): number {
+    return this.body.hipY
   }
 
   /** Gold ring under a portrait on the select screen. */
@@ -85,14 +85,9 @@ export class Walker {
     this.kid = KIDS[id]
     this.group.name = id
     const rig = this.rigs[id]
-    this.rigs.milo.hips.visible = id === 'milo'
-    this.rigs.juniper.hips.visible = id === 'juniper'
-    this.hips = rig.hips
-    this.head = rig.head
-    this.leftLeg = rig.leftLeg
-    this.rightLeg = rig.rightLeg
-    this.leftArm = rig.leftArm
-    this.rightArm = rig.rightArm
+    this.rigs.milo.body.root.visible = id === 'milo'
+    this.rigs.juniper.body.root.visible = id === 'juniper'
+    this.body = rig.body
     this.cape = rig.cloth
     this.capeTip = rig.clothTip
     this.backpack = rig.pack
@@ -111,7 +106,7 @@ export class Walker {
     this.group.rotateY(Math.PI)
     const fov = (camera.fov * Math.PI) / 180
     const viewH = 2 * dist * Math.tan(fov / 2)
-    const scale = Math.min(2.5, Math.max(1.2, (viewH * 0.6) / 1.65))
+    const scale = Math.min(2.9, Math.max(1.2, (viewH * 0.6) / 1.4))
     this.group.scale.setScalar(scale)
     this.group.visible = true
   }
@@ -119,24 +114,21 @@ export class Walker {
   /** Idle sway, and a wave while the card is hovered. */
   preview(dt: number, wave: boolean): void {
     const tempo = this.kid.wave === 'big' ? 2.1 : 1.55
-    this.phase += dt * (wave ? tempo * 3.2 : tempo)
-    const bob = Math.sin(this.phase) * 0.07 * this.kid.bounce
-    this.hips.position.y = 0.74 + bob
-    this.hips.position.x = Math.sin(this.phase * 0.5) * 0.03 * this.kid.bounce
-    this.hips.rotation.set(0, 0, Math.sin(this.phase * 0.65) * 0.045)
-    this.head.rotation.set(Math.sin(this.phase * 0.8) * 0.05, Math.sin(this.phase * 0.42) * 0.2, 0)
-    this.leftLeg.rotation.set(Math.sin(this.phase * 0.5) * 0.06, 0, 0)
-    this.rightLeg.rotation.set(-Math.sin(this.phase * 0.5) * 0.06, 0, 0)
-    this.leftArm.rotation.set(0.12, 0, 0.08)
-    this.rightArm.rotation.set(0.12, 0, -0.08)
+    this.phase += dt * (wave ? tempo * 2.4 : tempo)
+    this.clock += dt
+    const b = this.body.bone
+    this.body.neutral()
+    this.body.idle(this.clock * 1.6)
     if (wave) {
-      const arm = this.kid.wave === 'big' ? this.rightArm : this.leftArm
-      const sign = this.kid.wave === 'big' ? -1 : 1
-      const flap = Math.sin(this.phase * (this.kid.wave === 'big' ? 8.5 : 6))
-      const reach = this.kid.wave === 'big' ? 0.5 : 0.28
-      arm.rotation.set(0.25, 0, sign * (1.05 + flap * reach))
-      this.head.rotation.z = sign * (this.kid.wave === 'big' ? 0.16 : 0.08)
-      this.head.rotation.y = sign * 0.2
+      const big = this.kid.wave === 'big'
+      const side = big ? 'r' : 'l'
+      const out = big ? 1 : -1
+      const flap = Math.sin(this.phase * (big ? 2.6 : 2))
+      b[`upperarm_${side}`].rotation.set(0.35, 0, out * (big ? 2.1 : 1.25))
+      b[`lowerarm_${side}`].rotation.set(0.5, 0, out * (0.75 + flap * (big ? 0.42 : 0.28)))
+      b.spine_02.rotation.z = -out * 0.05
+      b.head.rotation.set(0, 0, out * (big ? 0.12 : 0.07))
+      this.body.hips(0, Math.abs(Math.sin(this.phase)) * 0.012 * this.kid.bounce)
     }
     this.backpack.visible = true
     this.poseCape(wave ? 0.28 : 0.06 + Math.sin(this.phase * 1.4) * 0.04)
@@ -179,7 +171,7 @@ export class Walker {
     this.group.position.set(x, y, z)
     this.group.rotation.set(0, -heading, 0)
     this.group.scale.set(1, 1, 1)
-    this.hips.scale.set(1, 1, 1)
+    this.body.root.scale.set(1, 1, 1)
   }
 
   sit(on: boolean): void {
@@ -192,7 +184,7 @@ export class Walker {
       this.bank = 0
       this.pitch = 0
     }
-    if (!on) this.restLimbs()
+    else this.pose()
   }
 
   update(dt: number, wishX: number, wishZ: number, jump: boolean, world: World, flight?: FlightInput): void {
@@ -476,85 +468,99 @@ export class Walker {
     this.group.rotation.z = this.flying ? this.bank : damp(this.group.rotation.z, 0, 8, dt)
   }
 
-  private restLimbs(): void {
-    this.hips.rotation.set(0, 0, 0)
-    this.head.rotation.set(0, 0, 0)
-    this.leftLeg.rotation.set(0, 0, 0)
-    this.rightLeg.rotation.set(0, 0, 0)
-    this.leftArm.rotation.set(0, 0, 0)
-    this.rightArm.rotation.set(0, 0, 0)
-  }
-
   animate(dt: number): void {
-    const run = this.speed > 4.2 && this.onGround && !this.flying
-    const tempo = (this.flying ? 7 : this.swimming ? 6 : run ? 11 : 8) * this.kid.stride
-    this.phase += dt * tempo * Math.max(this.flying ? 0.8 : 0.35, this.speed * 0.45)
+    const running = this.speed > 4.2 && this.onGround && !this.flying
+    // Feet keep pace with the ground: one step covers more of it at a run.
+    const reach = (running ? 1.5 : 0.72) / this.kid.stride
+    this.phase += this.flying ? dt * 5.6 : this.swimming ? dt * 4 : (dt * Math.PI * this.speed) / reach
+    this.clock += dt
+    let squash = 1
     if (this.landT > 0) {
       this.landT = Math.max(0, this.landT - dt)
-      const span = this.landKind === 'pound' ? 0.36 : 0.18
-      const k = clamp(this.landT / span, 0, 1)
-      const squash = this.landKind === 'pound' ? 0.68 : 0.9
-      const s = 1 - (1 - squash) * k
-      this.hips.scale.set(1 + (1 - s) * 0.55, s, 1 + (1 - s) * 0.55)
-    } else if (!this.sitting) {
-      this.hips.scale.set(1, 1, 1)
+      const k = clamp(this.landT / (this.landKind === 'pound' ? 0.36 : 0.18), 0, 1)
+      squash = k * (this.landKind === 'pound' ? 1 : 0.45)
     }
-    const hop = run ? Math.abs(Math.sin(this.phase)) * 0.07 * this.kid.bounce : 0
-    this.hips.position.y = 0.74 + hop
-    this.hips.position.x = 0
-    this.head.rotation.set(0, 0, 0)
+    this.squash = squash === 1 ? damp(this.squash, 0, 12, dt) : squash
+    this.runMix = damp(this.runMix, running ? 1 : 0, 7, dt)
+    this.gait = damp(this.gait, this.onGround ? Math.min(1, this.speed / 1.6) : 0, 10, dt)
+    this.pose()
+  }
 
-    this.backpack.visible = !this.flying
+  private pose(): void {
+    const body = this.body
+    const b = body.bone
+    body.neutral()
+    this.backpack.visible = !this.flying && !this.sitting
+    this.cape.visible = !this.sitting
     if (this.sitting) {
-      const lean = this.kid.runLean > 0.1 ? 0.22 : 0.04
-      this.hips.rotation.x = lean
-      this.leftLeg.rotation.set(this.kid.jump === 'cheer' ? -1.25 : -1.05, 0, 0.06)
-      this.rightLeg.rotation.set(this.kid.jump === 'cheer' ? -1.25 : -1.05, 0, -0.06)
-      this.leftArm.rotation.set(this.kid.jump === 'cheer' ? -0.7 : -0.35, 0, 0.1)
-      this.rightArm.rotation.set(this.kid.jump === 'cheer' ? -0.85 : -0.4, 0, -0.08)
-      this.poseCape(0.15)
+      body.hips(0, 0)
+      for (const side of ['l', 'r'] as const) {
+        const out = side === 'l' ? -1 : 1
+        b[`thigh_${side}`].rotation.set(1.42, 0, out * 0.1)
+        b[`calf_${side}`].rotation.set(-1.25, 0, 0)
+        b[`foot_${side}`].rotation.set(0.1, 0, 0)
+        b[`upperarm_${side}`].rotation.set(0.95, 0, -out * 0.05)
+        b[`lowerarm_${side}`].rotation.set(0.55, 0, -out * 0.12)
+      }
+      b.spine_01.rotation.x = -this.kid.runLean
       return
     }
-    this.hips.rotation.x = run ? this.kid.runLean : 0
     if (this.flying) {
-      const flutter = Math.sin(this.phase * 2.2) * 0.05
+      const flutter = Math.sin(this.phase * 1.4) * 0.05
+      // Level out with speed: chest down, legs trailing.
+      const level = clamp(this.speed / 16, 0, 1)
+      b.pelvis.rotation.x = -1.15 * level
+      b.spine_02.rotation.x = 0.16 * level
+      b.head.rotation.x = 0.75 * level
       if (this.kid.flight === 'wide') {
-        this.leftArm.rotation.set(0.35 + flutter, 0, 1.25)
-        this.rightArm.rotation.set(0.35 - flutter, 0, -1.25)
-        this.leftLeg.rotation.set(-0.2, 0, 0.18)
-        this.rightLeg.rotation.set(-0.2, 0, -0.18)
+        b.upperarm_l.rotation.set(-0.12 + flutter, 0, -1.35)
+        b.upperarm_r.rotation.set(-0.12 - flutter, 0, 1.35)
+        b.lowerarm_l.rotation.set(0.1, 0, -0.08)
+        b.lowerarm_r.rotation.set(0.1, 0, 0.08)
       } else {
-        const reach = 1.35 + Math.min(0.25, this.speed / 48)
-        this.leftArm.rotation.set(reach + flutter, 0, 0.08)
-        this.rightArm.rotation.set(-0.35 - flutter, 0, -0.15)
-        this.leftLeg.rotation.set(-0.55, 0, 0.05)
-        this.rightLeg.rotation.set(0.15, 0, -0.04)
+        b.upperarm_l.rotation.set(2.75 * level + 0.3 + flutter, 0, 0.08)
+        b.upperarm_r.rotation.set(-0.2 - flutter, 0, 0.12)
+        b.lowerarm_r.rotation.set(0.12, 0, 0)
       }
+      b.thigh_l.rotation.set(0.12 + flutter, 0, -0.06)
+      b.thigh_r.rotation.set((this.kid.flight === 'dart' ? 0.7 : 0.02) - flutter, 0, 0.06)
+      b.calf_l.rotation.x = -0.25
+      b.calf_r.rotation.x = this.kid.flight === 'dart' ? -1.2 : -0.38
+      b.foot_l.rotation.x = b.foot_r.rotation.x = -0.6
       this.poseCape(clamp(0.5 + this.airSpeed / 16, 0.5, 1.25))
       return
     }
     if (!this.onGround) {
-      if (this.kid.jump === 'cheer') {
-        this.leftArm.rotation.set(2.6, 0, 0.35)
-        this.rightArm.rotation.set(2.6, 0, -0.35)
-        this.leftLeg.rotation.set(0.35, 0, 0.08)
-        this.rightLeg.rotation.set(-0.45, 0, -0.06)
-      } else {
-        this.leftArm.rotation.set(1.15, 0, 0.2)
-        this.rightArm.rotation.set(1.15, 0, -0.2)
-        this.leftLeg.rotation.set(-1.05, 0, 0.1)
-        this.rightLeg.rotation.set(-1.15, 0, -0.1)
+      const cheer = this.kid.jump === 'cheer'
+      const up = clamp(this.vy / 7, -0.4, 1)
+      for (const side of ['l', 'r'] as const) {
+        const out = side === 'l' ? -1 : 1
+        const lead = (side === 'l') === cheer
+        b[`upperarm_${side}`].rotation.set(cheer ? 2.2 + up * 0.5 : 0.9, 0, out * (cheer ? 0.4 : 0.55))
+        b[`lowerarm_${side}`].rotation.set(cheer ? 0.35 : 0.95, 0, 0)
+        b[`thigh_${side}`].rotation.set(lead ? 0.95 : cheer ? -0.15 : 0.75, 0, out * 0.06)
+        b[`calf_${side}`].rotation.set(lead ? -1.25 : -0.7, 0, 0)
+        b[`foot_${side}`].rotation.set(-0.35, 0, 0)
       }
+      b.spine_01.rotation.x = -0.12
       this.poseCape(0.4)
       return
     }
-    const amp = Math.min(1, this.speed / (run ? 3.4 : 2.2))
-    const s = Math.sin(this.phase) * amp * (this.swimming ? 0.35 : 0.72) * this.kid.swing
-    this.leftLeg.rotation.set(s, 0, 0)
-    this.rightLeg.rotation.set(-s, 0, 0)
-    this.leftArm.rotation.set(-s * 0.7, 0, run ? 0.18 : 0)
-    this.rightArm.rotation.set(s * 0.7, 0, run ? -0.18 : 0)
-    this.poseCape(0.08 + amp * (run ? 0.22 : 0.12))
+    if (this.gait > 0.04) body.stride(this.phase, this.gait * (this.swimming ? 0.5 : 1), this.runMix, 0.9 + (this.kid.swing - 1) * 0.5)
+    else body.idle(this.clock)
+    if (this.squash > 0.01) {
+      // Take a landing in the knees.
+      const k = this.squash
+      for (const side of ['l', 'r'] as const) {
+        b[`thigh_${side}`].rotation.x += k * 1.05
+        b[`calf_${side}`].rotation.x -= k * 1.75
+        b[`foot_${side}`].rotation.x += k * 0.65
+        b[`upperarm_${side}`].rotation.x += k * 0.5
+      }
+      b.spine_01.rotation.x -= k * 0.5
+      b.pelvis.position.y -= k * body.hipY * 0.27
+    }
+    this.poseCape(0.08 + this.gait * (0.1 + this.runMix * 0.16))
   }
 
   private poseCape(stream: number): void {

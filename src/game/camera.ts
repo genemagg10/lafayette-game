@@ -5,16 +5,16 @@ import { damp, dampAngle } from './math.ts'
 import type { Input } from './input.ts'
 
 const RIG: Record<CamKind, { dist: number; look: number; fov: number }> = {
-  foot: { dist: 11.5, look: 2.5, fov: 48 },
-  bike: { dist: 5.1, look: 1.15, fov: 64 },
-  car: { dist: 8.6, look: 1.15, fov: 58 },
-  heli: { dist: 16.5, look: 1.6, fov: 68 },
-  fly: { dist: 10.6, look: 1.55, fov: 62 },
+  foot: { dist: 4.7, look: 1.42, fov: 60 },
+  bike: { dist: 5.1, look: 1.35, fov: 64 },
+  car: { dist: 7.4, look: 1.5, fov: 60 },
+  heli: { dist: 16.5, look: 1.6, fov: 66 },
+  fly: { dist: 8.6, look: 1.3, fov: 62 },
 }
 
 export class ChaseCamera {
   yaw = 0
-  pitch = 0.24
+  pitch = 0.17
   dist = 7
   mode: CamMode = 'chase'
   /** Apple Maps oblique. The player stays put; only the rig climbs. */
@@ -57,7 +57,8 @@ export class ChaseCamera {
     }
     const sens = input.usingTouch ? 0.0042 : 0.0024
     this.yaw += input.lookX * sens
-    const pitchMin = kind === 'fly' ? -0.15 : 0.08
+    // Low enough to look up at a marquee. The floor test keeps the lens out of the road.
+    const pitchMin = kind === 'fly' ? -0.5 : -0.32
     this.pitch = Math.max(pitchMin, Math.min(1.2, this.pitch - input.lookY * sens * 0.75))
     const distMin = kind === 'heli' ? 8 : kind === 'fly' ? 5.5 : 3.2
     const distMax = kind === 'heli' ? 42 : kind === 'fly' ? 30 : 22
@@ -96,7 +97,9 @@ export class ChaseCamera {
     const lookY = this.mode === 'first' ? (kind === 'foot' || kind === 'fly' ? 1.5 : 1.25) : rig.look
     const pitch = this.mode === 'first' ? this.pitch * 0.65 : this.pitch
     let dx = -Math.sin(this.yaw) * Math.cos(pitch) * dist
-    let dy = Math.sin(pitch) * dist + (cine ? 1.4 : 0)
+    // Orbit the shoulders, not the feet. Aiming at the shoulders from an arm that
+    // hung off the feet tipped the view at the sky whenever a wall pulled it in.
+    let dy = rig.look + Math.sin(pitch) * dist + (cine ? 0.6 : 0)
     let dz = Math.cos(this.yaw) * Math.cos(pitch) * dist
     if (this.mode === 'first') {
       dx = Math.sin(this.yaw) * 0.35
@@ -110,16 +113,15 @@ export class ChaseCamera {
       const clip = Math.min(
         world.blockers.clipCamera(target.x, target.z, tx, tz, target.y + 1.3, ty),
         world.clipTrees(target.x, target.z, tx, tz),
-        world.clipPoles(target.x, target.z, tx, tz),
       )
       if (clip < 1) {
         const t = Math.max(0.12, clip - 0.04)
         tx = target.x + dx * t
         tz = target.z + dz * t
-        ty = target.y + dy * t
+        ty = target.y + rig.look + (dy - rig.look) * t
       }
     }
-    const floor = world.height.sample(tx, tz) + 0.55
+    const floor = world.height.sample(tx, tz) + 0.4
     if (ty < floor) ty = floor
 
     const lambda = cine ? 2.1 : 7.5 * (1 - this.elastic * 0.38)
@@ -137,7 +139,7 @@ export class ChaseCamera {
     camera.up.set(Math.sin(tip), Math.cos(tip), 0)
     const lookX = target.x + (this.mode === 'first' ? Math.sin(this.yaw) * 4 : 0)
     const lookZ = target.z + (this.mode === 'first' ? -Math.cos(this.yaw) * 4 : 0)
-    const lookPitch = this.mode === 'first' ? -Math.sin(this.pitch - 0.4) * 2 : 0
+    const lookPitch = this.mode === 'first' ? -Math.sin(this.pitch - 0.17) * 3 : 0
     camera.lookAt(lookX, target.y + lookY + lookPitch, lookZ)
     const widen = this.elastic * (kind === 'fly' || kind === 'heli' ? 22 : 16)
     const fov = cine ? 42 : this.mode === 'first' ? 74 : rig.fov + widen

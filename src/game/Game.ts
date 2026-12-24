@@ -18,7 +18,7 @@ import { Picture, prefersMobile, type Quality } from './pipeline.ts'
 import { Meadow } from './meadow.ts'
 import { Horizon } from './horizon.ts'
 import { loadDiablo } from './diablo.ts'
-import { dressCc0Props, loadCc0Maps, loadHdri } from './cc0.ts'
+import { streamSurfaces } from './cc0.ts'
 import { buildFreeway } from './freeway.ts'
 import { dressLandmarks } from './landmarks.ts'
 import { Wildlife } from './wildlife.ts'
@@ -27,7 +27,8 @@ import { projectSun, shaftGain, valleyFog } from './wind.ts'
 import { Wash } from './wash.ts'
 import { forwardFromHeading, rightFromHeading } from './math.ts'
 import type { TileSet } from './tiles.ts'
-import { KIDS, loadKid, saveKid, type KidId } from './kids.ts'
+import { beam, loadCars } from './cars.ts'
+import { KIDS, loadKid, loadKids, saveKid, type KidId } from './kids.ts'
 import { MemoryPortals, loadSplatManifest } from './splats.ts'
 import { ERA_BY_ID, asToday, loadEra, loadEraCopy, saveEra, type EraId, type EraSpec, type ThenNow } from './eras.ts'
 import { loadHistory } from './history.ts'
@@ -200,6 +201,7 @@ export class Game {
   private fastFor = 0
   private sinceStep = 0
   private qualityLock = false
+  private lastBump = -1
   private sawPresent = 0
   private halted = false
   private sunBucket = ''
@@ -227,6 +229,7 @@ export class Game {
     const canvas = document.querySelector('#view') as HTMLCanvasElement
     this.camera = new THREE.PerspectiveCamera(58, 1, 0.25, 9000)
     this.input = new Input(canvas)
+    if (this.dev) (window as unknown as { lafayette: Game }).lafayette = this
     this.wash = new Wash(this.scene)
     window.addEventListener('resize', () => this.resize())
     const params = new URLSearchParams(window.location.search)
@@ -311,7 +314,6 @@ export class Game {
       this.picture = new Picture(canvas, this.scene, this.camera, this.atmo.sun, this.quality, gpu)
       this.picture.onCanvas = (next) => this.input.retarget(next)
       this.picture.onRecovered = () => {
-        this.meadow?.releaseGpu()
         this.portals?.releaseGpu()
         this.resize()
         this.syncWater()
@@ -324,6 +326,8 @@ export class Game {
         this.hud.holdToast('The picture needs a reload', () => location.reload())
       }
       const pictureReady = this.picture.init(this.atmo.sky)
+      // The kids are on the first screen after the title, so they come down with the map.
+      void loadKids(base).catch(() => undefined)
       this.hud.loading('Fetching Mt. Diablo Boulevard…')
       const [meta, roads, water, tileset, stories, storefronts, terrainBuf, splats, eraLines, history] = await Promise.all([
         this.getJSON<Meta>(`${base}data/meta.json`),
@@ -346,23 +350,15 @@ export class Game {
       this.meta = meta
       this.hud.loading('Raising the hills and the reservoir…')
       const height = new Heightfield(terrainBuf, meta.terrain)
-      const cc0 = this.picture.renderer ? await loadCc0Maps(this.picture.renderer, base) : null
       this.world = new World(this.scene, meta, height, roads, water, tileset, textures, base)
-      if (cc0) this.world.applyCc0(cc0)
       this.world.setStorefronts(storefronts)
       this.scene.add(buildFreeway(BART_MEDIAN, (x, z) => height.sample(x, z)))
-      void dressCc0Props(this.scene, base, (x, z) => height.sample(x, z))
-      if (this.quality === 'high') {
-        const hdri = await loadHdri(base)
-        if (hdri) this.scene.environment = hdri
-      }
       this.hud.loading('Streaming downtown tiles…')
       await this.world.preload(meta.spawn.x, meta.spawn.z, 1)
       this.meadow = new Meadow(this.scene, height, this.quality)
       this.meadow.keepOff = (x, z) => this.world.paved(x, z)
+      this.meadow.cover = (x, z) => this.world.coverAt(x, z)
       this.horizon = new Horizon(this.scene, height, textures.oak)
-      const diablo = await loadDiablo(base)
-      if (diablo) this.horizon.useDiablo(diablo)
       dressLandmarks(this.scene, height)
       this.wildlife = new Wildlife(this.scene)
       this.wildlife.onHonk = () => this.audio.honkGoose()
@@ -371,10 +367,10 @@ export class Game {
       this.resize()
       this.syncWater()
       this.sunBucket = this.lightBucket()
-      this.walker = new Walker(this.kidId)
+      this.walker = new Walker(await loadKids(base), this.kidId)
       this.scene.add(this.walker.group)
-      this.milo = new Walker('milo')
-      this.juniper = new Walker('juniper')
+      this.milo = new Walker(await loadKids(base), 'milo')
+      this.juniper = new Walker(await loadKids(base), 'juniper')
       this.milo.group.visible = false
       this.juniper.group.visible = false
       this.scene.add(this.milo.group, this.juniper.group)
@@ -387,7 +383,7 @@ export class Game {
       this.cam.snap(stand.heading)
       this.bike = new Bike()
       this.car = new Car()
-      this.vintage = new Car({ paint: 0xf3e6c4, name: 'vintage car', eraRide: 'vintage' })
+      this.vintage = new Car({ name: 'vintage car', eraRide: 'vintage' })
       this.wagon = new Wagon()
       this.heli = new Helicopter()
       this.bike.place(stand.bikeX, stand.bikeZ, stand.heading, this.world)
@@ -405,7 +401,9 @@ export class Game {
       this.townClock.position.set(clockAt.x, clockY, clockAt.z)
       this.scene.add(this.townClock)
       const lake = this.lakeCenter(water)
-      this.traffic = new Traffic(this.scene, roads, this.world, lake)
+      this.traffic = new Traffic(this.scene, roads, this.world, lake, this.camera, base)
+      this.traffic.setQuality(this.quality)
+      this.traffic.onHorn = (distance) => this.audio.passingHorn(distance)
       this.collect = new Collectibles(this.scene, meta.collectibles, this.world)
       this.discover = new Discover(this.scene, this.world, meta)
       this.discover.useStories(stories, meta.origin)
@@ -446,6 +444,15 @@ export class Game {
       this.focus.set(stand.x, 160, stand.z)
       requestAnimationFrame((t) => this.frame(t))
       void this.warmFarther(meta, water)
+      // Dressing. The town is already playable, so none of it holds the title back.
+      void streamSurfaces(this.picture.renderer, base)
+      void loadDiablo(base).then((grid) => {
+        if (grid) this.horizon.useDiablo(grid)
+      })
+      void loadCars(base).then((cars) => {
+        this.car.dress(cars.suv, 0x2f5a4d)
+        this.vintage.dress(cars.classic, 0xe9d9b4)
+      })
     } catch (err) {
       console.error(err)
       this.hud.loading('The map didn’t load. Run npm run bake if the data files are missing.')
@@ -534,6 +541,8 @@ export class Game {
     this.quality = quality
     this.atmo.shadows = quality !== 'low' && !this.picture.economy
     this.meadow?.setQuality(quality)
+    this.traffic?.setQuality(quality)
+    if (this.world) this.world.terrainReach = quality === 'high' ? 1 : quality === 'medium' ? 0.7 : 0.45
     this.picture.setQuality(quality)
     this.syncWater()
     this.resize()
@@ -655,7 +664,14 @@ export class Game {
     const streamZ = this.mode === 'title' ? this.camera.position.z : memory && portals ? portals.holdZ : pos.z
     const airborne = this.mode === 'title' || this.ride === 'heli' || this.walker.flying
     this.world.update(streamX, streamZ, airborne, this.camera, this.atmo.time)
-    if (this.mode === 'play') this.traffic.update(dt, this.atmo.time, pos.x, pos.z, this.world)
+    // The patch under your own feet fades as you leave the ground.
+    const near = this.portals?.inside ? 0 : Math.max(0, 1 - pos.agl / 2.5)
+    if (this.ride === 'foot') this.traffic.shade.put(pos.x, pos.y - pos.agl, pos.z, pos.heading, 0.62, 0.62, near * 0.55)
+    for (const car of [this.car, this.vintage]) this.traffic.shade.put(car.x, car.y, car.z, car.heading, 2.5, 5.3, this.portals?.inside ? 0 : 0.72)
+    if (!this.portals?.inside) this.world.lamps?.shine(this.traffic.glow, this.camera.position)
+    if (this.active instanceof Car) beam(this.traffic.glow, pos.x, pos.y, pos.z, pos.heading, this.active.pitch)
+    if (this.mode === 'play') this.traffic.update(dt, this.atmo.time, pos.x, pos.z, pos.y, this.ride === 'foot', pos.speed)
+    else this.traffic.hold()
     if (this.mode === 'title' && !this.picking) {
       this.milo.group.visible = false
       this.juniper.group.visible = false
@@ -671,7 +687,6 @@ export class Game {
         this.hud.toast(done ? `${note} That’s every keepsake.` : note)
       })
       this.mixAudio(pos)
-      this.car.setNight(this.atmo.night)
       this.present(pos)
       this.maybeAdapt(dt)
     } else if (this.photo) {
@@ -728,7 +743,7 @@ export class Game {
     const watch = this.townClock?.getObjectByName('watch')
     if (watch) watch.rotation.y = Math.sin(now / 900) * 0.35
     if (!this.picture.busy) {
-      this.meadow?.update(anchorX, anchorZ, agl, this.camera, this.picture.renderer, this.picture.webgpu, dt)
+      this.meadow?.update(anchorX, anchorZ, agl, dt)
       if (this.portals && this.mode !== 'boot') {
         const view = this.mode === 'title' ? this.camera.position : pos
         this.portals.update(dt, view.x, view.y, view.z, this.mode === 'play' || this.mode === 'pause', this.picture.renderer, this.camera, this.quality)
@@ -821,6 +836,7 @@ export class Game {
         }
       }
     }
+    if (!this.portals?.inside) this.bumpCars()
     if (this.juice && this.activities && this.rewards && !this.portals?.inside) {
       const here = this.position()
       this.juice.update(dt, this.active instanceof Car ? this.active : null)
@@ -840,6 +856,30 @@ export class Game {
         this.audio.chirp()
         this.bird = 4 + Math.random() * 7
       }
+    }
+  }
+
+  /** Cars are solid, whether they are parked or driving. */
+  private bumpCars(): void {
+    const ride = this.active
+    if (this.ride === 'heli' && this.heli.agl > 2) return
+    const pos = this.position()
+    const long = this.ride === 'car' ? 1.25 : 0
+    let hard = false
+    // A car is tested at its nose and its tail.
+    for (const end of long ? [long, -long] : [0]) {
+      const at = this.position()
+      const f = forwardFromHeading(at.heading)
+      const push = this.traffic.collide(at.x + f.x * end, at.z + f.z * end, at.y, ride ? (long ? 0.85 : 0.45) : 0.32)
+      if (!push.hit) continue
+      hard = true
+      if (ride) ride.ease(push.dx, push.dz)
+      else this.walker.ease(push.dx, push.dz)
+    }
+    if (hard && ride && pos.speed > 5 && this.atmo.time - this.lastBump > 0.8) {
+      this.lastBump = this.atmo.time
+      this.audio.thud()
+      navigator.vibrate?.(24)
     }
   }
 
@@ -948,7 +988,9 @@ export class Game {
     this.active = ride
     this.walker.sit(true)
     ride.seat.add(this.walker.group)
-    this.walker.group.position.set(0, -0.74, 0)
+    this.walker.group.position.set(0, -this.walker.hipY, 0)
+    // A closed car hides its driver behind the glass.
+    this.walker.group.visible = !(ride instanceof Car)
     this.walker.group.rotation.set(0, 0, 0)
     if (cutCam) this.cam.snap(ride.heading)
   }
@@ -965,6 +1007,7 @@ export class Game {
     }
     const resolved = this.world.blockers.resolve(x, z, 0.4)
     this.scene.add(this.walker.group)
+    this.walker.group.visible = true
     this.walker.sit(false)
     this.walker.place(resolved.x, this.world.surface(resolved.x, resolved.z, null), resolved.z, ride.heading)
     this.ride = 'foot'
@@ -1207,7 +1250,9 @@ export class Game {
     const portal = this.portals?.hint(this.ride === 'foot' && !flying, touch) ?? { prompt: null, use: null }
     const pill = portal.use ?? (clock ? 'Town clock' : near ? `Hop on ${this.rideName(near)}` : swap ? 'Hop out' : this.ride !== 'foot' ? 'Hop out' : null)
     this.hud.setUseLabel(pill)
-    this.hud.setContext(flying ? 'Up' : 'Jump')
+    const wheels = this.ride !== 'foot' && this.ride !== 'heli'
+    this.hud.setContext(flying || this.ride === 'heli' ? 'Up' : this.ride === 'car' ? 'Drift' : wheels ? null : 'Jump')
+    this.hud.setPedals(wheels ? 'Go' : null, wheels ? 'Brake' : flying || this.ride === 'heli' ? 'Down' : null)
     const prompt = portal.prompt
       ? portal.prompt
       : near
@@ -1394,7 +1439,7 @@ export class Game {
     }
     this.discover.setYear(spec.year)
     this.world.setEra(spec.year)
-    this.traffic.setPeriod(id === 'fifties' ? 'fifties' : 'today')
+    this.traffic.setYear(spec.year)
     this.discover.setMarquee(id === 'fifties')
     this.showEraRides(spec)
     this.audio.setEraBed(id === 'fifties')

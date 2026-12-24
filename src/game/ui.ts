@@ -500,9 +500,25 @@ export class Hud {
     if (label) button.textContent = label
   }
 
-  setContext(label: string): void {
+  /** Thumb pedals for whatever you are riding. Null hides one. */
+  setPedals(go: string | null, slow: string | null): void {
+    const fill = (id: string, label: string | null, act: string) => {
+      const button = document.getElementById(id)
+      if (!button) return
+      button.hidden = !label
+      if (!label || button.textContent === label) return
+      button.textContent = label
+      button.dataset.act = act
+    }
+    fill('gas', go, 'gas')
+    fill('brake', slow, slow === 'Down' ? 'down' : 'brake')
+  }
+
+  setContext(label: string | null): void {
     const button = document.getElementById('context-btn')
-    if (!button || button.textContent === label) return
+    if (!button) return
+    button.hidden = !label
+    if (!label || button.textContent === label) return
     button.textContent = label
     button.classList.remove('spring')
     void button.offsetWidth

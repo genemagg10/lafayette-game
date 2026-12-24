@@ -55,6 +55,9 @@ export class Heightfield {
       for (let i = 1; i < cols - 1; i++) {
         const idx = j * cols + i
         if (this.flags[idx] & F_WATER) continue
+        // The median sits inside the neighbours' range, so a cell this close
+        // to every neighbour cannot be a spike. Skips the sort almost everywhere.
+        if (this.withinRange(src, i, j, 1, 8)) continue
         const samples = [
           src[idx - 1],
           src[idx + 1],
@@ -74,6 +77,22 @@ export class Heightfield {
     this.heights = next
   }
 
+  /** True when no neighbour within `rad` cells differs from this one by more than `limit` metres. */
+  private withinRange(src: Float32Array, i: number, j: number, rad: number, limit: number): boolean {
+    const cols = this.cols
+    const here = src[j * cols + i]
+    const lo = here - limit
+    const hi = here + limit
+    for (let dj = -rad; dj <= rad; dj++) {
+      const row = (j + dj) * cols + i
+      for (let di = -rad; di <= rad; di++) {
+        const h = src[row + di]
+        if (h < lo || h > hi) return false
+      }
+    }
+    return true
+  }
+
   /**
    * A smooth pyramid can clear an 8 m neighbor test on every cell.
    * Two wider passes pull a cell that stands more than 12 m above the
@@ -91,6 +110,7 @@ export class Heightfield {
         for (let i = rad; i < cols - rad; i++) {
           const idx = j * cols + i
           if (this.flags[idx] & F_WATER) continue
+          if (this.withinRange(src, i, j, rad, 12)) continue
           const samples: number[] = []
           for (let dj = -rad; dj <= rad; dj++) {
             const row = (j + dj) * cols

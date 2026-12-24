@@ -1,6 +1,6 @@
 import {
   ACESFilmicToneMapping,
-  PCFSoftShadowMap,
+  PCFShadowMap,
   PMREMGenerator,
   RenderPipeline,
   Scene,
@@ -9,41 +9,33 @@ import {
   WebGPURenderer,
   type Camera,
   type DirectionalLight,
-  type PerspectiveCamera,
   type Texture,
 } from 'three/webgpu'
 import {
   Fn,
   Loop,
   add,
-  diffuseColor,
   dot,
   float,
   getViewPosition,
   length,
   max,
   mix,
-  mrt,
   mul,
-  normalView,
   normalize,
-  output,
-  packNormalToRGB,
   pow,
+  renderOutput,
   screenUV,
   smoothstep,
-  texture3D,
-  unpackRGBToNormal,
   vec2,
   vec3,
   vec4,
-  velocity,
 } from 'three/tsl'
 import { pass } from 'three/tsl'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
-import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
-import { createLut, fogHeight } from './grade.ts'
-import { camPos, camWorld, dofGain, invProj, overcastShade, shaftColor, shaftGain, sunClip, sunDirShade, sunOn, valleyFog } from './wind.ts'
+import { fxaa } from 'three/addons/tsl/display/FXAANode.js'
+import { fogHeight } from './grade.ts'
+import { camPos, camWorld, invProj, overcastShade, shaftColor, shaftGain, sunClip, sunDirShade, sunOn, valleyFog } from './wind.ts'
 import GTAONode from 'three/addons/tsl/display/GTAONode.js'
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
 import { blurAmount, eraFilm, gradeGolden, gradeNight } from './materials.ts'
@@ -106,7 +98,6 @@ export class Picture {
   private framesSinceArm = 0
   private armFrame = 0
   private bloomNode: { strength: { value: number }; radius: { value: number } } | null = null
-  private readonly lut = createLut()
   private csm: CSMShadowNode | null = null
 
   private canvas: HTMLCanvasElement
@@ -147,7 +138,7 @@ export class Picture {
     renderer.toneMapping = ACESFilmicToneMapping
     renderer.toneMappingExposure = 1
     renderer.shadowMap.enabled = this.quality !== 'low'
-    renderer.shadowMap.type = PCFSoftShadowMap
+    renderer.shadowMap.type = PCFShadowMap
     return renderer
   }
 
@@ -181,7 +172,6 @@ export class Picture {
         console.warn(err)
       }
     }
-    dofGain.value = this.quality === 'high' ? 0.04 : 0
     this.compose()
     this.publishInfo()
     this.armFrame = (this.renderer.info as { render?: { frame?: number } } | undefined)?.render?.frame ?? 0
@@ -220,14 +210,10 @@ export class Picture {
     const low = this.quality === 'low' || this.economy
     const vivid = this.quality === 'high' && this.webgpu && !this.isMobile() && !this.economy
     if (!vivid) this.clearCascades()
-    const size = low ? 256 : vivid ? 2048 : 1024
+    const size = low ? 256 : this.quality === 'high' ? 2048 : 1024
     this.sun.shadow.mapSize.set(size, size)
-    this.sun.shadow.radius = 14
-    this.sun.shadow.bias = -0.0002
-    this.sun.shadow.normalBias = 0.045
-    this.sun.shadow.intensity = 0.22
     this.renderer.shadowMap.enabled = !low
-    this.renderer.shadowMap.type = PCFSoftShadowMap
+    this.renderer.shadowMap.type = PCFShadowMap
     if (vivid && !this.csm) {
       try {
         this.cascades()
@@ -400,16 +386,16 @@ export class Picture {
     const shell = sky.mesh.clone()
     shell.scale.setScalar(0.01)
     probe.add(shell)
-    const next = this.pmrem.fromScene(probe, 0.06, 0.1, 80)
+    sky.uDisc.value = 0
+    const next = this.pmrem.fromScene(probe, 0.04, 0.1, 80)
+    sky.uDisc.value = 1
     this.env?.dispose()
     this.env = next
     this.scene.environment = next.texture
-    this.scene.environmentIntensity = 0.36
   }
 
   setQuality(quality: Quality): void {
     this.quality = quality
-    dofGain.value = quality === 'high' ? 0.04 : 0
     this.applyShadowBudget()
     this.compose()
   }
@@ -433,9 +419,7 @@ export class Picture {
 
   syncBloom(golden: number): void {
     if (!this.bloomNode) return
-    const base = this.quality === 'high' ? 0.04 : 0.025
-    this.bloomNode.strength.value = base + golden * 0.03
-    this.bloomNode.radius.value = 0.2 + golden * 0.04
+    this.bloomNode.strength.value = 0.16 + golden * 0.1 + gradeNight.value * 0.22
   }
 
   setBloom(on: boolean): void {
@@ -460,62 +444,29 @@ export class Picture {
     return true
   }
 
+  /**
+   * scene (HDR) → ambient occlusion → shafts → bloom → speed smear
+   * → tone map → grade in display space → FXAA.
+   */
   private compose(): void {
     const asNode = (value: unknown) => value as never
     const scenePass = pass(this.scene, this.camera)
-    const vividGpu = this.webgpu && this.quality === 'high' && !this.economy && !this.isMobile()
-    if (vividGpu) {
-      try {
-        scenePass.setMRT(mrt({
-          output,
-          diffuseColor,
-          normal: packNormalToRGB(normalView),
-          velocity,
-        }))
-      } catch (err) {
-        console.warn(err)
-      }
-    }
     const color = scenePass.getTextureNode('output')
-    let picture: unknown = color
+    let picture: unknown = color.rgb
 
     // The WebGL backend often has no depth attachment on the post pass.
-    // Sampling it throws "reading 'depthTexture'" and the shaft march calls
-    // a swizzle `.oneMinus()` that production builds used to drop.
-    const depth = this.webgpu && this.quality !== 'low' ? scenePass.getTextureNode('depth') : null
-    if (vividGpu && depth) {
-      try {
-        const normalTex = scenePass.getTextureNode('normal')
-        const sceneNormal = unpackRGBToNormal(normalTex)
-        const giPass = ssgi(color, depth, sceneNormal, this.camera as PerspectiveCamera)
-        giPass.sliceCount.value = 2
-        giPass.stepCount.value = 8
-        const gi = giPass.getGINode()
-        const ao = giPass.getAONode()
-        const diffuse = scenePass.getTextureNode('diffuseColor')
-        picture = vec4(
-          add(color.rgb.mul(ao.mul(0.55).add(0.45)), diffuse.rgb.mul(gi).mul(0.55)),
-          float(1),
-        )
-      } catch (err) {
-        console.warn(err)
-        const aoNode = new GTAONode(depth, null as never, this.camera)
-        aoNode.resolutionScale = 0.5
-        aoNode.samples.value = 12
-        aoNode.radius.value = 0.4
-        const occlusion = aoNode.getTextureNode() as unknown as { r: { mul: (v: unknown) => { add: (v: unknown) => unknown } } }
-        picture = mul(asNode(picture), asNode(occlusion.r.mul(0.4).add(0.6)))
-      }
-    } else if (this.quality !== 'low' && depth && this.webgpu) {
+    // Sampling it throws "reading 'depthTexture'".
+    const depth = this.webgpu && this.quality !== 'low' && !this.economy ? scenePass.getTextureNode('depth') : null
+    if (depth) {
       const aoNode = new GTAONode(depth, null as never, this.camera)
       aoNode.resolutionScale = 0.5
-      aoNode.samples.value = 8
-      aoNode.radius.value = 0.35
+      aoNode.samples.value = this.quality === 'high' ? 16 : 8
+      aoNode.radius.value = 0.9
       const occlusion = aoNode.getTextureNode() as unknown as { r: { mul: (v: unknown) => { add: (v: unknown) => unknown } } }
-      picture = mul(asNode(picture), asNode(occlusion.r.mul(0.45).add(0.55)))
+      picture = mul(asNode(picture), asNode(occlusion.r.mul(0.7).add(0.3)))
     }
 
-    if (depth && this.quality !== 'low' && this.marchOn) {
+    if (depth && this.marchOn) {
       const depthTex = depth as { sample: (uv: unknown) => unknown }
       const light = Fn(() => {
         const view = getViewPosition(screenUV, asNode(depth), invProj)
@@ -547,34 +498,36 @@ export class Picture {
 
     this.bloomNode = null
     if (this.quality !== 'low' && this.bloomOn && !this.economy) {
-      const glow = bloom(color, this.quality === 'high' ? 0.055 : 0.025, 0.2, 0.98)
-      glow.setResolutionScale(this.quality === 'high' ? 0.55 : 0.35)
+      const glow = bloom(color, 0.16, 0.5, 1.05)
+      glow.setResolutionScale(this.quality === 'high' ? 0.5 : 0.35)
       this.bloomNode = glow
-      picture = add(asNode(picture), asNode(glow))
+      picture = add(asNode(picture), asNode((glow as unknown as { rgb: unknown }).rgb))
     }
 
-    const delta = screenUV.sub(vec2(0.5, 0.5))
-    const sampleAt = screenUV.sub(mul(asNode(delta), asNode(blurAmount)))
-    const smeared = color.sample(sampleAt)
-    const spread = mul(asNode(blurAmount), asNode(delta.length().mul(1.6)))
-    picture = mix(asNode(picture), asNode(smeared), asNode(spread))
-
-    if (depth && dofGain.value > 0) {
-      const view = getViewPosition(screenUV, asNode(depth), invProj)
-      const far = smoothstep(float(48), float(280), length(view)).mul(dofGain)
-      const tap = (x: number, y: number) => color.sample(screenUV.add(vec2(x, y).mul(far.add(0.2)))).rgb
-      const soft = tap(0.0032, 0).add(tap(-0.0032, 0)).add(tap(0, 0.0032)).add(tap(0, -0.0032)).add(asNode((picture as { rgb: unknown }).rgb)).div(5)
-      picture = mix(asNode((picture as { rgb: unknown }).rgb), asNode(soft), asNode(far.mul(0.8)))
+    if (this.quality !== 'low') {
+      const delta = screenUV.sub(vec2(0.5, 0.5))
+      const smeared = color.sample(screenUV.sub(mul(asNode(delta), asNode(blurAmount)))).rgb
+      const spread = mul(asNode(blurAmount), asNode(delta.length().mul(1.6)))
+      picture = mix(asNode(picture), asNode(smeared), asNode(spread))
     }
 
-    const rgb = max(asNode((picture as { rgb: unknown }).rgb ?? picture), asNode(vec3(0, 0, 0)))
-    const graded = mix(asNode(rgb), asNode(texture3D(this.lut, asNode(rgb.clamp(0, 1))).rgb), asNode(float(0.82)))
-    const warm = mix(asNode(graded), asNode(mul(asNode(graded), asNode(vec3(1.08, 0.96, 0.8)))), asNode(mul(asNode(gradeGolden), asNode(float(0.65)))))
-    const night = mix(asNode(warm), asNode(mul(asNode(warm), asNode(vec3(0.7, 0.78, 1.1)))), asNode(mul(asNode(gradeNight), asNode(float(0.55)))))
-    const luma = dot(asNode(night), asNode(vec3(0.2126, 0.7152, 0.0722)))
-    const filmed = add(asNode(mul(asNode(luma), asNode(vec3(1.12, 0.96, 0.7)))), asNode(vec3(0.05, 0.03, 0.012)))
-    const era = mix(asNode(night), asNode(filmed), asNode(eraFilm))
-    this.pipeline.outputNode = vec4(asNode(era), asNode(float(1)))
+    // Everything below works on display values, where a grade behaves like a film print
+    // and FXAA can judge contrast the way an eye does.
+    const shown = renderOutput(asNode(vec4(asNode(max(asNode(picture), asNode(vec3(0, 0, 0)))), 1)), ACESFilmicToneMapping, SRGBColorSpace)
+    const graded = Fn(() => {
+      const c = (shown as unknown as { rgb: ReturnType<typeof vec3> }).rgb.toVar()
+      const luma = dot(c, vec3(0.2126, 0.7152, 0.0722)).toVar()
+      // Cool shade, warm light.
+      c.mulAssign(mix(vec3(0.965, 0.995, 1.05), vec3(1.03, 1.0, 0.955), smoothstep(float(0.12), float(0.78), luma)))
+      c.assign(mix(vec3(luma), c, float(1.1)))
+      c.assign(mix(c, c.mul(vec3(1.06, 0.98, 0.88)), gradeGolden.mul(0.5)))
+      c.assign(mix(c, c.mul(vec3(0.82, 0.92, 1.14)), gradeNight.mul(0.5)))
+      const film = vec3(luma).mul(vec3(1.1, 0.96, 0.74)).add(vec3(0.05, 0.035, 0.015))
+      c.assign(mix(c, film, eraFilm))
+      return vec4(c.clamp(0, 1), 1)
+    })()
+    this.pipeline.outputColorTransform = false
+    this.pipeline.outputNode = (this.quality === 'low' ? graded : fxaa(asNode(graded))) as never
     this.pipeline.needsUpdate = true
   }
 

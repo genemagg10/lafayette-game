@@ -1,4 +1,6 @@
 import * as THREE from 'three'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { loadPerson, Person } from './people.ts'
 import { clothMaterial } from './wind.ts'
 
 export type KidId = 'milo' | 'juniper'
@@ -96,185 +98,101 @@ export function saveKid(id: KidId): void {
 }
 
 export interface KidRig {
-  hips: THREE.Group
-  head: THREE.Group
-  leftLeg: THREE.Group
-  rightLeg: THREE.Group
-  leftArm: THREE.Group
-  rightArm: THREE.Group
-  cloth: THREE.Group
-  clothTip: THREE.Group
-  pack: THREE.Mesh
+  body: Person
+  cloth: THREE.Bone
+  clothTip: THREE.Bone
+  pack: THREE.Object3D
   ring: THREE.Mesh
 }
 
-export function buildKid(kid: Kid): KidRig {
-  const skin = mat(kid.skin, 0.62)
-  const shirt = mat(kid.shirt, 0.7)
-  const shorts = mat(kid.shorts, 0.74)
-  const shoe = mat(kid.shoes, 0.55)
-  const hair = mat(kid.hair, 0.58)
-  const accent = mat(kid.accent, 0.5)
+/** Fetch both kids. The picker shows them side by side, so they load before the title. */
+export async function loadKids(base: string): Promise<Record<KidId, KidRig>> {
+  const [milo, juniper] = await Promise.all([loadPerson(base, 'milo'), loadPerson(base, 'juniper')])
+  return { milo: buildKid(KIDS.milo, milo), juniper: buildKid(KIDS.juniper, juniper) }
+}
+
+function buildKid(kid: Kid, template: THREE.Group): KidRig {
+  const body = new Person(template, { skin: kid.skin, hair: kid.hair, shirt: kid.shirt, pants: kid.shorts, shoes: kid.shoes, socks: kid.accent })
+  const back = body.bone.spine_03
+  const spine = new THREE.Vector3()
+  for (let at: THREE.Object3D | null = back; at && at !== body.root; at = at.parent) spine.add(at.position)
+
+  const pack = new THREE.Group()
+  const canvas = new THREE.MeshStandardMaterial({ color: kid.pack, roughness: 0.88 })
+  const buckle = new THREE.MeshStandardMaterial({ color: kid.accent, roughness: 0.7 })
+  const bag = new THREE.Mesh(new RoundedBoxGeometry(0.24, 0.29, 0.12, 3, 0.045), canvas)
+  const pocket = new THREE.Mesh(new RoundedBoxGeometry(0.18, 0.13, 0.06, 2, 0.025), canvas)
+  pocket.position.set(0, -0.06, 0.07)
+  const flap = new THREE.Mesh(new RoundedBoxGeometry(0.245, 0.09, 0.13, 2, 0.03), buckle)
+  flap.position.set(0, 0.11, 0.004)
+  pack.add(bag, pocket, flap)
+  pack.position.set(0, 0.93 - spine.y, 0.15)
+  back.add(pack)
+
   const clothMat = clothMaterial(kid.cloth)
-  const packMat = mat(kid.pack, 0.8)
-  const eyeWhite = mat(0xfffaf4, 0.4)
-  const pupil = mat(0x1c2430, 0.35)
-  const blush = mat(0xe48b86, 0.7)
+  const topW = kid.flight === 'wide' ? 0.17 : 0.07
+  const botW = kid.flight === 'wide' ? 0.3 : 0.12
+  const { root: cloth, tip: clothTip } = drape(topW, botW, kid.flight === 'wide' ? 0.76 : 0.82, clothMat)
+  cloth.position.set(kid.flight === 'dart' ? -0.1 : 0, 1.07 - spine.y, kid.flight === 'dart' ? -0.06 : 0.1)
+  if (kid.flight === 'dart') cloth.rotation.z = 0.3
+  back.add(cloth)
 
-  const hips = new THREE.Group()
-  hips.position.y = 0.74
+  if (kid.hat) body.bone.head.add(strawHat(kid.accent, kid.cloth))
+  for (const part of [pack, cloth]) part.traverse((obj) => (obj.castShadow = true))
 
-  const legGeo = new THREE.CapsuleGeometry(0.065, 0.22, 2, 6)
-  const calfGeo = new THREE.CapsuleGeometry(0.05, 0.16, 2, 6)
-  const armGeo = new THREE.CapsuleGeometry(0.048, 0.2, 2, 6)
-  const leftLeg = limb(legGeo, shorts, -0.16)
-  const rightLeg = limb(legGeo, shorts, -0.16)
-  leftLeg.position.set(-0.09, 0, 0)
-  rightLeg.position.set(0.09, 0, 0)
-  const leftCalf = limb(calfGeo, skin, -0.16)
-  const rightCalf = limb(calfGeo, skin, -0.16)
-  leftCalf.position.y = -0.28
-  rightCalf.position.y = -0.28
-  leftLeg.add(leftCalf)
-  rightLeg.add(rightCalf)
-  const sock = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.06, 8), accent)
-  sock.position.y = -0.22
-  const sock2 = sock.clone()
-  leftCalf.add(sock)
-  rightCalf.add(sock2)
-  const shoeMesh = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.07, 0.2), shoe)
-  shoeMesh.position.set(0, -0.4, 0.03)
-  shoeMesh.castShadow = true
-  leftCalf.add(shoeMesh)
-  rightCalf.add(shoeMesh.clone())
-
-  const leftArm = limb(armGeo, shirt, -0.16)
-  const rightArm = limb(armGeo, shirt, -0.16)
-  leftArm.position.set(-0.22, 0.26, 0)
-  rightArm.position.set(0.22, 0.26, 0)
-  const hand = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), skin)
-  hand.position.y = -0.3
-  leftArm.add(hand)
-  rightArm.add(hand.clone())
-
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.22, 3, 8), shirt)
-  torso.position.y = 0.2
-  torso.castShadow = true
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.045, 0.08), accent)
-  stripe.position.set(0, 0.16, -0.12)
-  const headPivot = new THREE.Group()
-  headPivot.position.y = 0.48
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.175, 14, 12), skin)
-  head.castShadow = true
-  headPivot.add(head)
-  const eye = (x: number) => {
-    const g = new THREE.Group()
-    const white = new THREE.Mesh(new THREE.SphereGeometry(0.042, 8, 6), eyeWhite)
-    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), pupil)
-    dot.position.z = -0.028
-    g.add(white, dot)
-    g.position.set(x, 0.02, -0.15)
-    return g
-  }
-  headPivot.add(eye(-0.062), eye(0.062))
-  const smile = new THREE.Mesh(
-    new THREE.TorusGeometry(0.045, 0.01, 6, 10, Math.PI),
-    new THREE.MeshStandardMaterial({ color: 0xc45b58, roughness: 0.6 }),
-  )
-  smile.position.set(0, -0.055, -0.155)
-  smile.rotation.z = Math.PI
-  headPivot.add(smile)
-  const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.028, 6, 6), blush)
-  cheek.position.set(-0.1, -0.02, -0.12)
-  cheek.scale.z = 0.4
-  const cheek2 = cheek.clone()
-  cheek2.position.x = 0.1
-  headPivot.add(cheek, cheek2)
-
-  if (kid.hat) {
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52), hair)
-    cap.position.y = 0.05
-    headPivot.add(cap)
-    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.028, 14), accent)
-    brim.position.set(0, 0.12, -0.02)
-    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.1, 10), accent)
-    crown.position.y = 0.18
-    headPivot.add(brim, crown)
-  } else {
-    const bob = new THREE.Mesh(new THREE.SphereGeometry(0.19, 14, 12), hair)
-    bob.scale.set(1.08, 1.05, 0.78)
-    bob.position.set(0, 0.04, 0.05)
-    const fringe = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.07, 0.06), hair)
-    fringe.position.set(0, 0.1, -0.12)
-    const clip = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.035, 0.04), accent)
-    clip.position.set(0.14, 0.1, -0.06)
-    headPivot.add(bob, fringe, clip)
-  }
-
-  const pack = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.22, 0.09), packMat)
-  pack.position.set(0, 0.2, 0.15)
-  pack.castShadow = true
-
-  const cloth = new THREE.Group()
-  const topW = kid.flight === 'wide' ? 0.22 : 0.08
-  const botW = kid.flight === 'wide' ? 0.32 : 0.12
-  cloth.add(panel(topW, botW * 0.7, 0.5, clothMat))
-  const clothTip = new THREE.Group()
-  clothTip.position.y = -0.5
-  clothTip.add(panel(botW * 0.7, botW, kid.flight === 'wide' ? 0.42 : 0.62, clothMat))
-  cloth.add(clothTip)
-  cloth.position.set(kid.flight === 'dart' ? -0.2 : 0, 0.36, kid.flight === 'dart' ? -0.04 : 0.1)
-  if (kid.flight === 'dart') cloth.rotation.z = 0.42
-
-  hips.add(leftLeg, rightLeg, torso, stripe, headPivot, leftArm, rightArm, pack, cloth)
-
-  const ring = new THREE.Mesh(
-    new THREE.TorusGeometry(0.42, 0.035, 8, 24),
-    new THREE.MeshBasicMaterial({ color: 0xe7c36a }),
-  )
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.035, 8, 24), new THREE.MeshBasicMaterial({ color: 0xe7c36a }))
   ring.rotation.x = Math.PI / 2
   ring.position.y = 0.04
   ring.visible = false
-
-  return {
-    hips,
-    head: headPivot,
-    leftLeg,
-    rightLeg,
-    leftArm,
-    rightArm,
-    cloth,
-    clothTip,
-    pack,
-    ring,
-  }
+  return { body, cloth, clothTip, pack, ring }
 }
 
-function mat(color: number, roughness: number): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.02 })
-}
-
-function limb(geo: THREE.BufferGeometry, material: THREE.Material, y: number): THREE.Group {
-  const pivot = new THREE.Group()
-  const mesh = new THREE.Mesh(geo, material)
-  mesh.position.y = y
-  mesh.castShadow = true
-  pivot.add(mesh)
-  return pivot
-}
-
-function panel(top: number, bottom: number, length: number, material: THREE.Material): THREE.Mesh {
-  const geo = new THREE.BufferGeometry()
-  geo.setAttribute(
-    'position',
-    new THREE.BufferAttribute(
-      new Float32Array([-top, 0, 0, top, 0, 0, -bottom, -length, 0.02, bottom, -length, 0.02]),
-      3,
-    ),
+/** Turned on a lathe, with a dipped brim and a ribbon. */
+function strawHat(straw: number, ribbon: number): THREE.Group {
+  const hat = new THREE.Group()
+  const outline: [number, number][] = [
+    [0, 0.112], [0.05, 0.11], [0.082, 0.098], [0.096, 0.07], [0.104, 0.02], [0.112, 0.004], [0.16, -0.006], [0.205, -0.004], [0.212, 0.002], [0.205, 0.004], [0.16, 0.003], [0.108, 0.012],
+  ]
+  const crown = new THREE.Mesh(
+    new THREE.LatheGeometry(outline.map(([x, y]) => new THREE.Vector2(x, y)), 28),
+    new THREE.MeshStandardMaterial({ color: straw, roughness: 0.9, side: THREE.DoubleSide }),
   )
-  geo.setIndex([0, 2, 1, 1, 2, 3])
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.107, 0.028, 28, 1, true), new THREE.MeshStandardMaterial({ color: ribbon, roughness: 0.8 }))
+  band.position.y = 0.024
+  hat.add(crown, band)
+  hat.position.set(0, 0.155, -0.012)
+  hat.rotation.x = 0.08
+  hat.traverse((obj) => (obj.castShadow = true))
+  return hat
+}
+
+/** One length of cloth hung from a bone, with a second bone half way down so it can bend. */
+function drape(top: number, bottom: number, length: number, material: THREE.Material): { root: THREE.Bone; tip: THREE.Bone } {
+  const geo = new THREE.PlaneGeometry(1, length, 8, 14)
+  const pos = geo.getAttribute('position')
+  const bones = new Uint16Array(pos.count * 4)
+  const weights = new Float32Array(pos.count * 4)
+  for (let i = 0; i < pos.count; i++) {
+    const t = 0.5 - pos.getY(i) / length
+    const u = pos.getX(i) * 2
+    // Cupped across the shoulders, with a soft pleat that opens toward the hem.
+    pos.setXYZ(i, u * (top + (bottom - top) * t ** 0.8), -t * length, 0.03 * (1 - u * u) + (0.03 + Math.cos(u * 9) * 0.016) * t)
+    const low = THREE.MathUtils.smoothstep(t, 0.25, 0.8)
+    bones.set([0, 1, 0, 0], i * 4)
+    weights.set([1 - low, low, 0, 0], i * 4)
+  }
   geo.computeVertexNormals()
-  const mesh = new THREE.Mesh(geo, material)
-  mesh.castShadow = true
-  return mesh
+  geo.setAttribute('skinIndex', new THREE.BufferAttribute(bones, 4))
+  geo.setAttribute('skinWeight', new THREE.BufferAttribute(weights, 4))
+  const root = new THREE.Bone()
+  const tip = new THREE.Bone()
+  tip.position.y = -length / 2
+  root.add(tip)
+  const mesh = new THREE.SkinnedMesh(geo, material)
+  // The cloth swings well outside the box it was cut from.
+  mesh.frustumCulled = false
+  root.add(mesh)
+  root.updateMatrixWorld(true)
+  mesh.bind(new THREE.Skeleton([root, tip]))
+  return { root, tip }
 }

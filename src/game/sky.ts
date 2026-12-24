@@ -1,23 +1,90 @@
-import { BackSide, Mesh, NodeMaterial, SphereGeometry, Vector3 } from 'three/webgpu'
-import { Fn, color, dot, float, hash, max, mix, normalize, positionLocal, pow, smoothstep, uniform, vec3 } from 'three/tsl'
+import {
+  BackSide,
+  DataTexture,
+  LinearFilter,
+  LinearMipmapLinearFilter,
+  LinearSRGBColorSpace,
+  Mesh,
+  NodeMaterial,
+  RepeatWrapping,
+  RGBAFormat,
+  SphereGeometry,
+  UnsignedByteType,
+  Vector2,
+  Vector3,
+} from 'three/webgpu'
+import { Fn, dot, float, hash, max, mix, normalize, positionLocal, pow, smoothstep, texture, uniform, vec2, vec3 } from 'three/tsl'
 
+const SIZE = 256
+
+/** Tileable value-noise fbm. R is the cloud body, G is a finer break-up for the edges. */
+function cloudNoise(): DataTexture {
+  const lattice = (period: number, seed: number) => {
+    const cells = new Float32Array(period * period)
+    let s = seed
+    for (let i = 0; i < cells.length; i++) {
+      s = (s * 16807) % 2147483647
+      cells[i] = s / 2147483647
+    }
+    return (x: number, y: number) => {
+      const fx = (x / SIZE) * period
+      const fy = (y / SIZE) * period
+      const x0 = Math.floor(fx) % period
+      const y0 = Math.floor(fy) % period
+      const tx = fx - Math.floor(fx)
+      const ty = fy - Math.floor(fy)
+      const u = tx * tx * (3 - 2 * tx)
+      const v = ty * ty * (3 - 2 * ty)
+      const x1 = (x0 + 1) % period
+      const y1 = (y0 + 1) % period
+      const a = cells[y0 * period + x0] * (1 - u) + cells[y0 * period + x1] * u
+      const b = cells[y1 * period + x0] * (1 - u) + cells[y1 * period + x1] * u
+      return a * (1 - v) + b * v
+    }
+  }
+  const octaves = [4, 8, 16, 32, 64].map((period, i) => lattice(period, 41 + i * 97))
+  const data = new Uint8Array(SIZE * SIZE * 4)
+  for (let y = 0; y < SIZE; y++) {
+    for (let x = 0; x < SIZE; x++) {
+      const n = octaves.map((at) => at(x, y))
+      const body = n[0] * 0.5 + n[1] * 0.26 + n[2] * 0.14 + n[3] * 0.07 + n[4] * 0.03
+      const fine = n[2] * 0.4 + n[3] * 0.35 + n[4] * 0.25
+      const o = (y * SIZE + x) * 4
+      data[o] = Math.round(body * 255)
+      data[o + 1] = Math.round(fine * 255)
+      data[o + 3] = 255
+    }
+  }
+  const tex = new DataTexture(data, SIZE, SIZE, RGBAFormat, UnsignedByteType)
+  tex.wrapS = RepeatWrapping
+  tex.wrapT = RepeatWrapping
+  tex.minFilter = LinearMipmapLinearFilter
+  tex.magFilter = LinearFilter
+  tex.generateMipmaps = true
+  tex.colorSpace = LinearSRGBColorSpace
+  tex.needsUpdate = true
+  return tex
+}
+
+let noise: DataTexture | null = null
+
+/** Shared with the road and hill materials, so the whole town pays for one noise map. */
+export function noiseTexture(): DataTexture {
+  noise ??= cloudNoise()
+  return noise
+}
 
 /**
- * Preetham / Hosek-style daylight, plus the painted sunset and night
- * so a time lapse stays warm instead of turning into a lab diagram.
+ * Daylight dome: a scattering-style gradient that follows the sun's height,
+ * a sun disc bright enough to bloom, and one drifting cumulus deck.
  */
 export function createSky() {
   const uSun = uniform(new Vector3(0, 1, 0))
   const uAlt = uniform(0.4)
   const uOvercast = uniform(0)
-  const uStar = uniform(1)
-  const uA = uniform(new Vector3())
-  const uB = uniform(new Vector3())
-  const uC = uniform(new Vector3())
-  const uD = uniform(new Vector3())
-  const uE = uniform(new Vector3())
-  const uZenith = uniform(new Vector3(1, 0.3, 0.3))
-  const uDen = uniform(new Vector3(1, 1, 1))
+  const uDrift = uniform(new Vector2())
+  /** 0 while the reflection probe is captured, so the sun does not leave sparks in it. */
+  const uDisc = uniform(1)
 
   const material = new NodeMaterial()
   material.side = BackSide
@@ -25,96 +92,62 @@ export function createSky() {
   material.depthTest = false
   material.fog = false
   material.lights = false
-  // Filmic tone mapping flattens a pale sky to grey. Paint past it.
-  material.toneMapped = false
-  // Painted gradient on the dome. The dome sits at the origin, so its
-  // local position is the view direction. Perez stayed in the shader and
-  // the grade still washed the afternoon out.
   material.colorNode = Fn(() => {
+    // The dome is centred on the camera, so its local position is the view direction.
     const dir = normalize(positionLocal)
     const sun = normalize(uSun)
     const h = dir.y
-    const sunDot = max(dot(dir, sun), float(0))
-    const day = smoothstep(float(-0.12), float(0.22), uAlt)
-    const golden = smoothstep(float(0.34), float(0.02), uAlt).mul(smoothstep(float(-0.12), float(0.18), uAlt))
-
-    // Painted daylight that already held apricot and blue through the film
-    // grade. Perez stays available for turbidity; the street camera needs
-    // the painted stops. Dusk follows the backyard photo: peach horizon,
-    // deep blue overhead.
     const k = max(h, float(0))
-    const ground = vec3(1.0, 0.38, 0.16)
-    const cream = vec3(0.85, 0.52, 0.3)
-    const pale = vec3(0.34, 0.5, 0.7)
-    const zenith = vec3(0.08, 0.2, 0.62)
-    let col = mix(ground, cream, smoothstep(float(0.16), float(0.28), k))
-    col = mix(col, pale, smoothstep(float(0.24), float(0.36), k))
-    col = mix(col, zenith, smoothstep(float(0.32), float(0.5), k))
-    col = col.add(vec3(1.0, 0.55, 0.22).mul(pow(sunDot, float(12)).mul(0.18).mul(day)))
+    const sunDot = max(dot(dir, sun), float(0))
+    const day = smoothstep(float(-0.12), float(0.2), uAlt)
+    const golden = smoothstep(float(0.42), float(0.05), uAlt).mul(smoothstep(float(-0.14), float(0.06), uAlt))
+    const facing = sunDot.mul(0.5).add(0.5)
 
-    const setHorizon = vec3(1.0, 0.48, 0.22)
-    const setZenith = vec3(0.18, 0.3, 0.64)
-    const sunset = mix(setHorizon, setZenith, smoothstep(float(0.0), float(0.55), h))
-    const nightZenith = vec3(0.012, 0.018, 0.05)
-    const nightHorizon = vec3(0.09, 0.1, 0.16)
-    const night = mix(nightHorizon, nightZenith, smoothstep(float(-0.05), float(0.4), h))
-    col = mix(col, sunset, golden.mul(0.8))
-    const blueHour = smoothstep(float(0.06), float(-0.04), uAlt).mul(smoothstep(float(-0.28), float(-0.05), uAlt))
-    const blueSky = mix(vec3(0.98, 0.48, 0.3), vec3(0.06, 0.15, 0.48), smoothstep(float(0.0), float(0.42), h))
-    col = mix(col, blueSky, blueHour.mul(0.86))
-    col = mix(night, col, day)
+    // Air is thickest at the horizon, so the blue pales on a curve rather than in bands.
+    const air = pow(float(1).sub(k), float(4.2))
+    const noon = mix(vec3(0.085, 0.215, 0.56), vec3(0.6, 0.76, 0.93), air)
+    const lowSun = mix(vec3(0.62, 0.42, 0.4), vec3(1.15, 0.52, 0.2), pow(facing, float(3)))
+    const dusk = mix(vec3(0.13, 0.22, 0.47), lowSun, pow(float(1).sub(k), float(5.5)))
+    const night = mix(vec3(0.006, 0.01, 0.028), vec3(0.045, 0.055, 0.095), air)
+    const col = mix(noon, dusk, golden).toVar()
+    col.assign(mix(night, col, day))
+
     const spark = hash(dir.x.mul(173.0).add(dir.y.mul(911.0)).add(dir.z.mul(337.0)))
-    col = col.add(vec3(spark).mul(uStar).mul(smoothstep(float(0.04), float(-0.1), uAlt)).mul(smoothstep(float(0.97), float(1), spark)))
+    col.addAssign(vec3(spark).mul(smoothstep(float(0.04), float(-0.1), uAlt)).mul(smoothstep(float(0.985), float(1), spark)).mul(0.8))
 
-    const gray = mix(color(0x8e97a1), color(0xc5ccd3), smoothstep(float(0), float(0.45), h))
-    col = mix(col, gray, uOvercast.mul(0.82))
-    col = mix(col, col.mul(0.45), smoothstep(float(0), float(-0.25), h))
+    const sunTint = mix(vec3(1, 0.94, 0.82), vec3(1, 0.55, 0.24), golden)
+    const glow = pow(sunDot, float(9)).mul(0.13).add(pow(sunDot, float(220)).mul(0.7))
+    const clear = float(1).sub(uOvercast)
+    col.addAssign(sunTint.mul(glow).mul(day).mul(clear))
+    col.addAssign(sunTint.mul(smoothstep(float(0.99984), float(0.99992), sunDot)).mul(14).mul(day).mul(clear).mul(uDisc))
+
+    // Clouds sit on a flat deck, so they gather and flatten toward the horizon.
+    const deck = vec2(dir.x, dir.z).div(k.add(0.24)).mul(0.17).add(uDrift)
+    const map = texture(noiseTexture())
+    const thick = (uv: unknown) => {
+      const at = uv as typeof deck
+      return map.sample(at).r.mul(0.72).add(map.sample(at.mul(3.7)).g.mul(0.28))
+    }
+    const body = thick(deck)
+    const ahead = thick(deck.add(vec2(sun.x, sun.z).mul(0.022)))
+    const floor = mix(float(0.575), float(0.2), uOvercast)
+    const cover = smoothstep(floor, floor.add(0.17), body).mul(smoothstep(float(0.015), float(0.16), h))
+    const lit = body.sub(ahead).mul(3.4).add(0.62).clamp(0, 1)
+    const top = mix(vec3(1.02, 1.0, 0.97), vec3(1.25, 0.72, 0.46), golden)
+    const base = mix(vec3(0.5, 0.57, 0.67), vec3(0.42, 0.33, 0.42), golden)
+    const cloudDay = mix(mix(base, top, lit), vec3(0.46, 0.49, 0.53).mul(lit.mul(0.5).add(0.7)), uOvercast.mul(0.8))
+    const cloud = mix(vec3(0.02, 0.024, 0.04), cloudDay, day)
+    col.assign(mix(col, cloud, cover.mul(mix(float(0.86), float(0.97), uOvercast))))
+
+    // Below the horizon is only seen by the reflection probe: warm ground bounce.
+    col.assign(mix(col, vec3(0.2, 0.18, 0.14).mul(day.mul(0.9).add(0.04)), smoothstep(float(-0.01), float(-0.14), h)))
     return col
   })()
 
   const mesh = new Mesh(new SphereGeometry(7000, 48, 24), material)
   mesh.frustumCulled = false
   mesh.renderOrder = -2
-  return { mesh, uSun, uAlt, uOvercast, uStar, uA, uB, uC, uD, uE, uZenith, uDen }
+  return { mesh, uSun, uAlt, uOvercast, uDrift, uDisc }
 }
 
 export type Sky = ReturnType<typeof createSky>
-
-function perez(theta: number, gamma: number, A: number, B: number, C: number, D: number, E: number): number {
-  const cosT = Math.max(0.02, Math.cos(theta))
-  return (1 + A * Math.exp(B / cosT)) * (1 + C * Math.exp(D * gamma) + E * Math.cos(gamma) ** 2)
-}
-
-/** Turbidity and sun altitude drive the Perez coefficients. Below the horizon the night mix takes over. */
-export function syncSky(sky: Sky, altitude: number, turbidity: number): void {
-  const T = Math.min(8, Math.max(1.8, turbidity))
-  const thetaS = Math.min(1.45, Math.max(0.08, Math.PI / 2 - Math.max(altitude, 0.03)))
-  const Y = [0.1787 * T - 1.463, -0.3554 * T + 0.4275, -0.0227 * T + 5.3251, 0.1206 * T - 2.5771, -0.067 * T + 0.3703]
-  const x = [-0.0193 * T - 0.2592, -0.0665 * T + 0.0008, -0.0004 * T + 0.2125, -0.0641 * T - 0.8989, -0.0033 * T + 0.0452]
-  const y = [-0.0167 * T - 0.2608, -0.095 * T + 0.0092, -0.0079 * T + 0.2102, -0.0441 * T - 1.6537, -0.0109 * T + 0.0529]
-  sky.uA.value.set(Y[0], x[0], y[0])
-  sky.uB.value.set(Y[1], x[1], y[1])
-  sky.uC.value.set(Y[2], x[2], y[2])
-  sky.uD.value.set(Y[3], x[3], y[3])
-  sky.uE.value.set(Y[4], x[4], y[4])
-
-  const t2 = thetaS * thetaS
-  const t3 = t2 * thetaS
-  const T2 = T * T
-  const chi = (4 / 9 - T / 120) * (Math.PI - 2 * thetaS)
-  const zenithY = Math.max(0.05, (4.0453 * T - 4.971) * Math.tan(chi) - 0.2155 * T + 2.4192)
-  const zenithX =
-    (0.00166 * t3 - 0.00375 * t2 + 0.00209 * thetaS) * T2 +
-    (-0.02903 * t3 + 0.06377 * t2 - 0.03202 * thetaS + 0.00394) * T +
-    (0.11693 * t3 - 0.21196 * t2 + 0.06052 * thetaS + 0.25886)
-  const zenithy =
-    (0.00275 * t3 - 0.0061 * t2 + 0.00317 * thetaS) * T2 +
-    (-0.04214 * t3 + 0.0897 * t2 - 0.04153 * thetaS + 0.00516) * T +
-    (0.15346 * t3 - 0.26756 * t2 + 0.0667 * thetaS + 0.26688)
-  sky.uZenith.value.set(zenithY, zenithX, Math.max(0.05, zenithy))
-  sky.uDen.value.set(
-    Math.max(0.05, perez(0, thetaS, Y[0], Y[1], Y[2], Y[3], Y[4])),
-    Math.max(0.05, perez(0, thetaS, x[0], x[1], x[2], x[3], x[4])),
-    Math.max(0.05, perez(0, thetaS, y[0], y[1], y[2], y[3], y[4])),
-  )
-}
