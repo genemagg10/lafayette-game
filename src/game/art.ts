@@ -158,7 +158,7 @@ function historyBox(site: Site, box: (typeof BOXES)[number]): void {
   const end = site.text.panel(96, 196, wrap(box.title, box.motif))
   for (const [turn, k, panel, wide] of [[0, deep, front, half], [Math.PI, deep, front, half], [Math.PI / 2, half, end, deep], [-Math.PI / 2, half, end, deep]] as const) {
     const g = f.at(0, 0, turn)
-    write(site, g, -wide, wide, 0.16, tall - 0.01, k + 0.012, panel, 0.35)
+    write(site, g, -wide, wide, 0.16, tall - 0.01, k + 0.012, panel, 0.12)
   }
   site.block(f.plot(-half, half, -deep, deep), f.y + tall)
 }
@@ -360,7 +360,7 @@ export function unityMural(site: Site, top: number): void {
   const parts = 3
   for (let i = 0; i < parts; i++) {
     const [s0, s1] = [0.4 + ((w - 0.8) * i) / parts, 0.4 + ((w - 0.8) * (i + 1)) / parts]
-    write(site, f, s0, s1, 0.25, tall, 0.06, unity(i / parts, parts), 0.5, 100)
+    write(site, f, s0, s1, 0.25, tall, 0.06, unity(i / parts, parts), 0.12, 100)
   }
 }
 
@@ -494,7 +494,7 @@ export function bannerBoard(site: Site): void {
   }
   for (const y of [0.78, 2.26]) f.box('trim', -2.2, 2.2, y, y + 0.07, -0.05, 0.05, post, '')
   const cloth = words(['TASTE OF LAFAYETTE', 'ROCK THE PLAZA'], { paper: '#f4efe0', ink: '#7a2f4e', font: SERIF, size: 0.66, rim: '#c9973f' })
-  const panel = write(site, f, -2.08, 2.08, 0.88, 2.22, 0.03, cloth, 0.4)
-  write(site, f.at(0, 0, Math.PI), -2.08, 2.08, 0.88, 2.22, 0.03, panel, 0.4)
+  const panel = write(site, f, -2.08, 2.08, 0.88, 2.22, 0.03, cloth, 0.15)
+  write(site, f.at(0, 0, Math.PI), -2.08, 2.08, 0.88, 2.22, 0.03, panel, 0.15)
   site.block(f.plot(-2.3, 2.3, -0.1, 0.1), f.y + 2.5)
 }
