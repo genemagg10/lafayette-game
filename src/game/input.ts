@@ -4,6 +4,11 @@ export class Input {
   throttle = 0
   steer = 0
   sprint = false
+  /** Held on a keyboard or a pad. On touch one tap keeps it on until the brake or another tap. */
+  turbo = false
+  /** The touch button is on. It also holds the gas down. */
+  cruise = false
+  private turboHeld = false
   handbrake = false
   ascend = 0
   lookX = 0
@@ -256,9 +261,11 @@ export class Input {
       mx /= mag
       my /= mag
     }
+    // A thumb is never quite straight. Small slips steer less.
+    if (this.stickId >= 0) this.steer = Math.sign(mx) * Math.abs(mx) ** 1.45
+    else this.steer = Math.max(-1, Math.min(1, mx))
     this.moveX = mx
     this.moveY = my
-    this.steer = Math.max(-1, Math.min(1, mx))
     this.throttle = Math.max(-1, Math.min(1, my))
     const rt = trigger(7)
     const lt = trigger(6)
@@ -268,7 +275,12 @@ export class Input {
     if (lt > 0.05) this.throttle = Math.min(this.throttle, -lt)
 
     const deflected = Math.hypot(this.stickX, this.stickY) > 0.93
-    this.sprint = this.down('ShiftLeft') || this.down('ShiftRight') || btn(7) || this.btn.has('run') || deflected
+    const turboNow = this.btn.has('turbo')
+    if (this.edge(this.turboHeld, turboNow)) this.cruise = !this.cruise
+    this.turboHeld = turboNow
+    if (this.btn.has('brake') || this.btn.has('down') || !this.usingTouch) this.cruise = false
+    this.turbo = this.down('ShiftLeft') || this.down('ShiftRight') || btn(10) || btn(4) || this.cruise
+    this.sprint = this.turbo || btn(7) || deflected
     this.handbrake = this.down('Space') || btn(0) || this.btn.has('jump')
     let ascend = 0
     if (this.down('Space') || btn(0) || this.btn.has('jump')) ascend += 1

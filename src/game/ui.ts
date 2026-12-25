@@ -546,6 +546,17 @@ export class Hud {
     button.classList.add('spring')
   }
 
+  /** How far up the turbo is, whether it is staying on by itself, and whether there is a horn to ring. */
+  setTurbo(share: number, on: boolean, horn: boolean): void {
+    const button = document.getElementById('turbo')
+    if (button) {
+      button.classList.toggle('on', on)
+      button.style.setProperty('--full', `${Math.round(share * 100)}%`)
+    }
+    const beep = document.getElementById('horn')
+    if (beep) beep.hidden = !horn
+  }
+
   toggleMenu(force?: boolean): void {
     const sheet = document.getElementById('menu-sheet')
     if (!sheet) return
