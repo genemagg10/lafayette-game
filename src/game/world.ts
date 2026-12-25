@@ -4,8 +4,8 @@ import { uniform } from 'three/tsl'
 import { WaterMesh } from 'three/addons/objects/WaterMesh.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Blockers, MeshBuilder, appendRibbon, drapePath, pointInPoly, tint } from './geom.ts'
-import { Heightfield, F_BUILDING, F_PARK, F_PARKING, F_ROAD, F_URBAN, F_WATER } from './height.ts'
-import { badgeTexture, facadeMaterial, foliageMaterial, glassMaterial, waterMaterial, pavingMaterial, hillDry, hillMaterial, makeSignTexture, pillTexture, poiAccent, streetNameTexture, townLeafMaterial, trunkMaterial, type Textures } from './materials.ts'
+import { Heightfield, F_PARKING, F_ROAD, F_WATER } from './height.ts'
+import { badgeTexture, facadeMaterial, foliageMaterial, glassMaterial, waterMaterial, pavingMaterial, hillDry, makeSignTexture, pillTexture, poiAccent, streetNameTexture, townLeafMaterial, type Textures } from './materials.ts'
 import { dressTown } from './dress.ts'
 import { dressFacade, type Front } from './facades.ts'
 import { SignBoard } from './signs.ts'
@@ -16,10 +16,12 @@ import { dressFifties } from './period.ts'
 import { forwardFromHeading, hash01, headingFromForward, wrapAngle } from './math.ts'
 import { Homes, type HomeRow } from './homes.ts'
 import { parseOsmColor, town } from './palette.ts'
-import { assignPhase, clusterCanopy, coreBoulevard, crownLift, greyIntersection, inDowntown, medianShrub, plantBoulevard, plantBushes, treeTrunk, type BlvdTree, type Bush, crownDetail } from './downtown.ts'
+import { coreBoulevard, inDowntown, medianShrub, plantBushes, type Bush } from './downtown.ts'
+import type { Forest } from './forest.ts'
+import { Cover, groundMaterial, type GroundCover } from './ground.ts'
 import { TENANTS, hipRoof, lookFor, skirtRoof, type Look } from './blocks.ts'
 import { SKINS, makeSkins, type SkinName } from './kit.ts'
-import { landmarkAt, looseLandmarks, openView } from './landmarks.ts'
+import { landmarkAt, looseLandmarks } from './landmarks.ts'
 import { Lettering, neonMaterial, paverMaterial, seamMaterial, shingleMaterial, sidingMaterial, stoneMaterial, tileMaterial } from './skins.ts'
 import type { Site } from './site.ts'
 import { tileKey, tileOf, type TileSet, type VectorTile } from './tiles.ts'
@@ -38,19 +40,6 @@ function inPaved(x: number, z: number): boolean {
   return x > 150 && x < 960 && z > -560 && z < -372
 }
 
-interface TreeOccluder {
-  x: number
-  z: number
-  y: number
-  trunkR: number
-  canopyR: number
-  canopyY: number
-  index: number
-  trunkFade: THREE.InstancedBufferAttribute
-  canopyFade: THREE.InstancedBufferAttribute
-  fade: number
-}
-
 interface Seg {
   ax: number
   ay: number
@@ -63,13 +52,6 @@ interface Seg {
   paved: boolean
   name: string
   cls: string
-}
-
-interface Oak {
-  x: number
-  z: number
-  n: number
-  s: number
 }
 
 /** A dozen thin stalks leaning out of one root. */
@@ -127,20 +109,17 @@ export class World {
   private signalColor: THREE.InstancedMesh | null = null
   private readonly signalBase: number[] = []
   private readonly signalPos: { x: number; z: number; dx: number; dz: number }[] = []
-  private terrainColors: Float32Array | null = null
-  private terrainAttr: Record<'position' | 'normal' | 'color' | 'ground', THREE.BufferAttribute> | null = null
+  private terrainAttr: Record<'position' | 'normal', THREE.BufferAttribute> | null = null
   private terrain: TerrainChunks | null = null
   /** Below 1, hills coarsen closer to the camera. */
   private terrainReach = 1
-  private groundCover: Float32Array | null = null
+  /** What the ground is made of, from the aerial survey. */
+  cover: GroundCover | null = null
   private terrainCarved = false
   /** Grid window lowered since the last normal pass. */
   private carve = { i0: Infinity, i1: -1, j0: Infinity, j1: -1 }
-  private season: Season = 'summer'
-  private readonly canopies: Instances[] = []
-  /** Hillside crowns, which stay for good, unlike the ones that come and go with a tile. */
-  private readonly woods: Instances[] = []
-  private readonly occluders: TreeOccluder[] = []
+  /** Every tree in town. Null if its files did not load. */
+  forest: Forest | null = null
   private segCell = 40
   private readonly poles: { x: number; z: number; r: number }[] = []
   private readonly drivePolys: number[][] = []
@@ -150,14 +129,9 @@ export class World {
   private readonly homes: Homes
   /** Metres around the camera where houses have their doors, trim and planting. */
   private yardReach = 220
-  /** Share of garden trees that get planted. */
-  private lush = 0.86
   private readonly tmpColor = new THREE.Color()
-  private trunkGeo = treeTrunk()
-  private canopyGeo = clusterCanopy(1)
   private readonly reedGeo = reedClump()
-  private trunkMat: THREE.Material
-  private canopyMat: THREE.Material
+  private readonly bushMat: THREE.Material
   private reedMat: THREE.Material
   private reservoir: THREE.Mesh | null = null
   private reflective: WaterMesh | null = null
@@ -258,8 +232,7 @@ export class World {
     this.paverMat.polygonOffset = true
     this.paverMat.polygonOffsetFactor = -2
     this.paverMat.polygonOffsetUnits = -2
-    this.trunkMat = trunkMaterial()
-    this.canopyMat = townLeafMaterial()
+    this.bushMat = townLeafMaterial()
     this.reedMat = foliageMaterial(0x6a8f45, 0.9, 0.85)
     this.homes = new Homes(homes, height, (x, z, max) => this.nearestRoad(x, z, max), this.finished)
 
@@ -277,6 +250,13 @@ export class World {
     this.addMemorial()
   }
 
+  plant(forest: Forest, quality: Quality): void {
+    this.forest = forest
+    forest.setQuality(quality)
+    this.blockers.posts = (x, z, reach) => forest.trunks(x, z, reach)
+    this.root.add(forest.root)
+  }
+
   /** Benches, planters and parked cars along the boulevard. */
   dressStreets(): void {
     const curb = dressTown(this.root, this.roads, this.height, this.meta.spawn, (x, z, dx, dz, name) => this.sibling(x, z, dx, dz, name), (x, z, name, slack) => this.nearJunction(x, z, name, slack))
@@ -286,7 +266,7 @@ export class World {
   /** Scenery for the slack in later frames. */
   furnish(water: WaterFile): void {
     const { spawn } = this.meta
-    this.chores.push(this.homes.raise(spawn.x, spawn.z), this.addHillCover())
+    this.chores.push(this.homes.raise(spawn.x, spawn.z))
     this.later((stage) => {
       dressDistricts(stage, this.height, water, this.roads)
       this.poles.push({ x: 1124, z: 130, r: 1.15 }, { x: 1140, z: 118, r: 1.15 })
@@ -394,7 +374,7 @@ export class World {
     this.terrainReach = quality === 'high' ? 1 : quality === 'medium' ? 0.7 : 0.45
     this.tileReach = quality === 'low' ? 1 : 2
     this.yardReach = quality === 'high' ? 220 : quality === 'medium' ? 140 : 90
-    this.lush = quality === 'high' ? 0.86 : quality === 'medium' ? 0.55 : 0.35
+    this.forest?.setQuality(quality)
   }
 
   /**
@@ -879,13 +859,7 @@ export class World {
   }
 
   setSeason(season: Season): void {
-    this.season = season
-    if (!this.terrainAttr || !this.terrainColors) return
-    this.paint(this.terrainColors, season)
-    this.terrainAttr.color.needsUpdate = true
-    this.terrainAttr.ground.needsUpdate = true
     hillDry.value = season === 'summer' ? 1 : season === 'spring' ? 0.12 : 0
-    for (const canopy of this.canopies) this.paintCanopy(canopy)
   }
 
   /** Start the downloads for the tiles within `reach` metres of a point. */
@@ -1006,11 +980,7 @@ export class World {
         keep(pole.x, pole.z, pole.r)
       }
       if (y < this.height.sample(px, pz) + 8) {
-        for (const tree of this.occluders) {
-          if (Math.abs(tree.x - px) > 4 || Math.abs(tree.z - pz) > 4) continue
-          if (y > tree.y + 4.8) continue
-          keep(tree.x, tree.z, tree.trunkR + 0.9)
-        }
+        for (const trunk of this.forest?.trunks(px, pz, 0.6) ?? []) if (y < trunk.y + 5) keep(trunk.x, trunk.z, trunk.r + 0.6)
       }
     }
     const floor = this.height.sample(px, pz) + 0.55
@@ -1024,63 +994,14 @@ export class World {
     const dz = toZ - fromZ
     const len2 = dx * dx + dz * dz
     if (len2 < 0.25) return 1
-    for (const tree of this.occluders) {
-      if (Math.abs(tree.x - fromX) > 24 && Math.abs(tree.x - toX) > 24) continue
-      if (Math.abs(tree.z - fromZ) > 24 && Math.abs(tree.z - toZ) > 24) continue
+    for (const tree of this.forest?.trunks((fromX + toX) / 2, (fromZ + toZ) / 2, Math.sqrt(len2) / 2) ?? []) {
       const u = ((tree.x - fromX) * dx + (tree.z - fromZ) * dz) / len2
       if (u < 0.08 || u > 0.98) continue
       const d = Math.hypot(tree.x - (fromX + dx * u), tree.z - (fromZ + dz * u))
-      if (d < tree.trunkR + 0.9 && u < best) best = Math.max(0.15, u - 0.12)
+      // A slim one hides nobody, and swinging in for each would make a row of them seasick.
+      if (tree.r > 0.32 && d < tree.r + 0.2 && u < best) best = Math.max(0.15, u - 0.12)
     }
     return best
-  }
-
-  /** Crowns and trunks on the camera-to-player segment fade out instead of blocking the street. */
-  fadeOccluders(cx: number, cy: number, cz: number, px: number, pz: number): void {
-    const dx = px - cx
-    const dz = pz - cz
-    const len2 = dx * dx + dz * dz || 1
-    for (const tree of this.occluders) {
-      if (Math.hypot(tree.x - cx, tree.z - cz) > 22) {
-        if (tree.fade > 0.98) continue
-        tree.fade = 1
-      } else {
-        const u = Math.max(0, Math.min(1, ((tree.x - cx) * dx + (tree.z - cz) * dz) / len2))
-        const d = Math.hypot(tree.x - (cx + dx * u), tree.z - (cz + dz * u))
-        const canopy = d < tree.canopyR * 0.85 && cy > tree.y + 1.4 && cy < tree.canopyY + tree.canopyR
-        const trunk = d < tree.trunkR + 0.75
-        const target = canopy || trunk ? 0.04 : 1
-        tree.fade += (target - tree.fade) * 0.55
-      }
-      tree.trunkFade.setX(tree.index, tree.fade)
-      tree.canopyFade.setX(tree.index, tree.fade)
-      tree.trunkFade.needsUpdate = true
-      tree.canopyFade.needsUpdate = true
-    }
-  }
-
-  private noteTree(
-    group: THREE.Group,
-    x: number,
-    z: number,
-    y: number,
-    trunkR: number,
-    canopyR: number,
-    canopyY: number,
-    index: number,
-    trunkFade: THREE.InstancedBufferAttribute,
-    canopyFade: THREE.InstancedBufferAttribute,
-  ): void {
-    const list = (group.userData.occluders ??= []) as TreeOccluder[]
-    const item = { x, z, y, trunkR, canopyR, canopyY, index, trunkFade, canopyFade, fade: 1 }
-    list.push(item)
-    this.occluders.push(item)
-  }
-
-  private fadeBuffer(geo: THREE.BufferGeometry, count: number): THREE.InstancedBufferAttribute {
-    const fade = new THREE.InstancedBufferAttribute(new Float32Array(count).fill(1), 1)
-    geo.setAttribute('fade', fade)
-    return fade
   }
 
   update(x: number, z: number, airborne: boolean, camera: THREE.Camera, time: number): void {
@@ -1097,10 +1018,8 @@ export class World {
     const [cx, cz] = tileOf(x, z, this.tileset.originX, this.tileset.originZ, this.tileset.tileMeters)
     for (const [key, group] of this.built) {
       const [ix, iz] = key.split(',').map(Number)
-      for (const child of group.children) if (child instanceof Instances) crownDetail(child, camera.position)
       if (Math.abs(ix - cx) > radius + 1 || Math.abs(iz - cz) > radius + 1) this.unloadTile(key, group)
     }
-    for (const wood of this.woods) crownDetail(wood, camera.position)
     const camX = camera.position.x
     const camZ = camera.position.z
     const ranked = this.labels.map((sprite) => ({
@@ -1197,24 +1116,7 @@ export class World {
         return true
       }),
     )
-    const owned = group.userData.occluders as TreeOccluder[] | undefined
-    if (owned?.length) {
-      const drop = new Set(owned)
-      this.occluders.splice(0, this.occluders.length, ...this.occluders.filter((item) => !drop.has(item)))
-    }
     group.removeFromParent()
-    this.canopies.splice(
-      0,
-      this.canopies.length,
-      ...this.canopies.filter((mesh) => {
-        let parent: THREE.Object3D | null = mesh
-        while (parent) {
-          if (parent === group) return false
-          parent = parent.parent
-        }
-        return true
-      }),
-    )
     group.traverse((obj) => {
       const mesh = obj as THREE.Mesh
       if (mesh.userData.unique) mesh.geometry?.dispose()
@@ -1258,40 +1160,9 @@ export class World {
     return { x, z, elev, ii: i0, jj: j0, f }
   }
 
-  /** Hwy 24 valley. Straw here, so the station bowl is not a flag-colored checker. */
-  private hwyValley(x: number, z: number): boolean {
-    return x > -500 && x < 1100 && z > -1100 && z < -200
-  }
-
-  /** Within the carriageways. Dirt chords through this band read as orange ribbons. */
-  private onFreeway(x: number, z: number): boolean {
-    const line: [number, number][] = [
-      [-180, -510],
-      [0, -568],
-      [180, -622],
-      [400, -676],
-      [720, -745],
-    ]
-    for (let i = 1; i < line.length; i++) {
-      const ax = line[i - 1][0]
-      const az = line[i - 1][1]
-      const bx = line[i][0]
-      const bz = line[i][1]
-      const dx = bx - ax
-      const dz = bz - az
-      const len2 = dx * dx + dz * dz || 1
-      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / len2))
-      if (Math.hypot(x - (ax + dx * t), z - (az + dz * t)) < 34) return true
-    }
-    return false
-  }
-
   private *buildTerrain(): Work {
     const { sub, cols, rows } = this.terrainDims()
     const positions = new Float32Array(cols * rows * 3)
-    const colors = new Float32Array(cols * rows * 3)
-    this.terrainColors = colors
-    this.groundCover = new Float32Array(cols * rows)
     let k = 0
     for (let j = 0; j < rows; j++) {
       for (let i = 0; i < cols; i++) {
@@ -1302,92 +1173,21 @@ export class World {
       }
       if (j % 64 === 0) yield
     }
-    this.paint(colors, this.season)
-    yield
     const normals = new Float32Array(positions.length)
     this.terrainNormals(positions, normals, 0, cols - 1, 0, rows - 1)
     this.terrainAttr = {
       position: new THREE.BufferAttribute(positions, 3),
       normal: new THREE.BufferAttribute(normals, 3),
-      color: new THREE.BufferAttribute(colors, 3),
-      ground: new THREE.BufferAttribute(this.groundCover, 1),
     }
     yield
-    this.terrain = new TerrainChunks(this.terrainAttr, cols, rows, hillMaterial())
+    this.terrain = new TerrainChunks(this.terrainAttr, cols, rows, groundMaterial())
     this.root.add(this.terrain.root)
     yield
   }
 
-  /** Ground cover at a point: 0 paving or town soil, 1 open hill, 2 lawn. */
+  /** What grows at a point. See `Cover`. */
   coverAt(x: number, z: number): number {
-    if (!this.groundCover) return 1
-    const h = this.height
-    const { cols, rows } = this.terrainDims()
-    const i = Math.round(((x - h.originX) / h.sizeX) * (cols - 1))
-    const j = Math.round(((z - h.originZ) / h.sizeZ) * (rows - 1))
-    if (i < 0 || j < 0 || i >= cols || j >= rows) return 1
-    return this.groundCover[j * cols + i]
-  }
-
-  /** Reservoir park land, which nobody waters. It goes gold with the hills. */
-  private unwatered(x: number, z: number): boolean {
-    const dx = Math.max(-2014 - x, x + 841, 0)
-    const dz = Math.max(316 - z, z - 1118, 0)
-    return Math.hypot(dx, dz) < 330
-  }
-
-  private paint(colors: Float32Array, season: Season): void {
-    const h = this.height
-    const { sub, cols, rows } = this.terrainDims()
-    const c = new THREE.Color()
-    const lawn = (n: number, winter: number, spring: number) => {
-      if (season === 'winter') return n > 0.86 ? 0xc4b07a : winter
-      if (season === 'spring') return n > 0.86 ? 0xc4b07a : spring
-      if (n > 0.88) return 0xc4b07a
-      return n > 0.5 ? 0x788a58 : 0x82945f
-    }
-    let k = 0
-    for (let j = 0; j < rows; j++) {
-      for (let i = 0; i < cols; i++) {
-        const cell = this.demCell(i, j, sub)
-        const { x, z, elev, ii, jj, f } = cell
-        const n = hash01(ii * 13 + jj * 9)
-        const hillHex = season === 'winter' ? 0x7f9a5a : season === 'spring' ? 0x8aa35c : 0xc8c090
-        let hex = hillHex
-        let vary = 0.97 + (n - 0.5) * 0.05
-        // 0 town, 1 open hill, 2 lawn. Outside downtown the flag mosaic is not a ground color.
-        let cover = 1
-        if (inDowntown(x, z) && (f & F_WATER) === 0) {
-          const nearBuilding = this.buildingNear(ii, jj)
-          const park = (f & F_PARK) !== 0 && (f & F_BUILDING) === 0 && !nearBuilding
-          hex = park ? 0x6f8f4e : 0x7d9458
-          vary = 1
-          cover = park ? 2 : 0
-        } else if (f & F_WATER) {
-          hex = 0x8a7a58
-          vary = 1
-          cover = 1
-        } else if (this.hwyValley(x, z)) {
-          hex = season === 'summer' ? (n > 0.78 ? 0xb7a56a : n > 0.4 ? 0x6f8a4e : 0x8a7350) : 0x5f7d45
-          cover = 2
-        } else if (this.unwatered(x, z) || (elev >= h.waterLevel + 18 && !this.buildingNear(ii, jj))) {
-          hex = season === 'summer' ? (n > 0.7 ? 0xc4b07a : 0x8a9a58) : hillHex
-          cover = 1
-          if (season === 'spring' && n > 0.9) hex = n > 0.96 ? 0xe7a0b8 : 0xf2d36b
-          else if (season === 'winter' && n > 0.92) hex = 0x6d8a48
-        } else {
-          hex = lawn(n, 0x6a7d52, 0x708656)
-          cover = 2
-          vary = 0.98 + (n - 0.5) * 0.04
-        }
-        c.setHex(hex)
-        const shade = cover === 0 ? this.vertexShade(ii, jj, f) : 1
-        if (this.groundCover) this.groundCover[j * cols + i] = cover
-        colors[k++] = c.r * vary * shade
-        colors[k++] = c.g * vary * shade
-        colors[k++] = c.b * vary * shade
-      }
-    }
+    return this.cover?.at(x, z) ?? Cover.straw
   }
 
   private buildWater(water: WaterFile): THREE.Group {
@@ -1598,7 +1398,6 @@ export class World {
     const fronts: Front[] = []
     const lettering = new Lettering()
     const signs = new SignBoard(lettering)
-    const blvdTrees: BlvdTree[] = []
     const pavers = new MeshBuilder()
     const median: { x: number; z: number }[] = []
     const bushes: Bush[] = []
@@ -1608,7 +1407,8 @@ export class World {
       text: lettering,
       ground,
       block: (poly, top) => this.blockers.add(key, poly, top, null),
-      tree: (x, z, kind) => blvdTrees.push({ x, z, kind }),
+      // The survey already has every tree in town, in its own spot.
+      tree: () => undefined,
       bush: (x, y, z, wide, tall, tint) => bushes.push({ x, y, z, wide, tall, tint }),
       pave: (x1, z1, x2, z2) => {
         const len = Math.hypot(x2 - x1, z2 - z1)
@@ -1733,18 +1533,9 @@ export class World {
       this.tagSpan(station, 1973, null)
     }
     yield
-    yield* this.addRoads(group, data.transportation ?? [], rich, { trees: blvdTrees, pavers, median })
-    if (inDowntown(left + side / 2, near + side / 2)) blvdTrees.push(...this.shadeTrees(left, near, side, fronts))
-    plantBushes(group, bushes, this.canopyMat, true)
-    plantBushes(group, median.map((spot, i) => medianShrub(spot, i, this.height)), this.canopyMat, false)
-    // A quarter of the tile at a time, so the trees behind you and the ones far off cost little.
-    for (const quarter of [0, 1, 2, 3]) {
-      const trees = blvdTrees.filter((t) => (t.x > left + side / 2 ? 1 : 0) + (t.z > near + side / 2 ? 2 : 0) === quarter)
-      const planted = plantBoulevard(group, trees, this.height, this.trunkMat, this.canopyMat)
-      for (const tree of planted?.planted ?? []) {
-        this.noteTree(group, tree.x, tree.z, tree.y, tree.trunkR, tree.canopyR, tree.canopyY, tree.index, planted!.trunkFade, planted!.canopyFade)
-      }
-    }
+    yield* this.addRoads(group, data.transportation ?? [], rich, { pavers, median })
+    plantBushes(group, bushes, this.bushMat, true)
+    plantBushes(group, median.map((spot, i) => medianShrub(spot, i, this.height)), this.bushMat, false)
     yield
     this.addLanduse(group, data.landuse ?? [])
     this.addCrossings(group, data.crossing ?? [])
@@ -1754,12 +1545,6 @@ export class World {
     const board = lettering.mesh()
     if (board) group.add(board)
     yield
-    // The map's own trees, less any that would stand inside a street tree.
-    const own = (data.tree ?? []).filter((_, i, all) => {
-      const k = i - (i % 3)
-      return !blvdTrees.some((t) => Math.hypot(t.x - all[k], t.z - all[k + 1]) < 7)
-    })
-    if (own.length) this.addTrees(group, own)
     if (data.reed?.length) this.addReeds(group, data.reed)
     yield
     if (data.parking?.length) this.addParking(group, data.parking)
@@ -1773,49 +1558,10 @@ export class World {
     const half = this.tileset.tileMeters / 2
     const area = [center.x - half, center.z - half, center.x + half, center.z + half] as const
     for (const { poly, roof } of this.homes.walls(...area)) this.blockers.add(key, poly, roof, null)
-    const { drives, cars, trees } = this.homes.gardens(...area, this.lush)
+    const { drives, cars } = this.homes.gardens(...area, 0)
     if (!this.driven.has(key)) this.noteDrives(drives)
     this.driven.add(key)
     if (cars.length) this.parkedCars.set(key, cars.map((car) => parkedCar(car.x, this.height.sample(car.x, car.z) + 0.1, car.z, car.heading, car.seed)))
-    // In quarters, so the far side of the tile can use the light crowns.
-    for (const east of [false, true]) for (const south of [false, true]) this.plantGardens(group, trees.filter((tree) => tree.x > center.x === east && tree.z > center.z === south))
-  }
-
-  private plantGardens(group: THREE.Group, trees: { x: number; z: number; size: number }[]): void {
-    const count = trees.length
-    if (!count) return
-    const trunkGeo = this.trunkGeo.clone()
-    const canopyGeo = this.canopyGeo.clone()
-    const trunkFade = this.fadeBuffer(trunkGeo, count)
-    const canopyFade = this.fadeBuffer(canopyGeo, count)
-    assignPhase(canopyGeo, count, 41)
-    const trunks = new Instances(trunkGeo, this.trunkMat, count)
-    const canopy = new Instances(canopyGeo, this.canopyMat, count)
-    const dummy = new THREE.Object3D()
-    trees.forEach(({ x, z, size }, i) => {
-      const y = this.height.sample(x, z)
-      const n = hash01(Math.round(x * 3 + z * 7))
-      const trunkSY = 0.8 + size * 0.35
-      dummy.position.set(x, y, z)
-      dummy.rotation.set(0, n * Math.PI * 2, 0)
-      dummy.scale.set(size, trunkSY, size)
-      dummy.updateMatrix()
-      trunks.setMatrixAt(i, dummy.matrix)
-      const canopySY = size * (1.7 + n * 0.9)
-      const wide = size * (2.6 - n * 0.5)
-      const lift = crownLift(trunkSY, canopySY)
-      dummy.position.y = y + lift
-      dummy.scale.set(wide, canopySY, wide)
-      dummy.updateMatrix()
-      canopy.setMatrixAt(i, dummy.matrix)
-      this.noteTree(group, x, z, y, 0.25 * size, wide * 1.1, y + lift, i, trunkFade, canopyFade)
-    })
-    trunks.castShadow = true
-    canopy.castShadow = true
-    canopy.receiveShadow = true
-    canopy.userData.canopy = true
-    this.canopies.push(canopy)
-    group.add(trunks, canopy)
   }
 
   private addMesh(group: THREE.Group, builder: MeshBuilder, material: THREE.Material, shadow: boolean, receive = shadow): void {
@@ -1962,34 +1708,6 @@ export class World {
     appendRibbon(out, pts, width, color, lift, (x, z) => this.height.sample(x, z))
   }
 
-  /** Mature trees over the beds between the buildings, which is what makes the town look green from above. */
-  private shadeTrees(left: number, near: number, side: number, fronts: Front[]): BlvdTree[] {
-    const out: BlvdTree[] = []
-    const step = 11
-    for (let j = 0; j * step < side; j++) {
-      for (let i = 0; i * step < side; i++) {
-        const salt = i * 131 + j * 17 + Math.round(left)
-        if (hash01(salt) > 0.45) continue
-        const x = left + (i + 0.15 + hash01(salt + 5) * 0.7) * step
-        const z = near + (j + 0.15 + hash01(salt + 9) * 0.7) * step
-        if (!inDowntown(x, z) || openView(x, z) || this.onFreeway(x, z)) continue
-        if ([[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3]].some(([dx, dz]) => (this.height.flag(x + dx, z + dz) & (F_ROAD | F_BUILDING | F_PARKING | F_WATER)) !== 0)) continue
-        if ([[0, 0], [2.6, 0], [-2.6, 0], [0, 2.6], [0, -2.6]].some(([dx, dz]) => this.blockers.roofAt(x + dx, z + dz) != null)) continue
-        const road = this.nearestRoad(x, z, 30)
-        if (road && Math.hypot(road.x - x, road.z - z) < road.w / 2 + 4.5) continue
-        // Keep the shopfronts and the pavement before them clear.
-        if (fronts.some((f) => {
-          const len = Math.hypot(f.x2 - f.x1, f.z2 - f.z1)
-          const s = ((x - f.x1) * (f.x2 - f.x1) + (z - f.z1) * (f.z2 - f.z1)) / len
-          const d = (x - f.x1) * f.nx + (z - f.z1) * f.nz
-          return s > -2 && s < len + 2 && d > -1 && d < 9
-        })) continue
-        out.push({ x, z, kind: hash01(salt + 3) > 0.55 ? 'plane' : 'gum' })
-      }
-    }
-    return out
-  }
-
   /** Paving from a shopfront out to the pavement, so nothing downtown stands in bare ground. Streets are laid over it. */
   private apron(out: MeshBuilder, front: Pick<Front, 'x1' | 'z1' | 'x2' | 'z2' | 'nx' | 'nz'>, depth = 0): void {
     const len = Math.hypot(front.x2 - front.x1, front.z2 - front.z1)
@@ -2024,7 +1742,7 @@ export class World {
     group: THREE.Group,
     rows: unknown[][],
     rich: boolean,
-    street: { trees: BlvdTree[]; pavers: MeshBuilder; median: { x: number; z: number }[] },
+    street: { pavers: MeshBuilder; median: { x: number; z: number }[] },
   ): Work {
     const casing = new MeshBuilder()
     const asphalt = new MeshBuilder()
@@ -2063,7 +1781,7 @@ export class World {
       const pts = drapePath(rawPts, (x, z) => this.height.sample(x, z), 4)
       const minorTrail = /^(path|track|footway|steps|cycleway)$/.test(cls)
       const dirtRibbon = (flags & 2) !== 0 || minorTrail
-      if (dirtRibbon && pts.some((p) => this.hwyValley(p.x, p.z))) continue
+      if (dirtRibbon && pts.some((p) => p.x > -500 && p.x < 1100 && p.z > -1100 && p.z < -200)) continue
       const shorePath = /lakeside nature trail|dock trail/i.test(name)
       const dirt = (flags & 2) !== 0 && !shorePath
       let sidewalk = (flags & 1) !== 0 && !dirt
@@ -2247,7 +1965,7 @@ export class World {
     inward: number,
     out: { walk: MeshBuilder; soil: MeshBuilder; casing: MeshBuilder; asphalt: MeshBuilder; paint: MeshBuilder },
     colors: { asphalt: THREE.Color; walk: THREE.Color; curb: THREE.Color; white: THREE.Color },
-    planted: { trees: BlvdTree[]; median: { x: number; z: number }[] } | null,
+    planted: { median: { x: number; z: number }[] } | null,
   ): void {
     const inner = 3.35
     const outer = 5.65
@@ -2257,7 +1975,6 @@ export class World {
     this.groundRibbon(out.casing, this.shiftLine(pts, -inward * mid), inner + outer + 0.5, colors.curb, 0.075)
     this.groundRibbon(out.asphalt, this.shiftLine(pts, -inward * mid), inner + outer, colors.asphalt, 0.1)
     const bed = new THREE.Color(planted ? 0x6a5540 : 0x76804f)
-    let carry = 5
     for (const run of this.betweenJunctions(pts, name, 3.2)) {
       this.offsetRibbon(out.paint, run, 0.12, colors.white, 0.16, inward * (inner - 0.25))
       this.offsetRibbon(out.paint, run, 0.12, colors.white, 0.16, -inward * (inner + 0.05))
@@ -2309,22 +2026,6 @@ export class World {
           const off = gap / 2 + (hash01(k * 13) - 0.5) * 2 * half
           planted.median.push({ x: p.x - dx * d - dz * off, z: p.z - dz * d + dx * off })
         }
-      }
-      for (let i = 1; i < run.length; i++) {
-        const [dx, dz] = heading(run, i)
-        const step = Math.hypot(run[i].x - run[i - 1].x, run[i].z - run[i - 1].z)
-        carry -= step
-        if (carry > 0) continue
-        carry += 15
-        const { trees } = planted
-        const p = run[i]
-        const side = -inward * (outer + 1.1)
-        const x = p.x - dz * side
-        const z = p.z + dx * side
-        if (!openView(x, z)) trees.push({ x, z, kind: greyIntersection(x, z) ? 'pear' : 'gum' })
-        // The two halves share a median, so only the northern one plants it.
-        const gap = this.sibling(p.x, p.z, dx, dz, name)
-        if (gap && Math.abs(gap) / 2 > inner + 0.8 && dx * gap > 0 && !openView(p.x - (dz * gap) / 2, p.z + (dx * gap) / 2)) trees.push({ x: p.x - (dz * gap) / 2, z: p.z + (dx * gap) / 2, kind: 'plane' })
       }
     }
   }
@@ -2918,255 +2619,6 @@ export class World {
     }
   }
 
-  /** A few round live oaks on each open slope. No cone shrubs. */
-  private *addHillCover(): Work {
-    const group = new THREE.Group()
-    group.name = 'hill-cover'
-    const h = this.height
-    const oaks: Oak[] = []
-    const keep = (x: number, z: number, n: number, roadPad: number, scale = 1) => {
-      if (oaks.length >= 700) return
-      if (inDowntown(x, z) || this.onFreeway(x, z)) return
-      if (!h.inBounds(x, z, 4)) return
-      const f = h.flag(x, z)
-      if (f & (F_ROAD | F_WATER | F_BUILDING | F_PARKING)) return
-      const road = this.nearestRoad(x, z, 16)
-      if (road && Math.hypot(road.x - x, road.z - z) < road.w * 0.5 + roadPad) return
-      oaks.push({ x, z, n, s: scale })
-    }
-    // The station bowl first, so the cap is not spent on the north rises the drone barely sees.
-    const sow = (x0: number, x1: number, z0: number, z1: number, lo: number, hi: number, cap: number, skip: number, scale: number) => {
-      for (let j = 4; j < h.rows - 4 && oaks.length < cap; j += 5) {
-        for (let i = 4; i < h.cols - 4 && oaks.length < cap; i += 5) {
-          const idx = j * h.cols + i
-          const elev = h.heights[idx]
-          if (elev < lo || elev > hi) continue
-          const x = h.originX + (i / (h.cols - 1)) * h.sizeX
-          const z = h.originZ + (j / (h.rows - 1)) * h.sizeZ
-          if (x < x0 || x > x1 || z < z0 || z > z1) continue
-          const n = hash01(i * 19 + j * 7)
-          if (n > skip) continue
-          const jx = x + (hash01(i * 3 + j) - 0.5) * 22
-          const jz = z + (hash01(i + j * 11) - 0.5) * 22
-          if (h.sample(jx, jz) < lo - 2) continue
-          keep(jx, jz, n, 8, scale)
-        }
-      }
-    }
-    sow(-120, 760, -880, -360, 100, 158, 32, 0.8, 1.7)
-    sow(-280, 820, -980, -280, 104, 168, 62, 0.66, 1.45)
-    yield
-    // Oak woodland around the reservoir, down to the rim trail.
-    const woodland = oaks.splice(0)
-    for (let j = 3; j < h.rows - 3; j += 3) {
-      for (let i = 3; i < h.cols - 3; i += 3) {
-        const x = h.originX + (i / (h.cols - 1)) * h.sizeX
-        const z = h.originZ + (j / (h.rows - 1)) * h.sizeZ
-        const n = hash01(i * 23 + j * 5)
-        // Groves, not an orchard: the slower noise opens glades between them.
-        if (n > 0.18 + 0.5 * hash01(Math.floor(x / 130) * 7 + Math.floor(z / 130) * 3) || !this.unwatered(x, z)) continue
-        const jx = x + (hash01(i * 3 + j) - 0.5) * 30
-        const jz = z + (hash01(i + j * 11) - 0.5) * 30
-        if (h.sample(jx, jz) < h.waterLevel + 2.5) continue
-        keep(jx, jz, n, 3, 0.8 + hash01(i * 5 + j) * 0.5)
-      }
-      yield
-    }
-    // A mesh of their own, so the whole wood can be skipped from town.
-    yield* this.plantOaks(group, oaks.splice(0))
-    oaks.push(...woodland)
-    const step = 8
-    for (let j = step; j < h.rows - step; j += step) {
-      for (let i = step; i < h.cols - step; i += step) {
-        const idx = j * h.cols + i
-        if (h.heights[idx] < h.waterLevel + 36) continue
-        const f = h.flags[idx]
-        if (f & (F_ROAD | F_WATER | F_BUILDING | F_PARKING | F_URBAN)) continue
-        const x = h.originX + (i / (h.cols - 1)) * h.sizeX
-        const z = h.originZ + (j / (h.rows - 1)) * h.sizeZ
-        if (inDowntown(x, z)) continue
-        const n = hash01(i * 19 + j * 7)
-        if (n > 0.42 || oaks.length >= 650) continue
-        const jx = x + (hash01(i * 3 + j) - 0.5) * 28
-        const jz = z + (hash01(i + j * 11) - 0.5) * 28
-        if (!h.inBounds(jx, jz, 4)) continue
-        const jf = h.flag(jx, jz)
-        if (jf & (F_ROAD | F_WATER | F_BUILDING | F_PARKING | F_URBAN)) continue
-        if (h.sample(jx, jz) < h.waterLevel + 34) continue
-        const road = this.nearestRoad(jx, jz, 16)
-        if (road && Math.hypot(road.x - jx, road.z - jz) < road.w * 0.5 + 6) continue
-        oaks.push({ x: jx, z: jz, n, s: 1 })
-      }
-      yield
-    }
-    // Larger oaks on the outer banks of the station freeway, where the drone sees bare straw.
-    const spine: [number, number][] = [
-      [-180, -510],
-      [0, -568],
-      [180, -622],
-      [400, -676],
-      [720, -745],
-    ]
-    const shoulderCap = oaks.length + 22
-    for (let s = 1; s < spine.length && oaks.length < shoulderCap; s++) {
-      const ax = spine[s - 1][0]
-      const az = spine[s - 1][1]
-      const bx = spine[s][0]
-      const bz = spine[s][1]
-      const len = Math.hypot(bx - ax, bz - az)
-      const px = -(bz - az) / len
-      const pz = (bx - ax) / len
-      const steps = Math.max(1, Math.round(len / 48))
-      for (let k = 0; k <= steps && oaks.length < shoulderCap; k++) {
-        const t = k / steps
-        const x = ax + (bx - ax) * t
-        const z = az + (bz - az) * t
-        for (const side of [1, -1]) {
-          if (oaks.length >= shoulderCap) break
-          const n = hash01(s * 17 + k * 5 + side * 3)
-          const jx = x + px * side * 58 + (hash01(s * 9 + k) - 0.5) * 14
-          const jz = z + pz * side * 58 + (hash01(k * 13 + s * side) - 0.5) * 14
-          keep(jx, jz, n, 10, 2.2)
-        }
-      }
-    }
-    if (oaks.length) yield* this.plantOaks(group, oaks)
-    if (group.children.length) this.finished.push(group)
-  }
-
-  /** Plant oaks in square districts, so a hillside out of view or far away can be skipped or drawn light. */
-  private *plantOaks(group: THREE.Group, spots: Oak[]): Work {
-    const plots = new Map<string, Oak[]>()
-    for (const spot of spots) {
-      const key = `${Math.floor(spot.x / 700)},${Math.floor(spot.z / 700)}`
-      const plot = plots.get(key)
-      if (plot) plot.push(spot)
-      else plots.set(key, [spot])
-    }
-    for (const plot of plots.values()) {
-      this.plantWood(group, plot)
-      yield
-    }
-  }
-
-  private plantWood(group: THREE.Group, spots: Oak[]): void {
-    const count = spots.length
-    const trunkGeo = this.trunkGeo.clone()
-    const canopyGeo = this.canopyGeo.clone()
-    const trunkFade = this.fadeBuffer(trunkGeo, count)
-    const canopyFade = this.fadeBuffer(canopyGeo, count)
-    assignPhase(canopyGeo, count, 61)
-    const trunks = new Instances(trunkGeo, this.trunkMat, count)
-    const canopy = new Instances(canopyGeo, this.canopyMat, count)
-    const dummy = new THREE.Object3D()
-    const color = new THREE.Color()
-    for (let i = 0; i < count; i++) {
-      const spot = spots[i]
-      const y = this.height.sample(spot.x, spot.z)
-      const trunkSY = 0.85 + hash01(i * 5) * 0.35
-      dummy.position.set(spot.x, y, spot.z)
-      dummy.rotation.set(0, spot.n * Math.PI * 2, 0)
-      dummy.scale.set(0.9 + spot.n * 0.3, trunkSY, 0.9 + spot.n * 0.3)
-      dummy.updateMatrix()
-      trunks.setMatrixAt(i, dummy.matrix)
-      color.setRGB(0.96, 0.94, 0.9)
-      trunks.setColorAt(i, color)
-      const crown = (2.5 + hash01(i * 9) * 1.15) * spot.s
-      const canopySY = crown * 0.82
-      const lift = crownLift(trunkSY, canopySY)
-      dummy.position.set(spot.x, y + lift, spot.z)
-      dummy.scale.set(crown * 1.4, canopySY, crown * 1.4)
-      dummy.updateMatrix()
-      canopy.setMatrixAt(i, dummy.matrix)
-      // Vertex foliage is brighter than #4f5e36. This multiplier keeps the crown on that oak in shade.
-      color.setRGB(0.72, 0.8, 0.62)
-      canopy.setColorAt(i, color)
-      this.noteTree(group, spot.x, spot.z, y, 0.22, crown * 1.3, y + lift, i, trunkFade, canopyFade)
-    }
-    trunks.castShadow = true
-    canopy.castShadow = true
-    canopy.receiveShadow = true
-    canopy.userData.canopy = true
-    this.woods.push(canopy)
-    group.add(trunks, canopy)
-  }
-
-  private addTrees(group: THREE.Group, flat: number[]): void {
-    // Narrow crowns on open slopes read as cone pines. Keep a few and make them round live oaks.
-    const kept: number[] = []
-    for (let i = 0; i < flat.length; i += 3) {
-      const x = flat[i]
-      const z = flat[i + 1]
-      const variant = flat[i + 2]
-      if (this.homes.touches(x, z, 1.6)) continue
-      const y = this.height.sample(x, z)
-      const openHill =
-        variant !== 1 &&
-        !inDowntown(x, z) &&
-        y > this.waterLevel + 18 &&
-        (this.height.flag(x, z) & (F_URBAN | F_BUILDING | F_ROAD | F_PARKING | F_WATER)) === 0
-      if (openHill) {
-        if (hash01(i * 5 + 11) > 0.1) continue
-        kept.push(x, z, 2)
-      } else kept.push(x, z, variant)
-    }
-    const count = kept.length / 3
-    if (!count) return
-    const trunkGeo = this.trunkGeo.clone()
-    const canopyGeo = this.canopyGeo.clone()
-    const trunkFade = this.fadeBuffer(trunkGeo, count)
-    const canopyFade = this.fadeBuffer(canopyGeo, count)
-    assignPhase(canopyGeo, count, 29)
-    const trunks = new Instances(trunkGeo, this.trunkMat, count)
-    const canopy = new Instances(canopyGeo, this.canopyMat, count)
-    const dummy = new THREE.Object3D()
-    const color = new THREE.Color()
-    const bark = new THREE.Color(0x5a4a3a)
-    for (let i = 0; i < count; i++) {
-      const x = kept[i * 3]
-      const z = kept[i * 3 + 1]
-      const variant = kept[i * 3 + 2]
-      const oak = variant === 2
-      const wide = variant === 1 || oak
-      const y = this.height.sample(x, z)
-      const bulk = 0.68 + hash01(i * 17 + 1) * 0.92
-      const trunkSY = 0.9 + hash01(i) * 0.2
-      dummy.position.set(x, y, z)
-      dummy.rotation.set(0, hash01(i * 11) * Math.PI, 0)
-      dummy.scale.set(0.9 + hash01(i + 2) * 0.25, trunkSY, 0.9 + hash01(i + 2) * 0.25)
-      dummy.updateMatrix()
-      trunks.setMatrixAt(i, dummy.matrix)
-      bark.setRGB(1, 1, 1)
-      bark.multiplyScalar(0.94 + hash01(i * 3) * 0.1)
-      trunks.setColorAt(i, bark)
-      const crown = (wide ? 1.45 : 1.15) * bulk
-      const canopySY = oak ? crown * 0.55 : wide ? crown * 0.72 : crown * 1.2
-      const lift = crownLift(trunkSY, canopySY)
-      dummy.position.set(x, y + lift, z)
-      dummy.rotation.set(0, hash01(i * 13) * Math.PI, 0)
-      if (oak) dummy.scale.set(crown * 1.7, canopySY, crown * 1.7)
-      else if (wide) dummy.scale.set(canopySY * 1.6, canopySY, canopySY * 1.6)
-      else dummy.scale.set(crown * 0.9, canopySY, crown * 0.9)
-      dummy.updateMatrix()
-      canopy.setMatrixAt(i, dummy.matrix)
-      color.setRGB(oak ? 0.72 : 1, oak ? 0.82 : 1, oak ? 0.48 : 1)
-      canopy.setColorAt(i, color)
-      this.noteTree(group, x, z, y, 0.28, crown * 1.45, y + lift, i, trunkFade, canopyFade)
-    }
-    trunks.castShadow = true
-    canopy.castShadow = true
-    canopy.receiveShadow = true
-    canopy.userData.canopy = true
-    this.canopies.push(canopy)
-    group.add(trunks, canopy)
-  }
-
-  private paintCanopy(mesh: Instances): void {
-    const color = new THREE.Color(1, 1, 1)
-    for (let i = 0; i < mesh.shown; i++) mesh.setColorAt(i, color)
-    mesh.touch()
-  }
-
   private addReeds(group: THREE.Group, flat: number[]): void {
     const count = flat.length / 2
     if (!count) return
@@ -3189,7 +2641,6 @@ export class World {
     const lines = new MeshBuilder()
     const color = new THREE.Color(town.asphalt)
     const paint = new THREE.Color(town.laneWhite)
-    const spots: { x: number; z: number }[] = []
     const boxes: number[][] = []
     for (const lot of lots) {
       if (lot.length < 6) continue
@@ -3252,14 +2703,6 @@ export class World {
       const w = sMaxX - sMinX
       const d = sMaxZ - sMinZ
       if (Math.max(w, d) >= 14 && Math.min(w, d) >= 8) boxes.push(lot)
-      if (w * d > 240 && Math.min(w, d) > 9) {
-        const count = Math.min(5, Math.max(2, Math.floor((w * d) / 420)))
-        for (let t = 0; t < count; t++) {
-          const fx = 0.2 + hash01(sx * 3 + t * 5) * 0.6
-          const fz = 0.2 + hash01(sz * 5 + t * 7) * 0.6
-          spots.push({ x: sMinX + w * fx, z: sMinZ + d * fz })
-        }
-      }
     }
     const geo = b.geometry()
     if (!geo) return
@@ -3274,7 +2717,6 @@ export class World {
       paintMesh.renderOrder = 2
       group.add(paintMesh)
     }
-    if (spots.length) this.addLotTrees(group, spots)
     if (boxes.length) this.addLotCars(group, boxes)
     let pins = 0
     for (const lot of lots) {
@@ -3289,41 +2731,6 @@ export class World {
       this.addPin(group, sx / n, sz / n, poiAccent('parking'))
       pins += 1
     }
-  }
-
-  /** Contact darkening in the vertex color. Lower ground under an eave, and slopes facing away from the afternoon sun. */
-  private vertexShade(i: number, j: number, flag: number): number {
-    let shade = 1
-    if ((flag & F_BUILDING) !== 0 || this.buildingNear(i, j)) shade = 0.94
-    const h = this.height
-    const spanX = h.sizeX / Math.max(1, h.cols - 1)
-    const spanZ = h.sizeZ / Math.max(1, h.rows - 1)
-    const i0 = Math.max(0, i - 1)
-    const i1 = Math.min(h.cols - 1, i + 1)
-    const j0 = Math.max(0, j - 1)
-    const j1 = Math.min(h.rows - 1, j + 1)
-    const dx = (h.heights[j * h.cols + i1] - h.heights[j * h.cols + i0]) / Math.max(0.01, (i1 - i0) * spanX)
-    const dz = (h.heights[j1 * h.cols + i] - h.heights[j0 * h.cols + i]) / Math.max(0.01, (j1 - j0) * spanZ)
-    const nx = -dx
-    const ny = 1
-    const nz = -dz
-    const len = Math.hypot(nx, ny, nz) || 1
-    const sun = (nx * 0.2 + ny * 0.8 + nz * -0.3) / len
-    if (sun < 0.35) shade *= 0.84
-    return Math.min(1, Math.max(0.7, shade))
-  }
-
-  private buildingNear(i: number, j: number): boolean {
-    const h = this.height
-    for (let dj = -1; dj <= 1; dj++) {
-      for (let di = -1; di <= 1; di++) {
-        const ii = i + di
-        const jj = j + dj
-        if (ii < 0 || jj < 0 || ii >= h.cols || jj >= h.rows) continue
-        if (h.flags[jj * h.cols + ii] & F_BUILDING) return true
-      }
-    }
-    return false
   }
 
   private insideLot(x: number, z: number, lot: number[]): boolean {
@@ -3415,48 +2822,6 @@ export class World {
       }
     }
     if (cars.length) this.parkedCars.set(group.name, [...(this.parkedCars.get(group.name) ?? []), ...cars])
-  }
-
-  private addLotTrees(group: THREE.Group, spots: { x: number; z: number }[]): void {
-    const count = spots.length
-    const trunkGeo = this.trunkGeo.clone()
-    const canopyGeo = this.canopyGeo.clone()
-    const trunkFade = this.fadeBuffer(trunkGeo, count)
-    const canopyFade = this.fadeBuffer(canopyGeo, count)
-    assignPhase(canopyGeo, count, 47)
-    const trunks = new Instances(trunkGeo, this.trunkMat, count)
-    const canopy = new Instances(canopyGeo, this.canopyMat, count)
-    const dummy = new THREE.Object3D()
-    const color = new THREE.Color()
-    const bark = new THREE.Color(0x5a4a3a)
-    for (let i = 0; i < count; i++) {
-      const { x, z } = spots[i]
-      const y = this.height.sample(x, z)
-      const bulk = 0.7 + hash01(i * 19 + x) * 0.7
-      dummy.position.set(x, y, z)
-      dummy.rotation.set(0, hash01(i * 3) * Math.PI, 0)
-      dummy.scale.set(1, 0.95, 1)
-      dummy.updateMatrix()
-      trunks.setMatrixAt(i, dummy.matrix)
-      bark.setRGB(1, 1, 1)
-      trunks.setColorAt(i, bark)
-      const crown = 1.2 * bulk
-      const canopySY = crown * 0.72
-      const lift = crownLift(0.95, canopySY)
-      dummy.position.set(x, y + lift, z)
-      dummy.scale.set(canopySY * 1.6, canopySY, canopySY * 1.6)
-      dummy.updateMatrix()
-      canopy.setMatrixAt(i, dummy.matrix)
-      color.setRGB(1, 1, 1)
-      canopy.setColorAt(i, color)
-      this.noteTree(group, x, z, y, 0.25, crown * 1.15, y + lift, i, trunkFade, canopyFade)
-    }
-    trunks.castShadow = true
-    canopy.castShadow = true
-    canopy.receiveShadow = true
-    trunks.userData.unique = true
-    canopy.userData.unique = true
-    group.add(trunks, canopy)
   }
 }
 

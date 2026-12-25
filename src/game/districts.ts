@@ -2,10 +2,8 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { MeshBuilder } from './geom.ts'
 import type { Heightfield } from './height.ts'
-import { F_ROAD, F_WATER } from './height.ts'
-import { hash01 } from './math.ts'
-import { clusterCanopy, crownLift, treeTrunk } from './downtown.ts'
-import { makeSignTexture, solidCanopyMaterial } from './materials.ts'
+import { F_WATER } from './height.ts'
+import { makeSignTexture } from './materials.ts'
 import type { Road, WaterFile } from './types.ts'
 
 /**
@@ -345,7 +343,6 @@ export function dressDistricts(root: THREE.Object3D, height: Heightfield, water:
   group.add(clean, post)
   sign('Boat rental', -1568, 470, height, group)
 
-  plantOaks(group, height, roads)
   schoolPath(group, height, roads)
   beacons(group, height)
   gemProps(group, height)
@@ -362,58 +359,6 @@ function nudgeLand(height: Heightfield, x: number, z: number): { x: number; z: n
     }
   }
   return { x, z }
-}
-
-function plantOaks(group: THREE.Group, height: Heightfield, roads: Road[]): void {
-  const trunk = new THREE.MeshStandardMaterial({ color: 0x7a5c46, roughness: 0.95, metalness: 0 })
-  const leaf = solidCanopyMaterial()
-  const stemGeo = treeTrunk()
-  const crownGeo = clusterCanopy(1)
-  let n = 0
-  for (const road of roads) {
-    const moraga = /^moraga road$/i.test(road.n)
-    const deer = /^deer hill road$/i.test(road.n)
-    if (!moraga && !deer) continue
-    const step = moraga ? 42 : 36
-    let carry = 8
-    for (let i = 0; i < road.p.length - 3 && n < 70; i += 3) {
-      const ax = road.p[i]
-      const az = road.p[i + 1]
-      const bx = road.p[i + 3]
-      const bz = road.p[i + 4]
-      if (moraga && !(ax > 420 && az < 760 && az > -520)) continue
-      if (deer && !(ax < 500 && az < -640 && az > -900)) continue
-      const len = Math.hypot(bx - ax, bz - az)
-      if (len < 1) continue
-      const dx = (bx - ax) / len
-      const dz = (bz - az) / len
-      let d = carry
-      while (d < len && n < 70) {
-        const x = ax + dx * d - dz * (moraga ? 9.2 : 8.4)
-        const z = az + dz * d + dx * (moraga ? 9.2 : 8.4)
-        if ((height.flag(x, z) & (F_ROAD | F_WATER)) === 0) {
-          const y = height.sample(x, z)
-          const stem = new THREE.Mesh(stemGeo, trunk)
-          stem.position.set(x, y, z)
-          stem.castShadow = true
-          const crownMesh = crownGeo.clone()
-          const verts = crownMesh.getAttribute('position').count
-          const phase = new Float32Array(verts)
-          phase.fill(hash01(n * 17) * Math.PI * 2)
-          crownMesh.setAttribute('phase', new THREE.BufferAttribute(phase, 1))
-          const crown = new THREE.Mesh(crownMesh, leaf)
-          const canopySY = 2.15 / 1.6
-          crown.position.set(x, y + crownLift(1, canopySY), z)
-          crown.scale.set(2.15, canopySY, 2.15)
-          crown.castShadow = false
-          group.add(stem, crown)
-          n += 1
-        }
-        d += step
-      }
-      carry = Math.max(0, d - len)
-    }
-  }
 }
 
 function schoolPath(group: THREE.Group, height: Heightfield, roads: Road[]): void {

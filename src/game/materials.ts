@@ -91,12 +91,12 @@ const nearby = smoothstep(float(35), float(130), positionView.length()).mul(-0.9
  * the 1×1 mip: Safari reads the smallest mips of a compressed texture as black, and dividing by
  * that turned every street and wall white. The ceiling keeps any other surprise from doing it.
  */
-function grain(name: SurfaceName, at: unknown, strength: number | typeof nearby = 1) {
+export function grain(name: SurfaceName, at: unknown, strength: number | typeof nearby = 1) {
   return mix(vec3(1, 1, 1), broadGrain(name, at), nearby.mul(strength))
 }
 
 /** The same at any distance, for a map stretched wide enough to hide its repeats. */
-function broadGrain(name: SurfaceName, at: unknown) {
+export function broadGrain(name: SurfaceName, at: unknown) {
   return surface[name].sample(at as never).rgb.div(surfaceMean[name]).min(vec3(4, 4, 4))
 }
 
@@ -376,11 +376,10 @@ export function foliageMaterial(hex: number, roughness = 0.86, flex = 0.2): Mesh
 /** 1 in summer, so dry-grass flecks show. Winter stays green. */
 export const hillDry = uniform(1)
 
-const STRAW = vec3(0.47, 0.36, 0.17)
 const GREEN = vec3(0.13, 0.19, 0.055)
-const turn = (xz: ReturnType<typeof vec2>) => vec2(xz.x.mul(0.82).add(xz.y.mul(0.57)), xz.y.mul(0.82).sub(xz.x.mul(0.57)))
-const macroNoise = (xz: ReturnType<typeof vec2>, turned: ReturnType<typeof vec2>) => noiseAt(xz.mul(0.0031)).r.mul(0.6).add(noiseAt(turned.mul(0.017)).r.mul(0.4))
-const dryness = (macro: ReturnType<typeof noiseAt>['r']) => smoothstep(0.3, 0.56, macro.add(hillDry.mul(0.42)).sub(0.16))
+export const turn = (xz: ReturnType<typeof vec2>) => vec2(xz.x.mul(0.82).add(xz.y.mul(0.57)), xz.y.mul(0.82).sub(xz.x.mul(0.57)))
+export const macroNoise = (xz: ReturnType<typeof vec2>, turned: ReturnType<typeof vec2>) => noiseAt(xz.mul(0.0031)).r.mul(0.6).add(noiseAt(turned.mul(0.017)).r.mul(0.4))
+export const dryness = (macro: ReturnType<typeof noiseAt>['r']) => smoothstep(0.3, 0.56, macro.add(hillDry.mul(0.42)).sub(0.16))
 
 /** Metres of grass around the player. The last fifth sinks into the ground, so its edge never shows. */
 export const meadowReach = uniform(60)
@@ -391,13 +390,15 @@ function sinking() {
 }
 
 /** Blades cut from a card, coloured by the same noise as the ground below, so the two read as one field. */
-export function grassMaterial(): MeshStandardNodeMaterial {
+export function grassMaterial(ground: (xz: ReturnType<typeof vec2>) => { rgb: unknown }): MeshStandardNodeMaterial {
   const material = new MeshStandardNodeMaterial({ color: 0xffffff, map: bladeTexture(), alphaTest: 0.4, roughness: 0.95, metalness: 0, side: DoubleSide, envMapIntensity: 0.6 })
   const xz = vec2(positionWorld.x, positionWorld.z)
-  const dry = dryness(macroNoise(xz, turn(xz)))
+  const soil = ground(xz).rgb as ReturnType<typeof vec3>
+  const straw = smoothstep(0.14, 0.04, soil.g.mul(2).sub(soil.r).sub(soil.b).div(soil.r.add(soil.g).add(soil.b)))
+  const fresh = GREEN.mul(1.3).mul(float(1).sub(hillDry)).mul(straw).add(soil.mul(mix(float(1), hillDry, straw)))
   const rise = uv().y
   const patchy = noiseAt(xz.mul(0.11)).g.mul(0.7).add(0.68)
-  const field = mix(GREEN.mul(1.55), STRAW.mul(1.6), dry).mul(patchy)
+  const field = fresh.mul(1.3).mul(patchy)
   material.colorNode = field.mul(texture(bladeTexture()).rgb).mul(rise.mul(0.55).add(0.72)) as never
   material.opacityNode = texture(bladeTexture()).a as never
   material.normalNode = transformNormalToView(normalLocal).normalize() as never
@@ -465,36 +466,6 @@ function blossomTexture(): CanvasTexture {
   blossomTex.wrapS = ClampToEdgeWrapping
   blossomTex.wrapT = ClampToEdgeWrapping
   return blossomTex
-}
-
-/**
- * Ground from two photographed grasses, chosen by the cover attribute and the season:
- * 0 is town soil and paving, 1 is open hill, 2 is lawn.
- */
-export function hillMaterial(): MeshStandardNodeMaterial {
-  const material = new MeshStandardNodeMaterial({ roughness: 0.97, metalness: 0 })
-  const cover = attribute('ground', 'float')
-  const hill = smoothstep(0.45, 0.8, cover).mul(float(1).sub(smoothstep(1.35, 1.7, cover)))
-  const lawn = smoothstep(1.35, 1.7, cover)
-  const xz = vec2(positionWorld.x, positionWorld.z)
-  const turned = turn(xz)
-  const macro = macroNoise(xz, turned)
-  // Two scales of the same photo, so the near ground has blades and the far hill has no grid.
-  const layered = (name: SurfaceName) => mix(grain(name, xz.mul(0.31)), broadGrain(name, turned.mul(0.047)), float(0.45))
-  const straw = STRAW.mul(layered('dryGrass'))
-  const green = GREEN.mul(layered('grass'))
-  // Dry ridges, green swales. Winter pushes the whole hill green.
-  const parched = dryness(macro)
-  const slope = mix(green, straw, parched)
-  const yard = mix(green.mul(1.2), straw, smoothstep(0.52, 0.72, macro).mul(hillDry).mul(0.55))
-  // Between the buildings: planting beds and bark, greener where the noise says someone waters them.
-  const beds = mix(vec3(0.125, 0.115, 0.062).mul(grain('soil', xz.mul(0.4))), green.mul(1.05), smoothstep(0.3, 0.72, noiseAt(turned.mul(0.021)).r))
-  const town = beds.mul(macro.mul(0.5).add(0.75))
-  const albedo = mix(mix(town, slope, hill), yard, lawn)
-  // The painted vertex tint only keeps its light-and-dark, not its flat colour.
-  const tone = vertexColor().dot(vec3(0.33, 0.34, 0.33)).mul(1.1).add(0.62).clamp(0.7, 1.15)
-  material.colorNode = albedo.mul(tone) as never
-  return material
 }
 
 /** Yard grass. Shadowed lawns stay near their instance color instead of going black. */

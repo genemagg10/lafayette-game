@@ -18,9 +18,11 @@ import { blurAmount, createTextures, eraFilm, gradeGolden, type Textures } from 
 import { castGlow } from './people.ts'
 import { Picture, prefersMobile, type Quality } from './pipeline.ts'
 import { Meadow } from './meadow.ts'
+import { Forest, loadForest } from './forest.ts'
 import { Horizon } from './horizon.ts'
 import { loadDiablo } from './diablo.ts'
 import { streamSurfaces } from './cc0.ts'
+import { loadCover, loadGround } from './ground.ts'
 import { buildFreeway } from './freeway.ts'
 import { Wildlife } from './wildlife.ts'
 import { addBanners } from './banners.ts'
@@ -367,6 +369,14 @@ export class Game {
       const kids = loadKids(base)
       // Awaited further down. A failure before then is not a stray one.
       kids.catch(() => undefined)
+      const cover = loadCover(base).catch((err) => {
+        console.warn(err)
+        return null
+      })
+      const woods = loadForest(base, this.quality === 'low').catch((err) => {
+        console.warn(err)
+        return null
+      })
       const [meta, roads, water, tileset, homes, stories, storefronts, terrainBuf, splats, eraLines, history] = await Promise.all([
         this.getJSON<Meta>(`${base}data/meta.json`),
         this.getJSON<Road[]>(`${base}data/roads.json`),
@@ -393,8 +403,13 @@ export class Game {
       this.world.fetchAround(START.x, START.z, NEIGHBOURS)
       await pictureReady
       if (this.picture.terminal) return
+      const land = loadGround(this.picture.renderer, base, 'small')
+      this.world.cover = await cover
       await finish(this.world.raise(water))
       this.scene.add(buildFreeway(BART_MEDIAN, (x, z) => height.sample(x, z)))
+      const trees = await woods
+      if (trees) this.world.plant(new Forest(trees, height), this.quality)
+      await land
       this.hud.building(0.45)
       await this.world.preload(START.x, START.z, 0)
       this.world.dressStreets()
@@ -485,6 +500,7 @@ export class Game {
       await this.raiseCurtain()
       // Finer maps and models. The town is already playable, so nothing waits for them.
       void streamSurfaces(this.picture.renderer, base)
+      if (this.quality !== 'low') void loadGround(this.picture.renderer, base, 'full')
       void loadDiablo(base).then((grid) => {
         if (grid) this.world.later(() => this.horizon?.useDiablo(grid))
       })
@@ -841,6 +857,7 @@ export class Game {
     const ground = this.world.height.sample(anchorX, anchorZ)
     const agl = this.mode === 'title' ? this.camera.position.y - ground : pos.agl
     projectSun(this.camera, this.atmo.sunDir)
+    this.world.forest?.update(this.camera, this.atmo.sunDir, this.mode === 'play' && !this.photo ? this.cam.subject : null)
     this.horizon?.update(this.camera)
     this.wildlife?.update(dt, this.atmo.time, this.atmo.sunAlt, { x: pos.x, z: pos.z })
     const watch = this.townClock?.getObjectByName('watch')

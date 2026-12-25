@@ -22,6 +22,8 @@ export class ChaseCamera {
   private lastHeading = 0
   private elastic = 0
   private droneArm = 0
+  /** Who the lens has to keep in sight. Null when it looks out through their eyes. */
+  subject: { x: number; y: number; z: number } | null = null
   private readonly pos = new THREE.Vector3()
   private ready = false
 
@@ -145,7 +147,7 @@ export class ChaseCamera {
     const fov = cine ? 42 : this.mode === 'first' ? 74 : rig.fov + widen
     camera.fov = damp(camera.fov, fov, kind === 'fly' ? 8 : 6, dt)
     camera.updateProjectionMatrix()
-    world.fadeOccluders(camera.position.x, camera.position.y, camera.position.z, target.x, target.z)
+    this.subject = this.mode === 'first' ? null : target
   }
 
   /** High oblique, about 50° down, the way the Maps overview sits over a block. */
@@ -169,6 +171,6 @@ export class ChaseCamera {
     camera.lookAt(target.x, target.y + 1.2, target.z)
     camera.fov = damp(camera.fov, 42, 4, dt)
     camera.updateProjectionMatrix()
-    world.fadeOccluders(camera.position.x, camera.position.y, camera.position.z, target.x, target.z)
+    this.subject = target
   }
 }

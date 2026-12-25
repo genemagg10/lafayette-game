@@ -38,6 +38,7 @@ import {
 import { pass } from 'three/tsl'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js'
+import { SHADOW_LAYER } from './forest.ts'
 import { fogHeight } from './grade.ts'
 import { camPos, camWorld, invProj, overcastShade, shaftColor, shaftGain, sunClip, sunDirShade, sunOn, valleyFog } from './wind.ts'
 import GTAONode from 'three/addons/tsl/display/GTAONode.js'
@@ -124,6 +125,8 @@ export class Picture {
     this.scene = scene
     this.camera = camera
     this.sun = sun
+    // Cascades copy their cameras from this one.
+    sun.shadow.camera.layers.enable(SHADOW_LAYER)
     this.quality = quality
     this.gpuQuery = gpuQuery
     this.loseLeft = gpuQuery === 'lose' ? 2 : 0
