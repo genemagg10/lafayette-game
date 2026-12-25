@@ -9,6 +9,9 @@ Streets, parking lots, curbs, sidewalks, paint, the freeway and the BART tracks 
 the same lidar point cloud and from USDA NAIP aerial photography, public domain. Names, classes, one-way streets
 and signals: OpenStreetMap (ODbL), and so are roads.json and posts.json, which are made from both.
 
+Poles, wires, hydrants, bus stops, water tanks and the reservoir's docks (fixtures.json): OpenStreetMap (ODbL), some of it
+by way of Overture Maps, and the same lidar point cloud. scripts/fixtures/README.md says which are measured and which are not.
+
 Landmark histories and credits: data/LAFAYETTE_RESEARCH.md, compiled from the sources in data/data_sources.csv.
 Downtown buildings in this slice: OpenStreetMap (ODbL).
 Houses outside downtown (homes.json): Overture Maps Foundation, overturemaps.org, release 2026-12-16.0, ODbL.
@@ -27,7 +30,7 @@ The map in the game (public/assets/map, atlas.json, addresses.json), beyond the 
   picked by hand. CDLA Permissive 2.0 (https://cdla.dev/permissive-2-0/), and Apache License 2.0 for the records
   that come from Foursquare. Copyright 2024 Foursquare Labs, Inc. All rights reserved.
 - Outlines of parks, fields and school grounds: Overture Maps Foundation land use, from OpenStreetMap (ODbL).
-- House numbers: Contra Costa County addresses by way of OpenAddresses and Overture Maps, public domain.
+- House numbers, also on the houses: Contra Costa County addresses by way of OpenAddresses and Overture Maps, public domain.
 - Icons: Lucide (https://lucide.dev), ISC License. Copyright (c) Lucide Icons and Contributors.
 Google Maps, Earth, and Street View are not used, and neither is Apple Maps.
 CC0 textures, props, HDRI, and Kenney cars: public/assets/cc0/ATTRIBUTION.txt.
