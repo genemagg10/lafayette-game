@@ -1,23 +1,23 @@
-import { BufferGeometry, BoxGeometry, Color, Float32BufferAttribute, Group, Matrix4, PlaneGeometry, type Material } from 'three'
+import { BoxGeometry, BufferAttribute, BufferGeometry, Color, Group, Matrix4, Mesh, PlaneGeometry, type Material } from 'three'
 import { clusterCanopy } from './downtown.ts'
 import { F_BUILDING, type Heightfield } from './height.ts'
+import { BACK, Cover, FRONT, LEFT, RIGHT, Skin, Style, Tag, facesOf, off, openingsOf, pick, place, readHome, roofAt, solidsOf, topAt, type Face, type Home as Plan, type HomeRow, type Opening } from './homeplan.ts'
 import { Instances } from './instances.ts'
-import { concreteMaterial, fenceMaterial, glassMaterial, paintMaterial, shingleMaterial, sidingMaterial, solidCanopyMaterial, stuccoMaterial } from './materials.ts'
+import { concreteMaterial, fenceMaterial, glassMaterial, houseRoofMaterial, houseWallMaterial, paintMaterial, solidCanopyMaterial } from './materials.ts'
 import { hash01 } from './math.ts'
 import type { Work } from './slices.ts'
+import { cut, shell, type Plane, type Poly } from './solid.ts'
 
 /**
- * The houses of Lafayette, on their real outlines. `scripts/bake-homes.py` cuts each outline
- * into overlapping wings; this file raises the walls, puts a roof on every wing, and lays out
- * windows, a garage, a front door, a driveway and planting. What the map does not say (colours,
- * windows, roof shape) follows the local ranch house: low shingle roofs, muted walls, white trim.
+ * The houses of Lafayette, on their measured roofs. `homeplan.ts` turns each row of homes.json
+ * into solids whose walls stop where the roof is; this file draws them, and lays out what stands
+ * around a house: doors and trim, porch posts, decks, a driveway, fences and planting.
  *
  * Walls, roofs and glass for the whole town stay in the scene, so the hills are lived-in at any
  * distance. Everything smaller is built around the camera and dropped again behind it.
  */
 
-/** x, z, yaw, height, 1 for a church, school or apartment block, then x, z, w, d for each wing. */
-export type HomeRow = number[]
+export type { HomeRow }
 
 export interface RoadSpot {
   x: number
@@ -27,75 +27,17 @@ export interface RoadSpot {
   w: number
 }
 
-interface Wing {
-  x: number
-  z: number
-  w: number
-  d: number
-  stories: number
-  /** Ridge runs along local x. */
-  across: boolean
-  rise: number
-  roof: 'gable' | 'hip' | 'flat'
+interface Home extends Plan {
+  holes: Opening[] | null
 }
 
-/** An uncovered stretch of outside wall, in a frame of its own: u to the right, y up, facing `yaw`. */
-interface Face {
-  x: number
-  z: number
-  yaw: number
-  /** 0 front, 1 right, 2 back, 3 left. */
-  side: number
-  len: number
-  stories: number
-}
-
-interface Opening {
-  face: Face
-  u: number
-  y: number
-  w: number
-  h: number
-  kind: 'window' | 'slider' | 'door' | 'garage'
-}
-
-interface Home {
-  x: number
-  z: number
-  yaw: number
-  /** Floor level. */
-  y: number
-  /** Lowest ground under the walls. */
-  low: number
-  hall: boolean
-  shed: boolean
-  seed: number
-  wall: number
-  trim: number
-  shingle: number
-  door: number
-  siding: boolean
-  wings: Wing[]
-}
-
-const STORY = 2.8
-const PITCH = 0.36
-const EAVE = 0.6
-const RAKE = 0.4
 /** Side of a square of town whose walls and roofs are drawn together. */
-const DISTRICT = 1600
+const DISTRICT = 800
 /** Side of a square whose doors, trim and planting are built and dropped together. */
 const YARD = 128
 
-const STUCCO = [0xe9e2d3, 0xd9cfbd, 0xcabfa9, 0xefebe1, 0xb9b09f, 0xd8c8a8, 0xa89c88]
-const SIDING = [0xf0ece2, 0xcfcabc, 0x9c9a8a, 0x8a8574, 0xa9a68c, 0xb8a78c, 0x826c55, 0x857b6c, 0xe0d6c0, 0x8c5a44]
-const SHINGLE = [0x75695b, 0x645c54, 0x83745f, 0x5a5550, 0x8f7e68, 0x766c61, 0x7e6348]
 const FENCE = [0x8d7458, 0x9c866a, 0x7d6a55, 0xa08f7a]
-const CLAY = [0xa3593c, 0x95503a, 0xb06a48]
-const DOORS = [0x5c2f27, 0x24443f, 0x3b2b22, 0x2b3a52, 0x8a3b2c, 0x1f2224, 0xb98a3c]
 const HEDGE = [0xffffff, 0xd2dcc0, 0xf0e2a8, 0xbccaa8]
-
-const pick = <T>(list: T[], n: number): T => list[Math.min(list.length - 1, Math.floor(n * list.length))]
 
 /** Sits on y = 0 and spans one metre each way. */
 const box = new BoxGeometry(1, 1, 1).translate(0, 0.5, 0)
@@ -110,29 +52,49 @@ const shrub = (() => {
   return geo.translate(0, -0.2, 0)
 })()
 
-function solid(points: number[][]): BufferGeometry {
-  const geo = new BufferGeometry()
-  geo.setAttribute('position', new Float32BufferAttribute(points.flat(), 3))
-  geo.computeVertexNormals()
-  return geo
-}
+/** Flat pieces of many houses on their way to one mesh. Twenty bytes a corner: place, normal, paint. */
+class Skins {
+  private readonly at: number[] = []
+  private readonly facing: number[] = []
+  private readonly tints: number[] = []
+  private readonly index: number[] = []
 
-/** Ridge along x, one metre up. `inset` is how far in the ridge stops: 0 is a gable. */
-function roofShape(inset: number): BufferGeometry {
-  const r = 0.5 - inset
-  const [a, b, c, d] = [[-0.5, 0, 0.5], [0.5, 0, 0.5], [0.5, 0, -0.5], [-0.5, 0, -0.5]]
-  const [p, q] = [[-r, 1, 0], [r, 1, 0]]
-  const faces = [a, b, q, a, q, p, c, d, p, c, p, q]
-  if (inset) faces.push(b, c, q, d, a, p)
-  return solid(faces)
-}
+  /** `finish` is a Skin or a Cover, for the material to look up. */
+  add(home: Plan, poly: Poly, [a, b, c]: Plane, hex: number, finish: number): void {
+    const cos = Math.cos(home.yaw)
+    const sin = Math.sin(home.yaw)
+    const first = this.at.length / 3
+    const n = [Math.round((cos * a + sin * c) * 127), Math.round(b * 127), Math.round((-sin * a + cos * c) * 127)]
+    for (let i = 0; i < poly.length; i += 3) {
+      this.at.push(home.x + cos * poly[i] + sin * poly[i + 2], home.y + poly[i + 1], home.z - sin * poly[i] + cos * poly[i + 2])
+      this.facing.push(n[0], n[1], n[2], 0)
+      this.tints.push((hex >> 16) & 255, (hex >> 8) & 255, hex & 255, finish)
+    }
+    for (let i = 2; i < poly.length / 3; i++) this.index.push(first, first + i - 1, first + i)
+  }
 
-const gableRoof = roofShape(0)
-/** A hip end slopes like the sides, so how far it runs in depends on how long the roof is. */
-const HIPS = [0.22, 0.33, 0.47]
-const hipRoofs = HIPS.map(roofShape)
-/** The wall that closes a gable at both ends. */
-const gableEnds = solid([[0.5, 0, 0.5], [0.5, 0, -0.5], [0.5, 1, 0], [-0.5, 0, -0.5], [-0.5, 0, 0.5], [-0.5, 1, 0]])
+  /** An upright box standing on `y0`, without its underside. */
+  block(home: Plan, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, hex: number, finish: number): void {
+    this.add(home, [x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1], [0, 0, 1, z1], hex, finish)
+    this.add(home, [x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1], [1, 0, 0, x1], hex, finish)
+    this.add(home, [x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0], [0, 0, -1, -z0], hex, finish)
+    this.add(home, [x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0], [-1, 0, 0, -x0], hex, finish)
+    this.add(home, [x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0], [0, 1, 0, y1], hex, finish)
+  }
+
+  into(group: Group, material: Material, shadow: boolean): void {
+    if (!this.index.length) return
+    const geo = new BufferGeometry()
+    geo.setAttribute('position', new BufferAttribute(new Float32Array(this.at), 3))
+    geo.setAttribute('normal', new BufferAttribute(new Int8Array(this.facing), 4, true))
+    geo.setAttribute('paint', new BufferAttribute(new Uint8Array(this.tints), 4, true))
+    geo.setIndex(new BufferAttribute(new Uint32Array(this.index), 1))
+    const mesh = new Mesh(geo, material)
+    mesh.castShadow = shadow
+    mesh.receiveShadow = true
+    group.add(mesh)
+  }
+}
 
 /** Copies waiting to become one draw. */
 class Pile {
@@ -218,8 +180,8 @@ export class Homes {
   private readonly grid = new Map<string, Home[]>()
   private readonly yards = new Map<string, { group: Group | null }>()
   private yard: { key: string; work: Work } | null = null
-  private readonly wallMats = [stuccoMaterial(), sidingMaterial()]
-  private readonly roofMat = shingleMaterial()
+  private readonly wallMat = houseWallMaterial()
+  private readonly roofMat = houseRoofMaterial()
   private readonly glassMat = glassMaterial(true)
   private readonly paintMat = paintMaterial()
   private readonly slabMat = concreteMaterial()
@@ -235,7 +197,7 @@ export class Homes {
     this.height = height
     this.nearestRoad = nearestRoad
     this.finished = finished
-    this.homes = rows.map((row) => this.plan(row))
+    this.homes = rows.map((row) => this.settle(row))
     for (const home of this.homes) {
       const key = this.cell(home.x, home.z)
       const list = this.grid.get(key)
@@ -256,7 +218,8 @@ export class Homes {
       for (const wing of home.wings) {
         for (let u = -0.5; u <= 0.5; u += 0.25) {
           for (let v = -0.5; v <= 0.5; v += 0.25) {
-            const [x, z] = place(home, wing.x + wing.w * u, wing.z + wing.d * v)
+            const { x0, z0, x1, z1 } = wing.edge
+            const [x, z] = place(home, x0 + (x1 - x0) * (u + 0.5), z0 + (z1 - z0) * (v + 0.5))
             const i = Math.round(((x - h.originX) / h.sizeX) * (h.cols - 1))
             const j = Math.round(((z - h.originZ) / h.sizeZ) * (h.rows - 1))
             if (i >= 0 && j >= 0 && i < h.cols && j < h.rows) h.flags[j * h.cols + i] |= F_BUILDING
@@ -266,48 +229,16 @@ export class Homes {
     }
   }
 
-  private plan(row: HomeRow): Home {
-    const [x, z, yaw, tall, hall] = row
-    const seed = Math.round(x * 10) * 31 + Math.round(z * 10)
-    const n = (k: number) => hash01(seed + k * 101)
-    const plans: Wing[] = []
-    let area = 0
-    for (let i = 5; i + 3 < row.length; i += 4) {
-      plans.push({ x: row[i], z: row[i + 1], w: row[i + 2], d: row[i + 3], stories: 1, across: row[i + 2] >= row[i + 3], rise: 0, roof: 'gable' })
-      area += row[i + 2] * row[i + 3]
-    }
-    const shed = !hall && area < 62
-    const stories = hall ? Math.max(1, Math.min(3, Math.round((tall || 5) / 3.6))) : shed ? 1 : tall > 6.1 || (!tall && n(1) > 0.8) ? 2 : 1
-    const hip = n(2) > 0.62
-    // A few flat-roofed moderns from the 1950s and 60s.
-    const modern = !hall && !shed && n(3) > 0.95
-    plans.forEach((wing, i) => {
-      wing.stories = i === 0 || n(20 + i) > 0.55 ? stories : 1
-      const span = Math.min(wing.w, wing.d)
-      wing.roof = modern || span > 19 ? 'flat' : hip ? 'hip' : 'gable'
-      wing.rise = wing.roof === 'flat' ? 0.35 : PITCH * (span / 2 + EAVE)
-    })
-    const home: Home = {
-      x, z, yaw, seed, shed,
-      y: 0,
-      low: 0,
-      hall: hall === 1,
-      siding: n(4) > 0.45,
-      wall: 0,
-      trim: n(6) > 0.2 ? 0xf3f0e8 : 0x4a4038,
-      shingle: n(7) > 0.93 ? pick(CLAY, n(8)) : pick(SHINGLE, n(8)),
-      door: pick(DOORS, n(9)),
-      wings: plans,
-    }
-    home.wall = pick(home.siding ? SIDING : STUCCO, n(5))
-    if (home.trim < 0x808080 && home.wall < 0x909090) home.trim = 0xf3f0e8
+  /** Reads a house and stands it on the hill. */
+  private settle(row: HomeRow): Home {
+    const home: Home = { ...readHome(row), holes: null }
     // Cut into the hill at the back and stand on a footing at the front, about two parts to one.
     let lo = Infinity
     let hi = -Infinity
-    for (const wing of plans) {
-      for (const u of [-0.5, 0, 0.5]) {
-        for (const v of [-0.5, 0, 0.5]) {
-          const [px, pz] = place(home, wing.x + wing.w * u, wing.z + wing.d * v)
+    for (const { edge } of home.wings) {
+      for (const u of [0, 0.5, 1]) {
+        for (const v of [0, 0.5, 1]) {
+          const [px, pz] = place(home, edge.x0 + (edge.x1 - edge.x0) * u, edge.z0 + (edge.z1 - edge.z0) * v)
           const g = this.height.sample(px, pz)
           lo = Math.min(lo, g)
           hi = Math.max(hi, g)
@@ -316,102 +247,20 @@ export class Homes {
     }
     home.low = lo
     home.y = lo + (hi - lo) * 0.66 + 0.16
+    // Nobody steps down out of the ground to their own front door.
+    const { edge } = home.wings[0]
+    home.y = Math.min(hi + 0.16, Math.max(home.y, this.height.sample(...place(home, (edge.x0 + edge.x1) / 2, edge.z1 + 0.5)) + 0.12))
     return home
   }
 
-  /** The parts of each wing's outside wall that no other wing covers. */
-  private faces(home: Home): Face[] {
-    const out: Face[] = []
-    for (const wing of home.wings) {
-      const x0 = wing.x - wing.w / 2
-      const x1 = wing.x + wing.w / 2
-      const z0 = wing.z - wing.d / 2
-      const z1 = wing.z + wing.d / 2
-      for (let side = 0; side < 4; side++) {
-        const alongX = side % 2 === 0
-        const plane = side === 0 ? z1 : side === 1 ? x1 : side === 2 ? z0 : x0
-        const probe = plane + (side < 2 ? 0.3 : -0.3)
-        let open: [number, number][] = [alongX ? [x0, x1] : [z0, z1]]
-        for (const other of home.wings) {
-          if (other === wing) continue
-          const [px, pw, qx, qw] = alongX ? [other.z, other.d, other.x, other.w] : [other.x, other.w, other.z, other.d]
-          if (probe < px - pw / 2 || probe > px + pw / 2) continue
-          open = open.flatMap(([a, b]): [number, number][] => [[a, Math.min(b, qx - qw / 2)], [Math.max(a, qx + qw / 2), b]]).filter(([a, b]) => b - a > 0.9)
-        }
-        for (const [a, b] of open) {
-          const mid = (a + b) / 2
-          out.push({ x: alongX ? mid : plane, z: alongX ? plane : mid, yaw: (side * Math.PI) / 2, side, len: b - a, stories: wing.stories })
-        }
-      }
-    }
-    return out
-  }
-
-  /** Where the doors and windows go. The same every time it is asked. */
   private openings(home: Home): Opening[] {
-    const faces = this.faces(home)
-    const out: Opening[] = []
-    const n = (k: number) => hash01(home.seed + k * 37 + 5)
-    const front = faces.filter((face) => face.side === 0)
-    const taken = new Map<Face, [number, number][]>()
-    const take = (face: Face, u: number, w: number, h: number, kind: Opening['kind'], y = 0) => {
-      out.push({ face, u, y, w, h, kind })
-      const list = taken.get(face) ?? []
-      list.push([u - w / 2 - 0.45, u + w / 2 + 0.45])
-      taken.set(face, list)
-    }
-    let garage: Face | undefined
-    if (!home.hall) {
-      // The narrowest front wing that fits two cars is nearly always the garage.
-      garage = front.filter((face) => face.len >= 5.8).sort((a, b) => a.len - b.len)[0]
-      const single = !garage ? front.filter((face) => face.len >= 3.4).sort((a, b) => a.len - b.len)[0] : undefined
-      if (garage) {
-        const spare = garage.len - 5.6
-        take(garage, spare < 1.6 ? 0 : (garage.x < 0 ? -1 : 1) * (spare / 2), 4.9, 2.2, 'garage')
-      } else if (single && (home.shed || front.length > 1 || single.len > 8)) {
-        garage = single
-        take(single, single.len > 6 ? (single.len / 2 - 1.8) : 0, 2.6, 2.15, 'garage')
-      }
-    }
-    if (!home.shed) {
-      const entry = front.filter((face) => face !== garage && face.len > 2).sort((a, b) => b.len - a.len)[0] ?? front.sort((a, b) => b.len - a.len)[0]
-      if (entry) {
-        const busy = taken.get(entry)?.[0]
-        const [a, b] = busy ? (busy[0] + entry.len / 2 > entry.len / 2 - busy[1] ? [-entry.len / 2, busy[0]] : [busy[1], entry.len / 2]) : [-entry.len / 2, entry.len / 2]
-        if (b - a > 1.6) take(entry, a + (b - a) * (b - a < 4 ? 0.5 : 0.3 + n(1) * 0.4), home.hall ? 2 : 1.05, 2.12, 'door')
-      }
-    }
-    for (const face of faces) {
-      const wide = face.side === 0 ? 2.1 : face.side === 2 ? 1.7 : 1.15
-      const bays = Math.floor((face.len - 0.5) / (home.shed ? 5 : home.hall ? 3.1 : 3.4))
-      for (let floor = 0; floor < face.stories; floor++) {
-        for (let i = 0; i < bays; i++) {
-          const u = ((i + 0.5) / bays - 0.5) * face.len
-          const odd = hash01(home.seed + Math.round(face.x * 7 + face.z * 13) + face.side * 5 + i * 3 + floor * 17)
-          const slider = floor === 0 && face.side === 2 && odd > 0.66 && !home.hall && !home.shed
-          const w = slider ? 2.4 : home.hall ? 1.8 : Math.min(wide * (0.7 + odd * 0.5), face.len / bays - 0.7)
-          if (w < 0.5) continue
-          if (floor === 0 && taken.get(face)?.some(([a, b]) => u + w / 2 > a && u - w / 2 < b)) continue
-          if (!slider && odd < (face.side === 0 ? 0.04 : 0.22) && !home.hall) continue
-          const h = slider ? 2.1 : odd > 0.86 && face.side !== 0 ? 0.7 : 1.3
-          const y = slider ? 0.02 : 2.18 - h
-          // Not where the hill has been cut away and stands against the wall.
-          if (floor === 0) {
-            const [px, pz] = this.spot(home, face, u, 0.5)
-            if (this.height.sample(px, pz) > home.y + y + 0.15) continue
-          }
-          out.push({ face, u, y: y + floor * STORY, w, h, kind: slider ? 'slider' : 'window' })
-        }
-      }
-    }
-    return out
+    home.holes ??= openingsOf(home, (lx, lz) => this.height.sample(...place(home, lx, lz)) - home.y)
+    return home.holes
   }
 
-  /** World x and z of a point `out` metres in front of a wall. */
+  /** World x and z of a point `away` metres in front of a wall. */
   private spot(home: Home, face: Face, u: number, away: number): [number, number] {
-    const c = Math.cos(face.yaw)
-    const s = Math.sin(face.yaw)
-    return place(home, face.x + c * u + s * away, face.z - s * u + c * away)
+    return place(home, ...off(face, u, away))
   }
 
   private onFace(frame: Frame, home: Home, face: Face): Frame {
@@ -433,63 +282,26 @@ export class Homes {
     for (const { list } of order) {
       const group = new Group()
       group.name = 'homes'
-      const walls = [new Pile(), new Pile()]
-      const ends = [new Pile(), new Pile()]
-      const gables = new Pile()
-      const hips = HIPS.map(() => new Pile())
-      const flats = new Pile()
+      const walls = new Skins()
+      const roofs = new Skins()
       const glass = new Pile()
       const doors = new Pile()
       const frame = new Frame()
       let k = 0
       for (const home of list) {
-        const skin = home.siding ? 1 : 0
-        frame.at(home.x, home.y, home.z, home.yaw)
-        for (const wing of home.wings) {
-          const top = wallTop(home, wing)
-          const foot = home.y - home.low + 0.7
-          walls[skin].add(frame.put(wing.x, -foot, wing.z, wing.w, top + foot, wing.d), home.wall)
-          const long = wing.across ? wing.w : wing.d
-          const span = wing.across ? wing.d : wing.w
-          const spin = wing.across ? 0 : Math.PI / 2
-          if (wing.roof === 'flat') {
-            flats.add(frame.put(wing.x, top, wing.z, wing.w + 1.1, wing.rise, wing.d + 1.1), home.hall ? 0x9b968c : home.shingle)
-          } else {
-            const base = top - PITCH * EAVE
-            if (wing.roof === 'hip') {
-              const inset = Math.min(0.5, (span / 2 + EAVE) / (long + EAVE * 2))
-              const at = HIPS.reduce((best, v, i) => (Math.abs(v - inset) < Math.abs(HIPS[best] - inset) ? i : best), 0)
-              hips[at].add(frame.put(wing.x, base, wing.z, long + EAVE * 2, wing.rise, span + EAVE * 2, spin), home.shingle)
-            } else {
-              gables.add(frame.put(wing.x, base, wing.z, long + RAKE * 2, wing.rise, span + EAVE * 2, spin), home.shingle)
-              ends[skin].add(frame.put(wing.x, top, wing.z, long, (PITCH * span) / 2, span, spin), home.wall)
-            }
-          }
-        }
-        if (!home.shed && !home.hall && hash01(home.seed + 77) > 0.45) {
-          const main = home.wings[0]
-          const along = (hash01(home.seed + 78) - 0.5) * 0.6
-          const top = wallTop(home, main)
-          const [cx, cz] = main.across ? [main.x + main.w * along, main.z - main.d * 0.16] : [main.x - main.w * 0.16, main.z + main.d * along]
-          walls[0].add(frame.put(cx, top, cz, main.across ? 1.3 : 0.75, main.rise + 0.7, main.across ? 0.75 : 1.3), 0x8a5a48)
-        }
+        this.build(home, walls, roofs)
         for (const hole of this.openings(home)) {
           if (hole.kind === 'door') continue
           this.onFace(frame, home, hole.face)
           const m = frame.put(hole.u, hole.y, hole.kind === 'garage' ? 0.03 : 0.045, hole.w, hole.h, 1)
-          if (hole.kind === 'garage') doors.add(m, home.trim > 0x808080 ? 0xe8e4da : 0x6a5a4a)
+          if (hole.kind === 'garage') doors.add(m, home.garage)
           else glass.add(m, 0xffffff)
         }
-        if (++k % 12 === 0) yield
+        if (++k % 3 === 0) yield
       }
-      for (const skin of [0, 1]) {
-        walls[skin].into(group, box, this.wallMats[skin], true)
-        ends[skin].into(group, gableEnds, this.wallMats[skin], true)
-      }
+      walls.into(group, this.wallMat, true)
       yield
-      gables.into(group, gableRoof, this.roofMat, true)
-      hips.forEach((pile, i) => pile.into(group, hipRoofs[i], this.roofMat, true))
-      flats.into(group, box, this.roofMat, true)
+      roofs.into(group, this.roofMat, true)
       yield
       glass.into(group, pane, this.glassMat, false)
       doors.into(group, pane, this.paintMat, false)
@@ -498,14 +310,69 @@ export class Homes {
     }
   }
 
+  /** The skin of one house: walls up to the underside of the roof, and the roof. */
+  private build(home: Home, walls: Skins, roofs: Skins): void {
+    const drop = home.y - home.low
+    const { solids, wings } = solidsOf(home, drop + 0.7)
+    shell(solids, (tag) => tag === Tag.Wall || tag === Tag.Top, (poly, on, tag, owner) => {
+      const wing = wings[owner]
+      if (tag === Tag.Top) {
+        // A nearly level roof holds gravel or a membrane, whatever its neighbours wear.
+        const level = on[1] > 0.996
+        roofs.add(home, poly, on, level && home.cover !== Cover.Metal ? soften(home.roof) : home.roof, level && home.cover !== Cover.Metal ? Cover.Gravel : home.cover)
+        return
+      }
+      let rest = poly
+      const band = (y: number, hex: number, skin: number, below: boolean) => {
+        const level: Plane = [0, 1, 0, y]
+        const piece = cut(rest, level, below ? 1 : -1)
+        if (piece.length) walls.add(home, piece, on, hex, skin)
+        rest = cut(rest, level, below ? -1 : 1)
+      }
+      // A footing shows for a hand or two. Where the hill falls away further there is a lower floor.
+      if (drop < 1.7) band(-0.12, 0xa8a294, Skin.Concrete, true)
+      const { base, peak } = home
+      if (base && rest.length && (base.all || on[2] > 0.9)) band(base.top, base.tint, base.skin, true)
+      const gable = peak && (on[2] ? !(wing.slopes & (on[2] > 0 ? FRONT : BACK)) && wing.slopes & (LEFT | RIGHT) : !(wing.slopes & (on[0] > 0 ? RIGHT : LEFT)) && wing.slopes & (FRONT | BACK))
+      if (peak && gable && rest.length) band(wing.eave + 0.05, peak.tint, peak.skin, false)
+      if (rest.length) walls.add(home, rest, on, home.wall, home.skin)
+    })
+    this.chimney(home, walls)
+  }
+
+  /** Brick on a ranch, stone or stucco on the grander ones, near the ridge. */
+  private chimney(home: Home, walls: Skins): void {
+    const { style, seed } = home
+    if (style === Style.Shed || style === Style.Hall || hash01(seed + 77) > (style === Style.Ranch || style === Style.Split ? 0.72 : 0.6)) return
+    const { edge } = home.wings[0]
+    const [w, d] = [edge.x1 - edge.x0, edge.z1 - edge.z0]
+    const across = w >= d
+    const along = 0.5 + (hash01(seed + 78) - 0.5) * 0.7
+    const side = hash01(seed + 79) > 0.5 ? 0.38 : 0.62
+    const [cx, cz] = across ? [edge.x0 + w * along, edge.z0 + d * side] : [edge.x0 + w * side, edge.z0 + d * along]
+    const wide = style === Style.Ranch ? 1.35 : 1
+    const [hw, hd] = across ? [wide / 2, 0.36] : [0.36, wide / 2]
+    const low = Math.min(topAt(home, cx - hw, cz - hd), topAt(home, cx + hw, cz + hd), topAt(home, cx - hw, cz + hd), topAt(home, cx + hw, cz - hd))
+    if (low === -Infinity) return
+    const top = topAt(home, cx, cz) + 1.05
+    const plastered = style === Style.Mediterranean || style === Style.Farmhouse || (style === Style.Modern && home.skin === Skin.Stucco)
+    const [skin, tint] = plastered ? [Skin.Stucco, home.wall] : home.base && home.base.skin !== Skin.Stucco ? [home.base.skin, home.base.tint] : [Skin.Brick, pick([0x93604a, 0x7f5443, 0x8a6a58], hash01(seed + 80))]
+    walls.block(home, cx - hw, low - 0.2, cz - hd, cx + hw, top, cz + hd, tint, skin)
+    walls.block(home, cx - hw - 0.06, top, cz - hd - 0.06, cx + hw + 0.06, top + 0.12, cz + hd + 0.06, 0x8d877b, Skin.Concrete)
+  }
+
   /** Solid outlines and roof heights, for whatever walks, drives or lands inside a rectangle of town. */
   *walls(x0: number, z0: number, x1: number, z1: number): Iterable<{ poly: number[]; roof: number }> {
     for (const home of this.within(x0, z0, x1, z1)) {
+      const outline = (r: { x0: number; z0: number; x1: number; z1: number }) => [[r.x0, r.z0], [r.x1, r.z0], [r.x1, r.z1], [r.x0, r.z1]].flatMap(([u, v]) => place(home, u, v))
       for (const wing of home.wings) {
-        const poly: number[] = []
-        for (const [u, v] of [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]) poly.push(...place(home, wing.x + wing.w * u, wing.z + wing.d * v))
-        yield { poly, roof: home.y + wallTop(home, wing) + wing.rise * 0.62 }
+        if (!wing.body) continue
+        const { x0, z0, x1, z1 } = wing.body
+        // Between the eaves and the ridge, so a landing sinks into neither by much.
+        const crest = Math.max(roofAt(wing, (x0 + x1) / 2, (z0 + z1) / 2), wing.eave)
+        yield { poly: outline(wing.body), roof: home.y + wing.eave + (crest - wing.eave) * 0.62 }
       }
+      for (const link of home.links) yield { poly: outline(link.box), roof: home.y + Math.min(link.a.eave, link.b.eave) }
       for (const [ax, az, bx, bz] of this.fence(home)) {
         const len = Math.hypot(bx - ax, bz - az)
         const [nx, nz] = [(-(bz - az) / len) * 0.12, ((bx - ax) / len) * 0.12]
@@ -530,7 +397,7 @@ export class Homes {
       const s = Math.sin(home.yaw)
       const lx = c * (x - home.x) - s * (z - home.z)
       const lz = s * (x - home.x) + c * (z - home.z)
-      for (const wing of home.wings) if (Math.abs(lx - wing.x) < wing.w / 2 + pad && Math.abs(lz - wing.z) < wing.d / 2 + pad) return true
+      for (const { edge } of home.wings) if (lx > edge.x0 - pad && lx < edge.x1 + pad && lz > edge.z0 - pad && lz < edge.z1 + pad) return true
     }
     return false
   }
@@ -559,8 +426,8 @@ export class Homes {
           })
         }
       }
-      if (home.shed) continue
-      const reach = home.wings.reduce((r, wing) => Math.max(r, Math.abs(wing.x) + wing.w / 2, Math.abs(wing.z) + wing.d / 2), 0)
+      if (home.style === Style.Shed) continue
+      const reach = home.wings.reduce((r, wing) => Math.max(r, Math.abs(wing.edge.x0), Math.abs(wing.edge.x1), Math.abs(wing.edge.z0), Math.abs(wing.edge.z1)), 0)
       for (let i = 0; i < 6; i++) {
         const n = (k: number) => hash01(home.seed + 400 + i * 19 + k)
         if (n(0) > lush) continue
@@ -580,12 +447,12 @@ export class Homes {
 
   /** Straight runs of board fence round the back garden, as ax, az, bx, bz. One side stays open for a gate. */
   private fence(home: Home): [number, number, number, number][] {
-    if (home.shed || home.hall || hash01(home.seed + 300) > 0.8) return []
+    if (home.style === Style.Shed || home.style === Style.Hall || hash01(home.seed + 300) > 0.8) return []
     let [x0, x1, z0] = [0, 0, 0]
     for (const wing of home.wings) {
-      x0 = Math.min(x0, wing.x - wing.w / 2)
-      x1 = Math.max(x1, wing.x + wing.w / 2)
-      z0 = Math.min(z0, wing.z - wing.d / 2)
+      x0 = Math.min(x0, wing.edge.x0)
+      x1 = Math.max(x1, wing.edge.x1)
+      z0 = Math.min(z0, wing.edge.z0)
     }
     const clear = ([ax, az, bx, bz]: [number, number, number, number]) => {
       const steps = Math.ceil(Math.hypot(bx - ax, bz - az) / 2)
@@ -606,7 +473,7 @@ export class Homes {
   }
 
   /** From the garage door to the edge of the street, or a short apron when the street is round a corner. */
-  private driveway(home: Home): { ax: number; az: number; bx: number; bz: number; w: number } | null {
+  private driveway(home: Home): { ax: number; az: number; bx: number; bz: number; w: number; y: number } | null {
     const hole = this.openings(home).find((item) => item.kind === 'garage')
     if (!hole) return null
     const [ax, az] = this.spot(home, hole.face, hole.u, 0.02)
@@ -622,8 +489,8 @@ export class Homes {
       if (square > 0.6 && len > 1.5 && len < 45) {
         bx = ax + ((road.x - ax) / dist) * len
         bz = az + ((road.z - az) / dist) * len
-      } else if (home.shed || dist < 9) return null
-    } else if (home.shed) return null
+      } else if (home.style === Style.Shed || dist < 9) return null
+    } else if (home.style === Style.Shed) return null
     let len = Math.hypot(bx - ax, bz - az)
     const [dx, dz] = [(bx - ax) / len, (bz - az) / len]
     // Stop short of any street the corners would poke into, such as one that bends away.
@@ -641,7 +508,7 @@ export class Homes {
     }
     // Nobody drives through the neighbour's kitchen.
     for (let d = 2.5; d < len; d += 2) if (this.touches(ax + ((bx - ax) * d) / len, az + ((bz - az) * d) / len, 1)) return null
-    return { ax, az, bx, bz, w }
+    return { ax, az, bx, bz, w, y: home.y + hole.y }
   }
 
   /** Build trim, doors and planting near a point, for about `ms` milliseconds, and drop what is far behind. */
@@ -686,13 +553,17 @@ export class Homes {
   private *dress(key: string): Work {
     const group = new Group()
     group.name = 'yards'
+    const trim = new Skins()
     const paint = new Pile()
     const slab = new Pile()
     const hedge = new Pile()
     const boards = new Pile()
     const frame = new Frame()
     for (const home of this.grid.get(key) ?? []) {
-      this.trimRoofs(home, frame, paint)
+      this.trimRoofs(home, trim)
+      this.solar(home, frame, paint)
+      yield
+      this.porches(home, frame, paint, slab)
       const holes = this.openings(home)
       for (const hole of holes) {
         this.onFace(frame, home, hole.face)
@@ -714,6 +585,7 @@ export class Homes {
       }
       yield
     }
+    trim.into(group, this.wallMat, false)
     paint.into(group, box, this.paintMat, false)
     slab.into(group, box, this.slabMat, false)
     boards.into(group, box, this.fenceMat, true)
@@ -722,80 +594,172 @@ export class Homes {
     this.finished.push(group)
   }
 
-  /** Gutters and barge boards, and solar panels on the odd roof. */
-  private trimRoofs(home: Home, frame: Frame, paint: Pile): void {
-    frame.at(home.x, home.y, home.z, home.yaw)
-    for (const wing of home.wings) {
-      const top = wallTop(home, wing)
-      if (wing.roof === 'flat') {
-        paint.add(frame.put(wing.x, top - 0.02, wing.z, wing.w + 1.16, 0.26, wing.d + 1.16), home.trim)
-        continue
-      }
-      const over = wing.roof === 'hip' ? EAVE : RAKE
-      const long = (wing.across ? wing.w : wing.d) / 2 + over
-      const span = (wing.across ? wing.d : wing.w) / 2 + EAVE
-      const eave = top - PITCH * EAVE - 0.17
-      const at = (l: number, s: number): [number, number] => (wing.across ? [wing.x + l, wing.z + s] : [wing.x + s, wing.z + l])
-      const board = (l0: number, s0: number, y0: number, l1: number, s1: number, y1: number) => {
-        const [ax, az] = at(l0, s0)
-        const [bx, bz] = at(l1, s1)
-        paint.add(frame.beam(ax, y0, az, bx, y1, bz, 0.07, 0.19), home.trim)
-      }
-      for (const s of [-1, 1]) {
-        board(-long, s * span, eave, long, s * span, eave)
-        if (wing.roof === 'hip') board(s * long, -span, eave, s * long, span, eave)
-        else for (const t of [-1, 1]) board(s * long, t * span, eave, s * long, 0, eave + wing.rise)
-      }
+  /** The painted edge of the roof and the boards under its eaves. */
+  private trimRoofs(home: Home, trim: Skins): void {
+    const { solids } = solidsOf(home, 0.2)
+    const under = home.style === Style.Modern ? 0x9a7650 : fade(home.trim)
+    shell(solids, (tag) => tag === Tag.Edge || tag === Tag.Soffit, (poly, on, tag) => {
+      if (tag === Tag.Soffit) return trim.add(home, poly, on, under, Skin.Plain)
+      // Where two roofs meet a hand apart, the step is flashing in the colour of the roof, not a painted board.
+      const n = poly.length / 3
+      const mid = [0, 1, 2].map((k) => poly.reduce((sum, v, i) => (i % 3 === k ? sum + v / n : sum), 0))
+      const step = topAt(home, mid[0] + on[0] * 0.15, mid[2] + on[2] * 0.15) > mid[1] - 0.45
+      trim.add(home, poly, on, step ? shade(home.roof, 0.85) : home.trim, Skin.Plain)
+    })
+  }
+
+  /** Panels on the slope of the main roof that looks south, on about one roof in four. */
+  private solar(home: Home, frame: Frame, paint: Pile): void {
+    if (home.style === Style.Shed || home.style === Style.Hall || hash01(home.seed + 90) < 0.74) return
+    const wing = home.wings[0]
+    const { edge, slopes, pitch } = wing
+    const [w, d] = [edge.x1 - edge.x0, edge.z1 - edge.z0]
+    // South is +z in the world.
+    const facing: [number, number, number][] = [[FRONT, 0, 1], [RIGHT, 1, 0], [BACK, 0, -1], [LEFT, -1, 0]]
+    const best = facing.filter(([bit]) => slopes & bit).map(([, x, z]) => ({ x, z, south: -Math.sin(home.yaw) * x + Math.cos(home.yaw) * z })).sort((a, b) => b.south - a.south)[0]
+    if (!best || best.south < 0.5) return
+    const across = best.x ? FRONT | BACK : LEFT | RIGHT
+    const alone = !(slopes & (best.x ? (best.x > 0 ? LEFT : RIGHT) : best.z > 0 ? BACK : FRONT))
+    // A hip shortens the slope as well as the ridge.
+    const run = Math.min((best.x ? w : d) / (alone ? 1 : 2), slopes & across ? (best.x ? d : w) / 2 : Infinity)
+    const long = Math.min((best.x ? d : w) * (slopes & across ? 0.32 : 0.5), 7)
+    if (run < 3 || long < 2.5) return
+    const [mx, mz] = [(edge.x0 + edge.x1) / 2, (edge.z0 + edge.z1) / 2]
+    const at = (t: number): [number, number, number] => {
+      const x = best.x ? (best.x > 0 ? edge.x1 : edge.x0) - best.x * run * t : mx
+      const z = best.z ? (best.z > 0 ? edge.z1 : edge.z0) - best.z * run * t : mz
+      return [x, wing.eave + pitch * run * t + 0.06, z]
     }
-    if (home.shed || home.hall || hash01(home.seed + 90) < 0.72) return
-    const main = home.wings[0]
-    if (main.roof !== 'gable') return
-    // On the slope that looks south, which is +z in the world.
-    const south = main.across ? Math.sign(Math.cos(home.yaw)) || 1 : Math.sign(-Math.sin(home.yaw)) || 1
-    const span = (main.across ? main.d : main.w) / 2
-    const long = main.across ? main.w : main.d
-    const wide = Math.min(long * 0.6, 7)
-    const top = wallTop(home, main) + 0.07
-    const [s0, s1] = [span * 0.8, span * 0.2]
-    const y = (s: number) => top + PITCH * (span - s)
-    const point = (s: number): [number, number] => (main.across ? [main.x, main.z + south * s] : [main.x + south * s, main.z])
-    const [ax, az] = point(s0)
-    const [bx, bz] = point(s1)
-    paint.add(frame.beam(ax, y(s0), az, bx, y(s1), bz, wide, 0.08), 0x18202e)
+    const [a, b] = [at(0.22), at(0.8)]
+    // Only where nothing taller stands on that part of the roof.
+    if ([a, b].some(([x, y, z]) => topAt(home, x, z) > y + 0.05)) return
+    frame.at(home.x, home.y, home.z, home.yaw)
+    paint.add(frame.beam(...a, ...b, long, 0.07), 0x18202e)
+  }
+
+  /** Posts, a beam and a floor for every wing that is roof without walls. */
+  private porches(home: Home, frame: Frame, paint: Pile, slab: Pile): void {
+    for (const wing of home.wings) {
+      if (wing.body) continue
+      const r = wing.edge
+      const open = (x: number, z: number) => home.wings.every((other) => other === wing || x < other.edge.x0 || x > other.edge.x1 || z < other.edge.z0 || z > other.edge.z1)
+      const [w, d] = [r.x1 - r.x0, r.z1 - r.z0]
+      const [px, pz] = place(home, (r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2)
+      const fall = Math.max(0.15, home.y - this.height.sample(px, pz))
+      frame.at(home.x, home.y, home.z, home.yaw)
+      if (fall < 2.5) slab.add(frame.put((r.x0 + r.x1) / 2, -fall - 0.4, (r.z0 + r.z1) / 2, w - 0.3, fall + 0.38, d - 0.3), 0xffffff)
+      const stout = home.style === Style.Mediterranean ? 0.42 : home.style === Style.Traditional ? 0.24 : 0.14
+      const tint = home.style === Style.Mediterranean ? home.wall : home.trim
+      const edge = (ax: number, az: number, bx: number, bz: number) => {
+        const long = Math.hypot(bx - ax, bz - az)
+        const n = Math.max(1, Math.round(long / 2.7))
+        let run: number[] | null = null
+        for (let i = 0; i <= n; i++) {
+          const [x, z] = [ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n]
+          const free = open(x, z)
+          if (free) {
+            const top = roofAt(wing, x, z) - home.slab
+            const down = Math.max(0, home.y - this.height.sample(...place(home, x, z)))
+            paint.add(frame.put(x, fall < 2.5 ? -0.02 : -down - 0.3, z, stout, top + (fall < 2.5 ? 0.02 : down + 0.3), stout), tint)
+            if (home.style === Style.Traditional && home.base) slab.add(frame.put(x, -0.02, z, 0.46, 0.95, 0.46), 0xd8cfbe)
+            if (run) paint.add(frame.beam(run[0], run[1] - 0.12, run[2], x, top - 0.12, z, 0.14, 0.24), tint)
+            run = [x, top, z]
+          } else run = null
+        }
+      }
+      const s = 0.28
+      if (open((r.x0 + r.x1) / 2, r.z1 + 0.1)) edge(r.x0 + s, r.z1 - s, r.x1 - s, r.z1 - s)
+      if (open((r.x0 + r.x1) / 2, r.z0 - 0.1)) edge(r.x0 + s, r.z0 + s, r.x1 - s, r.z0 + s)
+    }
   }
 
   private trimOpening(home: Home, hole: Opening, frame: Frame, paint: Pile, slab: Pile): void {
     const { u, y, w, h, kind } = hole
-    const trim = home.trim
-    const jamb = kind === 'garage' ? 0.16 : 0.1
-    paint.add(frame.put(u - w / 2 - jamb / 2, y, 0.03, jamb, h + jamb, 0.12), trim)
-    paint.add(frame.put(u + w / 2 + jamb / 2, y, 0.03, jamb, h + jamb, 0.12), trim)
-    paint.add(frame.put(u, y + h, 0.03, w, jamb, 0.12), trim)
+    const { style, sash, trim } = home
+    const n = hash01(home.seed + 21)
+    const upright = style === Style.Traditional || style === Style.Farmhouse || style === Style.Cottage
     if (kind === 'window' || kind === 'slider') {
-      if (kind === 'window') paint.add(frame.put(u, y - 0.09, 0.06, w + 0.34, 0.09, 0.2), trim)
-      const bars = kind === 'slider' ? 1 : w > 1.5 ? 2 : w > 0.95 ? 1 : 0
-      for (let i = 1; i <= bars; i++) paint.add(frame.put(u + w * (i / (bars + 1) - 0.5), y, 0.05, 0.055, h, 0.05), trim)
+      const bare = style === Style.Modern || style === Style.Mediterranean || style === Style.Hall
+      const jamb = bare ? 0.06 : upright ? 0.13 : 0.08
+      const casing = bare ? sash : trim
+      for (const s of [-1, 1]) paint.add(frame.put(u + s * (w / 2 + jamb / 2 - 0.01), y - (kind === 'window' ? 0.03 : 0), 0.04, jamb, h + 0.06, bare ? 0.09 : 0.11), casing)
+      paint.add(frame.put(u, y + h - 0.01, 0.04, w + jamb * 2 + (upright ? 0.12 : 0), jamb * 1.15, bare ? 0.09 : 0.14), casing)
+      if (kind === 'window') paint.add(frame.put(u, y - 0.08, 0.06, w + jamb * 2 + (bare ? 0 : 0.12), 0.08, bare ? 0.1 : 0.2), style === Style.Mediterranean ? 0xd9cdb8 : casing)
+      const bar = (x: number, y0: number, bw: number, bh: number) => paint.add(frame.put(x, y0, 0.055, bw, bh, 0.045), sash)
+      // The sash itself, then how it opens: sliders side by side, or one above the other.
+      for (const s of [-1, 1]) bar(u + s * (w / 2 - 0.025), y, 0.05, h)
+      bar(u, y, w, 0.05)
+      bar(u, y + h - 0.05, w, 0.05)
+      if (upright && kind === 'window' && h > 1) {
+        const pairs = w > 1.4 ? 2 : 1
+        if (pairs === 2) bar(u, y, 0.13, h)
+        bar(u, y + h * 0.5, w, 0.055)
+        for (let i = 0; i < pairs; i++) {
+          const mid = pairs === 2 ? u + (i - 0.5) * w * 0.5 : u
+          bar(mid, style === Style.Farmhouse ? y : y + h * 0.5, 0.028, style === Style.Farmhouse ? h : h * 0.5)
+        }
+      } else if (w > 0.9) {
+        const bars = w > 1.9 && kind === 'window' && n > 0.4 ? 2 : 1
+        for (let i = 1; i <= bars; i++) bar(u + w * (i / (bars + 1) - 0.5), y, 0.055, h)
+      }
+      const shutters = kind === 'window' && hole.face.side === 0 && h > 1 && w < 1.9 && (style === Style.Cottage ? n > 0.4 : style === Style.Traditional ? n > 0.55 : style === Style.Ranch ? n > 0.75 : false)
+      if (shutters && Math.abs(u) + w / 2 + 0.6 < hole.face.len / 2) for (const s of [-1, 1]) paint.add(frame.put(u + s * (w / 2 + jamb + 0.2), y - 0.04, 0.04, 0.36, h + 0.1, 0.06), home.door)
+      if (kind === 'slider') this.deck(home, hole, frame, paint, slab)
       return
     }
     if (kind === 'garage') {
-      const tone = home.trim > 0x808080 ? 0xd3cec2 : 0x54473a
-      for (let i = 1; i < 4; i++) paint.add(frame.put(u, (h * i) / 4 - 0.02, 0.035, w, 0.035, 0.03), tone)
-      for (const s of [-1, 1]) paint.add(frame.put(u + s * (w / 2 + 0.42), 1.85, 0.12, 0.16, 0.3, 0.18), 0x26282a)
+      for (const s of [-1, 1]) paint.add(frame.put(u + s * (w / 2 + 0.06), y, 0.03, 0.13, h + 0.12, 0.1), trim)
+      paint.add(frame.put(u, y + h, 0.03, w, 0.13, 0.1), trim)
+      const tone = shade(home.garage, 0.86)
+      for (let i = 1; i < 4; i++) paint.add(frame.put(u, y + (h * i) / 4 - 0.02, 0.035, w, 0.03, 0.025), tone)
+      // Raised panels on the older doors, plain planks on a modern one.
+      if (style !== Style.Modern) {
+        const across = Math.round(w / 0.62)
+        for (let i = 1; i < across; i++) paint.add(frame.put(u + w * (i / across - 0.5), y + 0.05, 0.035, 0.03, h - 0.1, 0.02), tone)
+      }
+      for (const s of [-1, 1]) paint.add(frame.put(u + s * (w / 2 + 0.4), y + 1.8, 0.12, 0.15, 0.28, 0.17), 0x26282a)
       return
     }
-    paint.add(frame.put(u, 0.02, 0.02, w, h, 0.08), home.door)
-    paint.add(frame.put(u + w * 0.36, 1, 0.08, 0.06, 0.16, 0.06), 0xc8a968)
-    // A landing with a small roof on two posts, and steps down to wherever the ground is.
-    const deep = 1.7
-    const wide = w + 1.7
+    for (const s of [-1, 1]) paint.add(frame.put(u + s * (w / 2 + 0.05), y, 0.03, 0.12, h + 0.1, 0.12), trim)
+    paint.add(frame.put(u, y + h, 0.03, w, 0.12, 0.12), trim)
+    paint.add(frame.put(u, y + 0.02, 0.02, w, h, 0.08), home.door)
+    paint.add(frame.put(u + w * 0.36, y + 1, 0.08, 0.06, 0.16, 0.06), 0xc8a968)
+    paint.add(frame.put(u - w / 2 - 0.35, y + 1.75, 0.1, 0.13, 0.26, 0.16), 0x26282a)
+    // A landing, and steps down to wherever the ground is.
+    const deep = 1.5
     const [gx, gz] = this.spot(home, hole.face, u, deep + 0.4)
-    const drop = Math.max(0.2, home.y - this.height.sample(gx, gz))
-    slab.add(frame.put(u, -drop - 0.4, deep / 2, wide, drop + 0.4, deep), 0xffffff)
+    const drop = Math.max(0.2, home.y + y - this.height.sample(gx, gz))
+    slab.add(frame.put(u, y - drop - 0.4, deep / 2, w + 1.4, drop + 0.4, deep), 0xffffff)
     const steps = Math.min(9, Math.ceil(drop / 0.19) - 1)
-    for (let i = 1; i <= steps; i++) slab.add(frame.put(u, -drop - 0.4, deep + 0.3 * i - 0.15, w + 0.7, drop + 0.4 - i * 0.19, 0.3), 0xffffff)
-    if (home.hall || hash01(home.seed + 33) < 0.3) return
-    paint.add(frame.put(u, 2.42, deep / 2 + 0.1, wide + 0.3, 0.16, deep + 0.3), trim)
-    for (const s of [-1, 1]) paint.add(frame.put(u + (s * (wide - 0.24)) / 2, 0, deep - 0.12, 0.14, 2.44, 0.14), trim)
+    for (let i = 1; i <= steps; i++) slab.add(frame.put(u, y - drop - 0.4, deep + 0.3 * i - 0.15, w + 0.7, drop + 0.4 - i * 0.19, 0.3), 0xffffff)
+  }
+
+  /** Where the hill falls away behind a sliding door there is a timber deck. On the level, a patio. */
+  private deck(home: Home, hole: Opening, frame: Frame, paint: Pile, slab: Pile): void {
+    if (hole.y < -0.1 || hole.y > 1) return
+    const { face, u, w } = hole
+    const deep = 3
+    const half = Math.min(face.len / 2, 4)
+    const mid = Math.max(-face.len / 2 + half, Math.min(face.len / 2 - half, u))
+    const [ox, oz] = this.spot(home, face, mid, deep)
+    const fall = home.y - this.height.sample(ox, oz)
+    if (fall < -0.1 || fall > 6 || this.touches(...this.spot(home, face, mid, deep + 1.2), 0)) return
+    if (fall < 0.7) {
+      slab.add(frame.put(u, -fall - 0.5, deep / 2, Math.min(half * 2, w + 2.4), fall + 0.47, deep), 0xffffff)
+      return
+    }
+    const wood = 0x8a6d50
+    paint.add(frame.put(mid, -0.24, deep / 2, half * 2, 0.2, deep), wood)
+    const posts = Math.max(1, Math.round((half * 2) / 2.4))
+    for (let i = 0; i <= posts; i++) {
+      const x = mid + (i / posts - 0.5) * (half * 2 - 0.14)
+      paint.add(frame.put(x, -fall - 0.4, deep - 0.1, 0.13, fall + 1.36, 0.13), wood)
+    }
+    for (const y of [0.9, 0.62, 0.36, 0.1]) {
+      const [t, d] = y === 0.9 ? [0.07, 0.12] : [0.03, 0.03]
+      paint.add(frame.put(mid, y, deep - 0.1, half * 2, t, d), wood)
+      for (const s of [-1, 1]) paint.add(frame.put(mid + s * (half - 0.07), y, deep / 2, d, t, deep - 0.1), wood)
+    }
   }
 
   /** The driveway, laid over the ground in short slabs, a walk to the door, and a letterbox. */
@@ -827,7 +791,7 @@ export class Homes {
       }
     }
     const drive = this.driveway(home)
-    if (drive) strip(drive.ax, drive.az, drive.bx, drive.bz, drive.w, home.y)
+    if (drive) strip(drive.ax, drive.az, drive.bx, drive.bz, drive.w, drive.y)
     const entry = holes.find((hole) => hole.kind === 'door')
     if (!entry) return
     const [sx, sz] = this.spot(home, entry.face, entry.u, 1.9)
@@ -851,9 +815,9 @@ export class Homes {
 
   /** Shrubs along the front and side walls, clear of the doors. */
   private plant(home: Home, holes: Opening[], hedge: Pile): void {
-    if (home.shed) return
+    if (home.style === Style.Shed) return
     const frame = new Frame()
-    for (const face of this.faces(home)) {
+    for (const face of facesOf(home)) {
       if (face.side === 2) continue
       const blocks = holes.filter((hole) => hole.face.x === face.x && hole.face.z === face.z && hole.face.side === face.side && (hole.kind === 'door' || hole.kind === 'garage'))
       for (let u = -face.len / 2 + 0.7; u < face.len / 2 - 0.5; u += 1.25) {
@@ -869,14 +833,20 @@ export class Homes {
   }
 }
 
-function place(home: { x: number; z: number; yaw: number }, lx: number, lz: number): [number, number] {
-  const c = Math.cos(home.yaw)
-  const s = Math.sin(home.yaw)
-  return [home.x + c * lx + s * lz, home.z - s * lx + c * lz]
+const tone = new Color()
+
+function shade(hex: number, by: number): number {
+  return tone.setHex(hex).multiplyScalar(by * by).getHex()
 }
 
-function wallTop(home: Home, wing: Wing): number {
-  return wing.stories * (home.hall ? 3.4 : STORY) + (home.shed ? -0.25 : 0)
+/** The underside of an eave: the trim colour, out of the sun. */
+const fade = (hex: number) => shade(hex, 0.94)
+
+/** Gravel and membranes are greyer than the shingle beside them. */
+function soften(hex: number): number {
+  const c = [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255]
+  const mean = (c[0] + c[1] + c[2]) / 3
+  return c.reduce((all, v) => (all << 8) | Math.round(mean + (v - mean) * 0.55), 0)
 }
 
 /** Distance from a point to the middle line of a driveway. */
