@@ -3,6 +3,7 @@
 import gzip
 import json
 import struct
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -38,3 +39,69 @@ class Ground:
         near = self.heights[j, i] * (1 - u) + self.heights[j, i + 1] * u
         far = self.heights[j + 1, i] * (1 - u) + self.heights[j + 1, i + 1] * u
         return near * (1 - v) + far * v
+
+
+WEST, NORTH, WIDE, DEEP = -2899.2, -2226.4, 5798.4, 4452.8
+CELL = 0.5
+TILE = 512
+
+
+def _steps(raw, count):
+    """Differences from one value to the next, small ones near zero, low bytes first."""
+    v = raw[:count].astype(np.int32) | raw[count : count * 2].astype(np.int32) << 8
+    return (v >> 1) ^ -(v & 1)
+
+
+@lru_cache(1)
+def asphalt():
+    """Every street, driveway apron and parking lot as a picture, 255 on asphalt, half a metre a pixel."""
+    import cv2
+
+    seen = np.zeros((round(DEEP / CELL), round(WIDE / CELL)), np.uint8)
+    for file in sorted((PUBLIC / "assets/streets").glob("*_*.lft")):
+        i, j = map(int, file.stem.split("_"))
+        raw = np.frombuffer(gzip.decompress(file.read_bytes()), np.uint8)
+        n, rims = struct.unpack("<HH", raw[4:8].tobytes())
+        faces = struct.unpack("<I", raw[8:12].tobytes())[0]
+        loops = struct.unpack("<H", raw[12:14].tobytes())[0]
+        at = 16 + loops * 2
+        x = np.cumsum(_steps(raw[at:], n)) / 50 + i * TILE
+        z = np.cumsum(_steps(raw[at + n * 2 :], n)) / 50 + j * TILE
+        at += n * 7 + rims
+        a, b, c = (_steps(raw[at + faces * 2 * k :], faces) for k in range(3))
+        a = np.cumsum(a)
+        corner = np.stack([a, a + b, a + b + c], 1)
+        dots = np.round(np.stack([x, z], 1)[corner] / CELL * 16).astype(np.int32)
+        for face in dots:
+            cv2.fillConvexPoly(seen, face, 255, cv2.LINE_8, 4)
+    return seen
+
+
+@lru_cache(1)
+def _clearance():
+    import cv2
+
+    seen = asphalt()
+    return (cv2.distanceTransform(255 - seen, cv2.DIST_L2, 5) - cv2.distanceTransform(seen, cv2.DIST_L2, 5)) * CELL
+
+
+def off_street(x, z):
+    """Metres to the nearest asphalt, less than nothing when standing on it."""
+    d = _clearance()
+    i = np.clip(((np.asarray(x) - WEST) / CELL).astype(int), 0, d.shape[1] - 1)
+    j = np.clip(((np.asarray(z) - NORTH) / CELL).astype(int), 0, d.shape[0] - 1)
+    return d[j, i]
+
+
+def step_off(x, z, room):
+    """The closest place at least `room` metres from any asphalt."""
+    if off_street(x, z) >= room:
+        return x, z
+    turn = np.linspace(0, 2 * np.pi, 32, endpoint=False)
+    for r in np.arange(0.25, 9, 0.25):
+        u, v = x + np.sin(turn) * r, z - np.cos(turn) * r
+        free = off_street(u, v)
+        if free.max() >= room:
+            k = int(free.argmax())
+            return float(u[k]), float(v[k])
+    return x, z

@@ -1,6 +1,7 @@
 import type { FreewayFile } from '../freeway.ts'
 import type { Forest } from '../forest.ts'
 import type { HomeRow } from '../homeplan.ts'
+import { loadDoors } from '../numbers.ts'
 import type { ShopRow } from '../shops.ts'
 import type { StreetAtlas } from '../streets.ts'
 import type { Road, WaterFile } from '../types.ts'
@@ -10,7 +11,7 @@ import { Chart } from './chart.ts'
 import { Finder } from './find.ts'
 import { TurnSign } from './guide.ts'
 import { Mini, type Scene } from './mini.ts'
-import { Names, type Doors } from './names.ts'
+import { Names } from './names.ts'
 import { Plan, type Box } from './plan.ts'
 import { Plots } from './plots.ts'
 import { Sheet, type SheetHost } from './sheet.ts'
@@ -160,15 +161,4 @@ export class TownMap {
     this.sheet.refresh()
     this.redraw()
   }
-}
-
-/** House numbers by street: each is the step from the one before, in metres. */
-async function loadDoors(base: string): Promise<Doors[]> {
-  const raw = (await (await fetch(`${base}data/addresses.json`)).json()) as Record<string, number[]>
-  return Object.entries(raw).map(([street, steps]) => {
-    const at: number[] = []
-    let [n, x, z] = [0, 0, 0]
-    for (let i = 0; i < steps.length; i += 3) at.push((n += steps[i]), (x += steps[i + 1]), (z += steps[i + 2]))
-    return { street, at }
-  })
 }

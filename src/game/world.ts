@@ -13,6 +13,7 @@ import { Terrain } from './terrain.ts'
 import { addClassroomRows, dressDistricts, footprintSize, schoolDress } from './districts.ts'
 import { Bart } from './bart.ts'
 import { spanVisible } from './eras.ts'
+import { Fixtures, type FixturesFile } from './fixtures.ts'
 import { Freeway, type FreewayFile } from './freeway.ts'
 import { dressFifties } from './period.ts'
 import { forwardFromHeading, hash01, headingFromForward, wrapAngle } from './math.ts'
@@ -35,10 +36,13 @@ import { CarPark } from './carpark.ts'
 import { parkedCar, type CarState } from './cars.ts'
 import { Instances } from './instances.ts'
 import { UI_FONT } from './pieces.ts'
+import { buildShore, deckTop, type Deck } from './shore.ts'
 import { rest, type Work } from './slices.ts'
 import { START } from './start.ts'
 import { Posts, type PostsFile, type Signal } from './posts.ts'
 import { StreetLamps } from './lamps.ts'
+import { onTank } from './tanks.ts'
+import { Wires } from './wires.ts'
 import type { Meta, Road, Season, WaterFile } from './types.ts'
 import type { Quality } from './pipeline.ts'
 
@@ -88,6 +92,8 @@ function reedClump(): THREE.BufferGeometry {
 const BUILD_MS = 5
 /** Tiles this many metres away come before any scenery. */
 const CLOSE = 320
+/** As steep as a parked car stands. Where it would be more, the stall was traced over a bank or a curb. */
+const STEEP = 0.26
 
 export class World {
   readonly height: Heightfield
@@ -137,6 +143,9 @@ export class World {
   /** Highway 24, and the tracks down the middle of it. Null until their file is in. */
   freeway: Freeway | null = null
   bart: Bart | null = null
+  /** Poles and wires, and what else stands by the road. Null until their file is in. */
+  private wires: Wires | null = null
+  private fixtures: Fixtures | null = null
   private readonly poles: { x: number; z: number; r: number }[] = []
   private readonly drivePolys: number[][] = []
   private readonly driveGrid = new Map<string, number[]>()
@@ -252,7 +261,7 @@ export class World {
     this.bushMat = townLeafMaterial()
     this.reedMat = foliageMaterial(0x6a8f45, 0.9, 0.85)
     this.blocks = new Shops(shops)
-    this.homes = new Homes(homes, height, (x, z, max) => this.nearestRoad(x, z, max), (x, z) => this.pavement.asphalt(x, z) !== null, (x, z) => this.onTrail(x, z), this.finished)
+    this.homes = new Homes(homes.filter(([x, z]) => !onTank(x, z)), height, (x, z, max) => this.nearestRoad(x, z, max), (x, z) => this.pavement.asphalt(x, z) !== null, (x, z) => this.onTrail(x, z), this.finished)
 
   }
 
@@ -297,6 +306,8 @@ export class World {
   private *uprights(x: number, z: number, reach: number): Iterable<{ x: number; z: number; y: number; r: number }> {
     if (this.forest) yield* this.forest.trunks(x, z, reach)
     if (this.posts) yield* this.posts.near(x, z, reach)
+    if (this.wires) yield* this.wires.around(x, z, reach)
+    if (this.fixtures) yield* this.fixtures.around(x, z, reach)
     if (this.freeway && this.freewayOpen) yield* this.freeway.columns(x, z, reach)
   }
 
@@ -306,14 +317,35 @@ export class World {
   }
 
   /** Scenery for the slack in later frames. */
-  furnish(water: WaterFile): void {
+  furnish(): void {
     const { spawn } = this.meta
     this.chores.push(this.homes.raise(spawn.x, spawn.z))
     this.later((stage) => {
-      dressDistricts(stage, this.height, water)
+      dressDistricts(stage, this.height)
       this.poles.push({ x: 1124, z: 130, r: 1.15 }, { x: 1140, z: 118, r: 1.15 })
     })
     this.later((stage) => dressFifties(this, stage))
+  }
+
+  /** Overhead lines, hydrants, bus stops, water tanks, and the docks and the tower of the reservoir. */
+  *equip(file: FixturesFile): Work {
+    const wires = new Wires(file, this.height)
+    yield
+    yield* wires.build()
+    this.finished.push(wires.root)
+    this.wires = wires
+    for (const pole of wires.poles) this.poles.push({ x: pole.x, z: pole.z, r: 0.85 })
+    yield
+    const fixtures = new Fixtures(file, this.height, (x, z, max) => this.nearestRoad(x, z, max))
+    yield* fixtures.build((poly, top) => this.blockers.add('fixtures', poly, top))
+    this.finished.push(fixtures.root)
+    this.fixtures = fixtures
+    yield
+    const shore = new THREE.Group()
+    shore.name = 'shore'
+    yield* buildShore(shore, file.shore, this.height, this.decks)
+    this.blockers.add('fixtures', Array.from({ length: 12 }, (_, i) => [file.shore.tower[0] + Math.cos((i / 6) * Math.PI) * 2.2, file.shore.tower[1] + Math.sin((i / 6) * Math.PI) * 2.2]).flat(), this.waterLevel + 11)
+    this.finished.push(shore)
   }
 
   /** Get something done in quiet moments, a slice at a time. */
@@ -497,12 +529,12 @@ export class World {
     return out
   }
 
-  /** Level floors above the ground or the water, such as a pier. Square to the map. */
-  readonly decks: { x: number; z: number; w: number; d: number; y: number }[] = []
+  /** Floors above the ground or the water, such as a pier. */
+  readonly decks: Deck[] = []
 
   private deckAt(x: number, z: number): number {
     let y = -Infinity
-    for (const deck of this.decks) if (Math.abs(x - deck.x) <= deck.w / 2 && Math.abs(z - deck.z) <= deck.d / 2) y = Math.max(y, deck.y)
+    for (const deck of this.decks) y = Math.max(y, deckTop(deck, x, z))
     return y
   }
 
@@ -1011,6 +1043,8 @@ export class World {
     this.terrain?.update(camera, this.terrainReach)
     this.pickWater(camera.position)
     this.lamps?.update(camera.position)
+    this.wires?.update(camera.position)
+    this.fixtures?.update(camera.position)
     const radius = this.tileReach + (airborne ? 1 : 0)
     this.forTiles(x, z, radius, (key, tx, tz) => {
       if (!this.resident(key)) void this.fetchTile(tx, tz, key)
@@ -1192,7 +1226,7 @@ export class World {
     const posts = new Posts(file, this.height)
     this.posts = posts
     this.lamps = new StreetLamps(this.root, posts.lamps, this.height, this.lampMat)
-    for (const lamp of posts.lamps) this.poles.push({ x: lamp.x, z: lamp.z, r: lamp.acorn ? 0.5 : 0.8 })
+    for (const lamp of posts.lamps) if (!lamp.hung) this.poles.push({ x: lamp.x, z: lamp.z, r: lamp.acorn ? 0.5 : 0.8 })
     yield* posts.build(file, this.height)
     this.root.add(posts.root)
     this.tagSpan(posts.root, SIGNAL_YEAR, null)
@@ -1432,7 +1466,8 @@ export class World {
     // The player's own cars wait by the park.
     const kept = [START.car, START.vintage, START.wagon]
     const all = [...cars, ...seen].filter((car) => !kept.some((own) => Math.hypot(own.x - car.x, own.z - car.z) < 5))
-    this.parkedCars.set(key, area[0], area[1], all.map((car) => this.parkedAt(car.x, car.z, car.heading)))
+    const level = all.map((car) => this.parkedAt(car.x, car.z, car.heading)).filter((car) => Math.abs(car.pitch) < STEEP && Math.abs(car.roll) < STEEP * 0.6)
+    this.parkedCars.set(key, area[0], area[1], level)
   }
 
   /** A car standing square on whatever ground it is on. */

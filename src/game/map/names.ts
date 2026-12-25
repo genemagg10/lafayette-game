@@ -1,3 +1,4 @@
+import type { Doors } from '../numbers.ts'
 import { UI_FONT } from '../pieces.ts'
 import { shorten } from '../streetname.ts'
 import { Rank, boxAround, project, type View, type Way } from './chart.ts'
@@ -13,13 +14,6 @@ export interface Hit {
   x1: number
   y1: number
   spot: Spot
-}
-
-/** The numbers on one street. */
-export interface Doors {
-  street: string
-  /** Number, x, z. */
-  at: number[]
 }
 
 /** Points to a metre from which the names of each rank of place show. */
