@@ -1,4 +1,5 @@
 import type { Road } from './types.ts'
+import { unpack } from './unpack.ts'
 
 const REACH = 16
 const CELL = 48
@@ -33,6 +34,8 @@ export class StreetAtlas {
   private readonly originZ: number
   private totalLen = 0
   private walkedLen = 0
+  /** What was walked on an older list of streets. */
+  private old: { count: number; bytes: Uint8Array } | null = null
 
   constructor(roads: Road[]) {
     let n = 0
@@ -194,22 +197,38 @@ export class StreetAtlas {
     }
   }
 
+  /** Count a stretch as walked if the save says so of stretch `was`. */
+  private mark(i: number, bytes: Uint8Array, was: number): void {
+    if (this.walked[i] || (bytes[was >> 3] & (1 << (was & 7))) === 0) return
+    this.walked[i] = 1
+    this.inkAt[i] = 0
+    this.walkedLen += this.len[i]
+    const road = this.roadOf[i]
+    this.roadWalked[road] += 1
+    if (this.roadWalked[road] >= this.roadTotal[road]) this.roadDone[road] = 1
+  }
+
+  /** The streets were surveyed afresh since the last visit: carry over what had been walked. */
+  async recall(base: string): Promise<void> {
+    const { old } = this
+    this.old = null
+    if (!old) return
+    const res = await fetch(`${base}data/walked-${old.count}.lft`)
+    if (!res.ok) return
+    const from = new Uint16Array(await unpack(res))
+    for (let i = 0; i < this.count; i++) if (from[i] < old.count) this.mark(i, old.bytes, from[i])
+    this.persist()
+  }
+
   private restore(): void {
     try {
       const saved = localStorage.getItem('ld-streets')
       if (!saved) return
       const split = saved.indexOf(':')
-      if (Number(saved.slice(0, split)) !== this.count) return
+      const count = Number(saved.slice(0, split))
       const bytes = Uint8Array.from(atob(saved.slice(split + 1)), (ch) => ch.charCodeAt(0))
-      for (let i = 0; i < this.count; i++) {
-        if ((bytes[i >> 3] & (1 << (i & 7))) === 0) continue
-        this.walked[i] = 1
-        this.inkAt[i] = 0
-        this.walkedLen += this.len[i]
-        const road = this.roadOf[i]
-        this.roadWalked[road] += 1
-        if (this.roadWalked[road] >= this.roadTotal[road]) this.roadDone[road] = 1
-      }
+      if (count === this.count) for (let i = 0; i < count; i++) this.mark(i, bytes, i)
+      else this.old = { count, bytes }
     } catch {
       /* ignore a bad save */
     }

@@ -795,13 +795,14 @@ export function structureMaterial(): MeshStandardNodeMaterial {
   const along = p.x.mul(1.13).add(p.z.mul(0.28)) as Node<'float'>
   const flat = step(0.7, normalWorldGeometry.y.abs())
   const at = mix(vec2(along, p.y), vec2(p.x, p.z), flat)
-  const streak = noiseAt(vec2(along.mul(0.83), p.y.mul(0.03))).g.sub(0.5).mul(0.09).add(noiseAt(vec2(along.mul(0.19), p.y.mul(0.02))).r.sub(0.5).mul(0.12)).mul(flat.oneMinus())
-  const blotch = noiseAt(at.mul(0.07)).r.sub(0.5).mul(0.2)
+  const streak = noiseAt(vec2(along.mul(0.83), p.y.mul(0.03))).g.sub(0.5).mul(0.05).add(noiseAt(vec2(along.mul(0.19), p.y.mul(0.02))).r.sub(0.5).mul(0.07)).mul(flat.oneMinus())
+  const blotch = noiseAt(at.mul(0.07)).r.sub(0.5).mul(0.14)
   // Tyres and spray darken the foot of a barrier.
   const spray = smoothstep(0.42, 0.02, mark.y.mul(2.55)).mul(noiseAt(vec2(along.mul(0.07), 0.3)).r.mul(0.5).add(0.12))
   const pour = joint(along, 6.1, 0.02).mul(flat.oneMinus()).mul(0.3)
   const tone = streak.add(blotch).add(1).mul(spray.oneMinus()).mul(pour.oneMinus()).mul(mark.x.mul(255 / 128))
-  const poured = materialColor.mul(grain('concrete', at.mul(0.42))).mul(tone)
+  // The scan's own warm stains would turn a bridge brown, so only its light and dark are used.
+  const poured = materialColor.mul(grain('concrete', at.mul(0.42), 0.5).g).mul(tone)
   const plate = color(town.steel).mul(blotch.mul(0.6).add(1))
   material.colorNode = mix(poured, plate, steel) as never
   material.roughnessNode = mix(materialRoughness, float(0.5), steel) as never

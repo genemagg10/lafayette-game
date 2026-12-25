@@ -37,6 +37,8 @@ export interface CarState {
   brake: number
   /** Metres per second. Only cars with a driver have one. */
   v?: number
+  /** How far off it is drawn, for one that is seen from farther away than the rest. */
+  reach?: number
 }
 
 /** Head and tail lamps. 0 by day. */
@@ -116,7 +118,7 @@ const PARTS = {
   body: { from: 'body', size: 20 },
   wheel: { from: 'wheel', size: 80 },
   far: { from: 'far', size: 90 },
-  low: { from: 'low', size: 280 },
+  low: { from: 'low', size: 420 },
   cast: { from: 'far', size: 20 },
   castLow: { from: 'low', size: 140 },
 } as const
@@ -203,7 +205,7 @@ export class Fleet {
     const { near, middle, range } = this.reach
     for (const car of cars) {
       const d = Math.hypot(car.x - eye.x, car.z - eye.z)
-      if (d > range) continue
+      if (d > (car.reach ?? range)) continue
       // Parked cars never move, so their lamps are off.
       if (d < 130 && car.v !== undefined) beam(this.glow, car.x, car.y, car.z, car.heading, car.pitch)
       this.spot.set(car.x, car.y + 0.8, car.z)

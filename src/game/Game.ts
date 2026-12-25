@@ -421,6 +421,8 @@ export class Game {
       this.streets = new StreetAtlas(roads)
       this.hud.setMap(roads, water, height, this.streets)
       this.hud.setStreetProgress(this.streets.share())
+      const atlas = this.streets
+      void atlas.recall(base).then(() => this.hud.setStreetProgress(atlas.share())).catch((err) => console.warn('older walks unavailable', err))
       this.hud.setQualityLabel(this.quality)
       this.parkOnShore(this.heli)
       this.applyEra(loadEra(), false)
@@ -772,6 +774,7 @@ export class Game {
     for (const car of [this.car, this.vintage]) this.traffic.shade.put(car.x, car.y, car.z, car.heading, 2.5, 5.3, this.portals?.inside ? 0 : 0.72)
     if (!this.portals?.inside) this.world.lamps?.shine(this.traffic.glow, this.camera.position)
     if (this.active instanceof Car) beam(this.traffic.glow, pos.x, pos.y, pos.z, pos.heading, this.active.pitch)
+    this.traffic.hour = this.atmo.minutes / 60
     if (this.mode === 'play') this.traffic.update(dt, this.atmo.time, pos.x, pos.z, pos.y, this.ride === 'foot', this.mover())
     else this.traffic.hold()
     if (this.mode === 'title' && !this.picking) {
@@ -1185,11 +1188,11 @@ export class Game {
     // Set down on a roof, you step out onto the roof, on whichever side has some.
     const roof = ride === this.heli ? this.world.blockers.roofAt(ride.x, ride.z) : null
     const up = roof != null && Math.abs(ride.y - roof) < 1.5
-    const resolved = up ? this.roofBeside(ride, roof) : this.world.blockers.resolve(x, z, 0.4)
+    const resolved = up ? this.roofBeside(ride, roof) : this.world.blockers.resolve(x, z, 0.4, ride.y)
     this.scene.add(this.walker.group)
     this.walker.group.visible = true
     this.walker.sit(false)
-    this.walker.place(resolved.x, up ? roof : this.world.surface(resolved.x, resolved.z, null), resolved.z, ride.heading)
+    this.walker.place(resolved.x, up ? roof : this.world.surface(resolved.x, resolved.z, ride.y + 0.5), resolved.z, ride.heading)
     // Step off with some of the speed still in the legs.
     this.walker.vx = ride.vx * 0.8
     this.walker.vz = ride.vz * 0.8

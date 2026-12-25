@@ -10,13 +10,12 @@ import { Instances } from './instances.ts'
 import { ballastMaterial, masonryMaterial, roomsLit } from './materials.ts'
 import { UI_FONT } from './pieces.ts'
 import type { Work } from './slices.ts'
+import { Track, type Line } from './track.ts'
 
 /**
  * BART in the middle of the freeway: two tracks at the heights the laser survey found, the island
  * platform of Lafayette Station, and the trains that call there.
  */
-
-type Line = { x: number[]; y: number[]; z: number[] }
 
 /** BART's own broad gauge, five and a half feet. */
 const GAUGE = 1.676
@@ -33,45 +32,6 @@ const HEADWAY = 170
 /** How long the first trains have been under way as the game begins. */
 const EAST = 84
 const WEST = 40
-
-/** One track by the metre, west to east. */
-export class Track {
-  readonly length: number
-  private readonly at: Float32Array
-  private readonly n: number
-
-  constructor(line: Line) {
-    const { x, y, z } = line
-    const far = [0]
-    for (let k = 1; k < x.length; k++) far.push(far[k - 1] + Math.hypot(x[k] - x[k - 1], z[k] - z[k - 1]))
-    this.length = far[far.length - 1]
-    this.n = Math.floor(this.length)
-    this.at = new Float32Array((this.n + 1) * 3)
-    for (let s = 0, k = 1; s <= this.n; s++) {
-      while (k < x.length - 1 && far[k] < s) k++
-      const t = (s - far[k - 1]) / (far[k] - far[k - 1] || 1)
-      this.at.set([x[k - 1] + (x[k] - x[k - 1]) * t, y[k - 1] + (y[k] - y[k - 1]) * t, z[k - 1] + (z[k] - z[k - 1]) * t], s * 3)
-    }
-  }
-
-  point(s: number, out: THREE.Vector3): THREE.Vector3 {
-    const { at, n } = this
-    const k = Math.max(0, Math.min(n - 1, Math.floor(s)))
-    const t = s - k
-    const o = k * 3
-    return out.set(at[o] + (at[o + 3] - at[o]) * t, at[o + 1] + (at[o + 4] - at[o + 1]) * t, at[o + 2] + (at[o + 5] - at[o + 2]) * t)
-  }
-
-  /** Where along the track a place lies. */
-  nearest(x: number, z: number): number {
-    let [best, at] = [Infinity, 0]
-    for (let s = 0; s <= this.n; s++) {
-      const d = (this.at[s * 3] - x) ** 2 + (this.at[s * 3 + 2] - z) ** 2
-      if (d < best) [best, at] = [d, s]
-    }
-    return at
-  }
-}
 
 /** How far a train's front has come `t` seconds after it set out, and its speed, if it calls at `stop`. */
 function run(t: number, stop: number): [far: number, speed: number] {

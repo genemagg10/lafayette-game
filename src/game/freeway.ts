@@ -1,5 +1,6 @@
 import { BufferAttribute, BufferGeometry, Group, Mesh, type Material } from 'three/webgpu'
 import { Floor } from './floor.ts'
+import { Guard } from './guard.ts'
 import type { Heightfield } from './height.ts'
 import { Coat, STYLES, closer } from './paint.ts'
 import type { Work } from './slices.ts'
@@ -32,6 +33,8 @@ export interface FreewayFile {
   tracks: { p: number[]; b: string }[]
   /** Both edges of the platform, where its canopy starts and ends along it, and how high that is. */
   platform: { s: number[]; n: number[]; roof: [number, number]; top: number }
+  /** The yellow line of each carriageway in the direction of traffic, westbound first: x, z, y. */
+  ways: number[][]
 }
 
 export async function loadFreeway(base: string): Promise<FreewayFile> {
@@ -52,6 +55,12 @@ const PROFILES: Record<number, [out: number, up: number][]> = {
   [BARRIER]: [[0, -0.05], [0.08, 0.2], [0.17, 0.86], [0.37, 0.86], [0.55, -0.7]],
   [PARAPET]: [[-0.42, -0.02], [-0.34, 0.2], [-0.25, 0.8], [0, 0.8], [0.02, -0.05]],
   [LEDGE]: [[-0.28, -0.1], [-0.28, 0.24], [0, 0.24], [0, -0.45]],
+}
+/** The same as walls to run into. */
+const WALLS: Record<number, { inner: number; outer: number; top: number }> = {
+  [BARRIER]: { inner: 0, outer: 0.5, top: 0.86 },
+  [PARAPET]: { inner: -0.42, outer: 0.02, top: 0.8 },
+  [RAIL]: { inner: 0.04, outer: 0.34, top: 0.84 },
 }
 /** Guard rail: the folded steel band, then its posts. */
 const BAND: [out: number, up: number][] = [[0.14, 0.5], [0.06, 0.58], [0.14, 0.67], [0.06, 0.76], [0.14, 0.84]]
@@ -219,6 +228,10 @@ export class Casts {
 }
 
 export class Freeway {
+  /** The yellow line of each carriageway in the direction of traffic, westbound first. */
+  readonly ways: { x: number[]; y: number[]; z: number[] }[]
+  readonly guard = new Guard()
+  private readonly pillars: { x: number; z: number; y: number; r: number }[] = []
   private readonly file: FreewayFile
   private readonly height: Heightfield
   private readonly floor: Floor
@@ -266,6 +279,15 @@ export class Freeway {
       z1 = Math.max(z1, z)
     }
     this.floor = new Floor(originX, z0, height.sizeX, z1 - z0, new Float32Array(all.x), new Float32Array(all.y), new Float32Array(all.z), new Uint32Array(all.index))
+    this.ways = file.ways.map((way) => trace(way, originX, originZ))
+    const drop = (x: number, y: number, z: number) => this.at(x, z) === null && height.sample(x, z) < y - 1.9
+    for (const row of file.rims) if (WALLS[row[0]]) this.guard.add(trace(row, originX, originZ, 1), WALLS[row[0]], drop)
+    for (const [cx, cz, top, r] of file.cols) this.pillars.push({ x: originX + cx / 100, z: originZ + cz / 100, y: top / 100 - 8.2, r: r / 100 })
+  }
+
+  /** Columns near a spot. Each is given as if it stood 7 m tall, so that it ends under the road it carries. */
+  *columns(x: number, z: number, reach: number): Iterable<{ x: number; z: number; y: number; r: number }> {
+    for (const pillar of this.pillars) if (Math.abs(pillar.x - x) < reach + pillar.r && Math.abs(pillar.z - z) < reach + pillar.r) yield pillar
   }
 
   /** Height of the road at a place, or null where there is none. */

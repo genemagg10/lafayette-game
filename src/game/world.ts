@@ -47,6 +47,8 @@ const WHITE = new THREE.Color(0xffffff)
 const FREEWAY_YEAR = 1957
 /** When the station opened. */
 const BART_YEAR = 1973
+/** Signals on mast arms, and these signs. */
+const SIGNAL_YEAR = 1958
 
 /** The blocks with brick pavements and black acorn lamps: the boulevard's core and the streets round the plaza. */
 function inPaved(x: number, z: number): boolean {
@@ -133,7 +135,7 @@ export class World {
   forest: Forest | null = null
   private segCell = 40
   /** Highway 24, and the tracks down the middle of it. Null until their file is in. */
-  private freeway: Freeway | null = null
+  freeway: Freeway | null = null
   bart: Bart | null = null
   private readonly poles: { x: number; z: number; r: number }[] = []
   private readonly drivePolys: number[][] = []
@@ -189,6 +191,7 @@ export class World {
     this.pavement = new Pavement(height)
     this.waterLevel = height.waterLevel
     this.blockers.posts = (x, z, reach) => this.uprights(x, z, reach)
+    this.blockers.rails = (x, z, radius, y) => (this.freewayOpen ? (this.freeway?.guard.push(x, z, radius, y) ?? null) : null)
     scene.add(this.root)
 
     this.roadMat = roadMaterial()
@@ -294,6 +297,7 @@ export class World {
   private *uprights(x: number, z: number, reach: number): Iterable<{ x: number; z: number; y: number; r: number }> {
     if (this.forest) yield* this.forest.trunks(x, z, reach)
     if (this.posts) yield* this.posts.near(x, z, reach)
+    if (this.freeway && this.freewayOpen) yield* this.freeway.columns(x, z, reach)
   }
 
   /** Benches and planters along the boulevard. */
@@ -518,6 +522,11 @@ export class World {
     if (street !== null && Math.abs(street - y) < 2.2) return true
     const road = this.highway(x, z)
     return road !== null && Math.abs(road - y) < 2.2
+  }
+
+  /** Whether Highway 24 has been built yet, and is where you are. */
+  get freewayOpen(): boolean {
+    return this.eraYear >= FREEWAY_YEAR && this.memoryFloor === null
   }
 
   /** Height of the freeway or the station platform at a place, in the years it was there. */
@@ -1181,6 +1190,7 @@ export class World {
     for (const lamp of posts.lamps) this.poles.push({ x: lamp.x, z: lamp.z, r: lamp.acorn ? 0.5 : 0.8 })
     yield* posts.build(file, this.height)
     this.root.add(posts.root)
+    this.tagSpan(posts.root, SIGNAL_YEAR, null)
   }
 
   private addMemorial(): void {

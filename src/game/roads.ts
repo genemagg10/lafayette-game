@@ -19,6 +19,8 @@ export interface RoadRow {
   p: number[]
   /** Heights in centimetres, each less the one before, where the road leaves the ground. */
   y?: number[]
+  /** Where the lanes run, as `Road.lanes`, in decimetres. */
+  l?: number[]
 }
 
 /** Unpack the list, and lay every road that has no height of its own on the ground. */
@@ -32,6 +34,6 @@ export function layRoads(rows: RoadRow[], height: Heightfield): Road[] {
       if (row.y) y += row.y[i / 2]
       p.push(x / 10, z / 10, row.y ? y / 100 : height.sample(x / 10, z / 10))
     }
-    return { n: row.n, t: row.t, w: row.w, s: row.s ?? 0, d: row.d ?? 0, b: 0, o: row.o ?? 0, p }
+    return { n: row.n, t: row.t, w: row.w, s: row.s ?? 0, d: row.d ?? 0, b: 0, o: row.o ?? 0, lanes: row.l?.map((v) => v / 10), p }
   })
 }

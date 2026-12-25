@@ -8,13 +8,16 @@ const STONE = 0xb9ab95
 
 /** The park's own corners: Mt. Diablo Boulevard, Golden Gate Way, Plaza Drive, Moraga Road. */
 const EDGE: [number, number][] = [
-  [560.2, -436.4],
-  [603, -443.8],
-  [604.8, -432.6],
-  [610.6, -425.2],
-  [606.6, -421.6],
-  [600.8, -418.6],
-  [560.8, -412.9],
+  [563.8, -437],
+  [566.2, -439.6],
+  [601, -445.4],
+  [604.2, -442.8],
+  [606, -438],
+  [610.2, -430],
+  [614.6, -425.2],
+  [610.8, -421.6],
+  [601, -420.6],
+  [564.2, -412.4],
 ]
 
 /** Plaza Park: the lawn, the stage, the long vine pergola and the old mill wheel. No fountain. */
