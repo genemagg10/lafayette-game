@@ -30,7 +30,11 @@ JOINTS = [
         ('calf', 'thigh', 'lowerleg01', ('lowerleg01', 'lowerleg02')),
         ('foot', 'calf', 'foot', ('foot', 'toe')))],
 ]
-KEEP = [j[0] for j in JOINTS]
+# Moving parts of the face, for whoever is seen close enough to need them: eyeball, both lids, brow, corner of the mouth.
+FACE = [f'{part}_{side}' for side in 'lr' for part in ('eye', 'lid', 'under', 'brow', 'smile')]
+KEEP = [j[0] for j in JOINTS] + FACE
+# How far the lids turn about the eyeball to meet, in radians. The game turns them by these (LIDS in face.ts).
+SHUT, RISE = 0.62, 0.16
 TYPES = {'Uint32Array': '<u4', 'Uint16Array': '<u2', 'Uint8Array': 'u1', 'Float32Array': '<f4', 'Int16Array': '<i2'}
 
 
@@ -82,14 +86,10 @@ class Human:
         self.full /= np.maximum(self.full.sum(1, keepdims=True), 1e-9)
 
         raw = base['positions'].reshape(-1, 3).astype(float)
-        table, arr = read_pack(self.folder / 'targets.pack')
+        self.targets = read_pack(self.folder / 'targets.pack')
         for name, amount in sliders.items():
-            at, count, unit_size = table['targets'][name]
-            cut = slice(at, at + count)
-            # Both the corner numbers and their moves are stored as steps from the one before.
-            steps = [arr[f'{a}lo'][cut].astype(np.uint16) | (arr[f'{a}hi'][cut].astype(np.uint16) << 8) for a in 'xyz']
-            move = np.stack([np.cumsum(s, dtype=np.uint16).astype(np.int16) for s in steps], 1)
-            raw[np.cumsum(arr['idx'][cut], dtype=np.uint16)] += amount * unit_size * move
+            at, move = self.target(name)
+            raw[at] += amount * move
         # Turned about y, so left stays left.
         self.rest = raw * [-1, 1, -1]
         body = np.unique(self.quads)
@@ -103,6 +103,7 @@ class Human:
         self.rest += (self.rest - middle) * (head - 1) * crown
         scale = height / np.ptp(self.rest[body, 1])
         self.rest *= scale
+        self.head_scale = scale * head
         self.rest[:, 1] -= self.rest[body, 1].min()
         self.head_at = {k: self.rest[np.array(v)].mean(0) for k, v in meta['joints'].items()}
 
@@ -119,6 +120,58 @@ class Human:
             few[:, k] += self.full[:, i]
         self.weights = few
         self._relax()
+
+    def target(self, name):
+        """One slider at full: the corners it moves, and how far, in the units of the source."""
+        table, arr = self.targets
+        at, count, unit_size = table['targets'][name]
+        cut = slice(at, at + count)
+        # Both the corner numbers and their moves are stored as steps from the one before.
+        steps = [arr[f'{a}lo'][cut].astype(np.uint16) | (arr[f'{a}hi'][cut].astype(np.uint16) << 8) for a in 'xyz']
+        move = np.stack([np.cumsum(s, dtype=np.uint16).astype(np.int16) for s in steps], 1)
+        return np.cumsum(arr['idx'][cut], dtype=np.uint16), unit_size * move
+
+    def give_face(self, races):
+        """
+        Hand parts of the head over to the bones in FACE. Each takes the corners that one muscle of
+        the face moves, by how much it moves them. Lids turn about the eyeball, so they slide over it.
+        """
+        def muscle(name):
+            out = np.zeros_like(self.rest)
+            for race, part in races.items():
+                at, move = self.target(f'expression/units/{race}/{name}')
+                out[at] += part * move
+            return out * [-1, 1, -1] * self.head_scale
+
+        def hand_over(part, share):
+            head = self.weights[:, KEEP.index('head')]
+            took = np.minimum(np.clip(share, 0, 1), head)
+            self.weights[:, KEEP.index(part)] += took
+            head -= took
+
+        def lid(part, eye, angle, moves):
+            # The share of the turn that carries each corner nearest to where the muscle takes it.
+            arm = self.pos - eye
+            turned = arm @ turn(np.array([1.0, 0, 0]), angle).T - arm
+            hand_over(part, (moves * turned).sum(1) / np.maximum((turned ** 2).sum(1), 1e-12))
+
+        balls = self.fit('eyes_low-poly')[0][0]
+        for side, way, long in (('l', -1, 'left'), ('r', 1, 'right')):
+            ball = balls[np.sign(balls[:, 0]) == way]
+            # The mesh is only the front of the eyeball, so find the middle of the whole of it.
+            fit = np.linalg.lstsq(np.c_[2 * ball, np.ones(len(ball))], (ball ** 2).sum(1), rcond=None)[0]
+            eye = fit[:3]
+            self.heads[f'eye_{side}'] = self.heads[f'lid_{side}'] = self.heads[f'under_{side}'] = eye
+            lid(f'lid_{side}', eye, -SHUT, muscle(f'eye-{long}-closure'))
+            slit = muscle(f'eye-{long}-slit')
+            lid(f'under_{side}', eye, RISE, slit * (slit[:, 1:2] > 0))
+            brow = muscle(f'eyebrows-{long}-up')[:, 1]
+            self.heads[f'brow_{side}'] = self.pos[brow.argmax()]
+            hand_over(f'brow_{side}', brow / brow.max())
+            smile = np.linalg.norm(muscle('mouth-corner-puller'), axis=1)
+            on = smile * step(-0.008, 0.008, self.pos[:, 0] * way)
+            self.heads[f'smile_{side}'] = self.pos[on.argmax()]
+            hand_over(f'smile_{side}', on / on.max())
 
     def trunk(self):
         """Bones that are not part of the head."""

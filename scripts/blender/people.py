@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import meshoptimizer as mo  # noqa: E402
 from atlas import Patch, islands, paint, spread  # noqa: E402
 from glb import Glb  # noqa: E402
-from human import JOINTS, KEEP, Human, step, unit  # noqa: E402
+from human import FACE, JOINTS, KEEP, Human, step, unit  # noqa: E402
 
 # FIXED keeps the colours in its picture: eyes, lashes, soles.
 SKIN, HAIR, SHIRT, PANTS, SHOE, FIXED, INNER, ACCENT = range(8)
@@ -664,6 +664,8 @@ def backpack(folder, human, known, colour=0x5b3a6b, trim=0xd9a93a):
         strap = borrow(tube(path, wide, 0.009, ups, canvas, closed=False), skin)
         # An arm that lifts must not take the strap with it.
         strap.weights[:, arms] = 0
+        # What lay on nothing but an arm hangs from the back instead.
+        strap.weights[strap.weights.sum(1) < 1e-6] = bone
         strap.weights[:] /= strap.weights.sum(1, keepdims=True)
         out.append(strap)
     return out
@@ -768,7 +770,7 @@ def dress(folder, spec, human):
         lining |= (low_uv >= [a, b]).all(1) & (high_uv <= [c, d]).all(1)
     keep = ~hidden[body[2]].all(1) & ~lining
     skin = Piece.of(body, None, keep)
-    head_w = skin.weights[:, KEEP.index('head')] + skin.weights[:, KEEP.index('neck_01')]
+    head_w = skin.weights[:, [KEEP.index(k) for k in ('head', 'neck_01', *FACE)]].sum(1)
     on_head = head_w[skin.tri].min(1) > 0.4
     # Cropped hair is painted on the stock skins, so somebody with no hair to wear keeps it.
     texture = picture(folder, f'skin_{spec["skin"]}' + ('_bare' if spec['hair'] else ''))
@@ -780,6 +782,9 @@ def dress(folder, spec, human):
     pieces += [face, limbs]
 
     eyes_source, _ = human.fit('eyes_low-poly')
+    if spec.get('alive'):
+        for side, way in (('l', -1), ('r', 1)):
+            eyes_source[1][np.sign(eyes_source[0][:, 0]) == way] = np.eye(len(KEEP))[KEEP.index(f'eye_{side}')]
     eyes = Piece.of(eyes_source, Look(FIXED, picture(folder, f'eyes_{spec["eyes"]}'), detail=1.4, share=0.02))
     pieces.append(eyes)
     lashes = Piece.of(human.fit('eyelashes_eyelashes01')[0], Look(FIXED, picture(folder, 'eyelashes_eyelashes01'), detail=0.9, share=0.02))
@@ -804,6 +809,8 @@ def dress(folder, spec, human):
 
 def build(folder, name, spec, out):
     human = Human(folder, spec['height'], spec['body'], spec.get('head', 1.0))
+    if spec.get('alive'):
+        human.give_face(spec['alive'])
     pieces, known = dress(folder, spec, human)
     for extra in spec.get('wear', []):
         pieces += extra(folder, human, known)
@@ -815,6 +822,9 @@ def build(folder, name, spec, out):
     joined = {tuple(v) for v in known['face'].pos.round(6)} & {tuple(v) for v in known['limbs'].pos.round(6)}
     for p in pieces:
         fixed = np.array([tuple(v) in joined for v in p.pos.round(6)]) if p is known['face'] or p is known['limbs'] else None
+        if p is known['face']:
+            # An eyelid needs all its corners to close in a clean line.
+            fixed |= p.weights[:, [KEEP.index(k) for k in FACE if k.startswith(('lid', 'under'))]].sum(1) > 0.02
         q = p if p is known['lashes'] or p is known['eyes'] else p.reduce(spec['budget'] * p.look.share / share, fixed)
         q.source = p
         low.append(q)
@@ -860,6 +870,8 @@ def build(folder, name, spec, out):
     tri = np.concatenate([p.tri + s for p, s in zip(low, start)])
     slots = np.concatenate([np.full(len(p.pos), p.look.slot) for p in low])
     weights = np.concatenate([p.weights for p in low])
+    if not spec.get('alive'):
+        weights = weights[:, :len(JOINTS)]
     uv = np.concatenate(uvs)
 
     # Bake how open the sky is to each corner. This settles the chin, arms and legs into place.
@@ -925,7 +937,10 @@ def build(folder, name, spec, out):
         return data.getvalue()
 
     glb = Glb('CC0. MakeHuman body, clothes, hair and shoes, dressed for Lafayette Days.', packed=True)
-    skeleton = glb.skin([(n, KEEP.index(p) if p else -1, human.heads[n]) for n, p, *_ in JOINTS], SPAN)
+    joints = [(n, KEEP.index(p) if p else -1, human.heads[n]) for n, p, *_ in JOINTS]
+    if spec.get('alive'):
+        joints += [(n, KEEP.index('head'), human.heads[n]) for n in FACE]
+    skeleton = glb.skin(joints, SPAN)
     attrs = glb.attributes(pos, normal, {
         'TEXCOORD_0': (np.round(uv.clip(0, 1) * 65535).astype('<u2'), True), '_PART': (part, False),
         'JOINTS_0': (order.astype('u1'), False), 'WEIGHTS_0': (small.astype('u1'), True),
@@ -947,10 +962,10 @@ GROWN = {'smile': 0.45, 'brows': 0.45}
 
 PEOPLE = {
     'milo': dict(
-        body=shape('male', 'child', {'caucasian': 1.0}, CHILD), height=1.32, head=1.06, skin='young_caucasian_male', hair='short02', brow=('012', 0x4a2f1e), eyes='brownlight',
+        body=shape('male', 'child', {'caucasian': 1.0}, CHILD), height=1.32, head=1.06, alive={'caucasian': 1.0}, skin='young_caucasian_male', hair='short02', brow=('012', 0x4a2f1e), eyes='brownlight',
         outfit='male_casualsuit06', shorts=0.93, shoes='shoes05', budget=15000, side=1024, freckles=True, blush=0.9, stripes=(0xd9552b, 0xf1e6cf, 0.155, 0.030), wear=[straw_hat, cape_collar]),
     'juniper': dict(
-        body=shape('female', 'child', {'african': 0.45, 'caucasian': 0.55}, CHILD), height=1.41, head=1.06, skin='young_caucasian_female2', mix=('young_african_female', 0.42), hair='long01', tail=0.42, hair_share=0.26, brow=('001', 0x20140f), eyes='darkbrown',
+        body=shape('female', 'child', {'african': 0.45, 'caucasian': 0.55}, CHILD), height=1.41, head=1.06, alive={'african': 0.45, 'caucasian': 0.55}, skin='young_caucasian_female2', mix=('young_african_female', 0.42), hair='long01', tail=0.42, hair_share=0.26, brow=('001', 0x20140f), eyes='darkbrown',
         outfit='male_casualsuit05', inner=STRIPES, shoes='shoes06', budget=18000, side=1024, blush=0.5, wear=[scarf, backpack]),
     'ana': dict(
         body=shape('female', 'young', {'asian': 0.7, 'caucasian': 0.3}, GROWN), height=1.65, skin='young_asian_female', hair='ponytail01', brow=('002', 0x20140f), eyes='darkbrown',

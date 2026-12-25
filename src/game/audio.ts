@@ -466,8 +466,12 @@ export class AudioBus {
     this.tone(1247, 0.3, 'sine', 0.05)
   }
 
+  /** Called when there is something to cheer about. */
+  onCheer: (() => void) | null = null
+
   /** A small crowd that is very pleased. */
   cheer(): void {
+    this.onCheer?.()
     this.hiss(1.1, 700, 1500, 0.2)
     this.chime()
   }
