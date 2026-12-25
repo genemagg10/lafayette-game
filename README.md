@@ -57,7 +57,7 @@ Kitchens around downtown have food to deliver. Walk, ride, or drive onto the tur
 
 **Tour**, in the menu, leads turn by turn from one landmark to the nearest you haven't found yet. None of these can be failed. The corner map is a circle with the way ahead at the top. It pulls back as you speed up and while you’re in the air, and a tap opens the big one.
 
-Esc opens the town clock. Today is the town as it stands. 1955 is Mt. Diablo Boulevard before the freeway bypass: Highway 24 still runs along that street (the bypass comes about 1957–59 and is rebuilt about 1969–70), the Park Theater is the bright spot, and BART is not in the valley yet. A wagon and a cream coupe replace the modern car. The helicopter and on-foot flight stay in every year. The other years on the clock — the 1860s settlement, the orchard town with the electric railway (passengers 1913–41), and the 1970s — are listed from the history pack and locked, because those towns are not rebuilt to walk yet. A brass clock also stands on the downtown sidewalk; press E there. The year dissolves and the street rebuilds around you. Discovery cards in 1955 show the sourced year and what the same place is today. A line marked placeholder is an invented look. The orchard rows, wagon, and cream coupe are those stand-ins.
+Esc opens the town clock. Today is the town as it stands. 1955 is Mt. Diablo Boulevard before the freeway bypass: Highway 24 still runs along that street (the bypass comes about 1957–59 and is rebuilt about 1969–70), the Park Theater is the bright spot, and BART is not in the valley yet. A farm wagon and a two-tone sedan replace the modern car. The helicopter and on-foot flight stay in every year. The other years on the clock — the 1860s settlement, the orchard town with the electric railway (passengers 1913–41), and the 1970s — are listed from the history pack and locked, because those towns are not rebuilt to walk yet. A brass clock also stands on the downtown sidewalk; press E there. The year dissolves and the street rebuilds around you. Discovery cards in 1955 show the sourced year and what the same place is today. A line marked placeholder is an invented look. The orchard rows, wagon, and sedan are those stand-ins.
 
 ### Gamepad
 
@@ -265,11 +265,14 @@ Terrain is one heightfield. Buildings stream by tile. Cars, crowds, trees, lamps
 
 ### Models
 
-The cars, the kids, and the people in town are made by scripts, so they can be changed and rebuilt. They run in Blender’s Python module:
+Everything is made by scripts, so it can be changed and rebuilt.
+
+`scripts/cars` makes the ten cars, the helicopter and the wagon from measurements, without a modelling program: `python3 scripts/cars/build.py public/assets/cars`. [Its README](scripts/cars/README.md) says how, and how to add another. `src/game/cars.ts` draws them, `src/game/carpaint.ts` is their paint and glass.
+
+The kids and the people in town run in Blender’s Python module:
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install bpy numpy pillow meshoptimizer
-.venv/bin/python scripts/blender/cars.py public/assets/cars
 ```
 
-`cars.py` builds four modern cars and a 1950s one, each with a body, a wheel, and a far model. `people.py` builds the kids and the townspeople from the CC0 MakeHuman body, skins, clothes and hair. Its header says where to get those and how to run it. Each person is one mesh with one 1024 picture, and the game dyes the clothes and hair per vertex, so five townspeople make a crowd of ten. Drawing somebody new means a new entry in `PEOPLE`.
+`scripts/blender/people.py` builds the kids and the townspeople from the CC0 MakeHuman body, skins, clothes and hair. Its header says where to get those and how to run it. Each person is one mesh with one 1024 picture, and the game dyes the clothes and hair per vertex, so five townspeople make a crowd of ten. Drawing somebody new means a new entry in `PEOPLE`.

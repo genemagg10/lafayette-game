@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { World } from './world.ts'
-import { singleCar, type CarKind, type CarModel } from './cars.ts'
+import { painted, singleCar, type CarKind, type CarModel } from './cars.ts'
 import { clamp, damp, forwardFromHeading, headingFromForward, Spring } from './math.ts'
 import { Pony } from './ponies.ts'
 
@@ -448,6 +448,11 @@ const FEEL: Record<CarKind, CarFeel> = {
   sedan: { mass: 1.4, power: 13.5, top: 25, flat: 43, grip: 17.5, soft: 0.95 },
   suv: { mass: 1.8, power: 13, top: 24, flat: 42, grip: 16.5, soft: 1.15 },
   pickup: { mass: 2.1, power: 12.5, top: 24, flat: 40, grip: 15.5, soft: 1.3 },
+  ev: { mass: 1.7, power: 18, top: 25, flat: 44, grip: 18.5, soft: 0.8 },
+  offroad: { mass: 2, power: 12.5, top: 23, flat: 38, grip: 15.5, soft: 1.45 },
+  minivan: { mass: 2, power: 12, top: 24, flat: 40, grip: 15.5, soft: 1.3 },
+  van: { mass: 2.6, power: 10.5, top: 22, flat: 36, grip: 14, soft: 1.5 },
+  bus: { mass: 6, power: 6, top: 19, flat: 28, grip: 10, soft: 1.6 },
   classic: { mass: 1.7, power: 10.5, top: 22, flat: 37, grip: 13.5, soft: 1.75 },
 }
 
@@ -475,6 +480,9 @@ export class Car extends Vehicle {
   /** Tires spinning at the start. */
   scrabble = 0
   model: CarKind = 'suv'
+  /** From bumper to bumper, and from door to door. */
+  long = 4.6
+  wide = 1.85
   private feel = FEEL.suv
   private yaw = 0
   private charge = 0
@@ -516,6 +524,9 @@ export class Car extends Vehicle {
     this.paint = parts.paint
     this.body.add(parts.body)
     this.radius = model.radius
+    this.long = model.long
+    this.wide = model.wide
+    this.seat.position.set(...model.seat)
     // Just ahead of the windshield, so the hood fills the foot of the view.
     const at = model.body.getAttribute('position')
     let top = 0
@@ -690,63 +701,41 @@ export class Helicopter extends Vehicle {
   private rotor: THREE.Group
   private tailRotor: THREE.Group
   private body: THREE.Group
+  /** What an eye makes of blades going round faster than it can follow. */
+  private readonly blur = new THREE.MeshBasicMaterial({ color: 0x23262a, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide })
 
   constructor() {
     super()
     this.body = new THREE.Group()
-    const paint = new THREE.MeshStandardMaterial({ color: 0xe07a3d, roughness: 0.48, metalness: 0.1 })
-    const cream = new THREE.MeshStandardMaterial({ color: 0xf4efe4, roughness: 0.5 })
-    const dark = new THREE.MeshStandardMaterial({ color: 0x243038, roughness: 0.3, metalness: 0.3 })
-    const cabin = new THREE.Mesh(new THREE.SphereGeometry(0.85, 14, 12), paint)
-    cabin.scale.set(1, 0.78, 1.35)
-    cabin.position.set(0, 1.15, -0.2)
-    cabin.castShadow = true
-    const belly = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.28, 1.6), cream)
-    belly.position.set(0, 0.62, -0.1)
-    const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 3.1, 8), paint)
-    boom.rotation.x = Math.PI / 2
-    boom.position.set(0, 1.15, 2.1)
-    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.7, 0.55), paint)
-    fin.position.set(0, 1.5, 3.45)
-    const skidGeo = new THREE.CylinderGeometry(0.035, 0.035, 2.1, 6)
-    const skidL = new THREE.Mesh(skidGeo, dark)
-    const skidR = skidL.clone()
-    skidL.rotation.x = Math.PI / 2
-    skidR.rotation.x = Math.PI / 2
-    skidL.position.set(-0.55, 0.28, 0)
-    skidR.position.set(0.55, 0.28, 0)
-    this.body.add(cabin, belly, boom, fin, skidL, skidR)
-    const glass = new THREE.Mesh(new THREE.SphereGeometry(0.55, 12, 8), dark)
-    glass.scale.set(1.1, 0.7, 0.7)
-    glass.position.set(0, 1.2, -0.85)
-    this.body.add(glass)
     this.group.add(this.body)
-
     this.rotor = new THREE.Group()
-    this.rotor.position.set(0, 1.85, -0.15)
-    const bladeMat = new THREE.MeshStandardMaterial({ color: 0x2a2e32, roughness: 0.5 })
-    for (const rot of [0, Math.PI / 2]) {
-      const blade = new THREE.Mesh(new THREE.BoxGeometry(5.4, 0.04, 0.22), bladeMat)
-      blade.rotation.y = rot
-      this.rotor.add(blade)
-    }
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.35, 6), dark)
-    mast.position.y = -0.15
-    this.rotor.add(mast)
-    this.body.add(this.rotor)
-
+    this.rotor.position.set(0, 2.66, 0.28)
     this.tailRotor = new THREE.Group()
-    this.tailRotor.position.set(0.18, 1.5, 3.45)
-    const t1 = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.03, 0.1), bladeMat)
-    const t2 = t1.clone()
-    t2.rotation.z = Math.PI / 2
-    this.tailRotor.add(t1, t2)
-    this.body.add(this.tailRotor)
+    this.tailRotor.position.set(0.13, 1.92, 4.62)
+    this.body.add(this.rotor, this.tailRotor)
     this.body.rotation.order = 'YXZ'
     this.body.add(this.seat)
     this.mass = 1.6
-    this.seat.position.set(-0.28, 0.95, -0.15)
-    this.eye = new THREE.Vector3(0, 1.2, -1.55)
+    this.seat.position.set(-0.31, 0.99, 0.04)
+    this.eye = new THREE.Vector3(0, 1.25, -1.75)
+  }
+
+  /** Put the modelled one on once it has loaded. */
+  dress(parts: Record<'body' | 'glass' | 'rotor' | 'tail', THREE.BufferGeometry>): void {
+    const paint = new THREE.Color(0xd9581c)
+    this.body.add(painted(parts.body, paint), painted(parts.glass, paint, true))
+    this.rotor.add(painted(parts.rotor, paint))
+    const tail = painted(parts.tail, paint)
+    // It is modelled lying flat, as the big one is.
+    tail.rotation.z = -Math.PI / 2
+    this.tailRotor.add(tail)
+    for (const [hub, reach, on] of [[this.rotor, 3.75, 'y'], [this.tailRotor, 0.58, 'x']] as const) {
+      const disc = new THREE.Mesh(new THREE.RingGeometry(reach * 0.12, reach, 48, 1), this.blur)
+      if (on === 'y') disc.rotation.x = -Math.PI / 2
+      else disc.rotation.y = Math.PI / 2
+      disc.renderOrder = 4
+      hub.add(disc)
+    }
   }
 
   protected move(dt: number, input: VehicleInput, world: World): void {
@@ -823,6 +812,7 @@ export class Helicopter extends Vehicle {
     const power = this.power * this.power
     this.rotor.rotation.y += dt * power * (30 + Math.abs(this.vy) * 0.4 + Math.abs(this.speed) * 0.1)
     this.tailRotor.rotation.x += dt * power * 44
+    this.blur.opacity = 0.13 * power
   }
 
   rpm(): number {
@@ -839,45 +829,39 @@ export class Wagon extends Vehicle {
   private readonly bed = new THREE.Group()
   private readonly team = [new Pony(0x7a4a2c, 0x1d1613), new Pony(0xa87a4a, 0xe3d3b0)]
   private stride = 0
-  private wheels: THREE.Object3D[] = []
+  /** Big wheels turn slower than small ones. */
+  private readonly wheels: { spin: THREE.Object3D; pace: number }[] = []
 
   constructor() {
     super()
-    const wood = new THREE.MeshStandardMaterial({ color: 0x8a5a32, roughness: 0.82 })
-    const dark = new THREE.MeshStandardMaterial({ color: 0x2a241c, roughness: 0.7 })
-    const bed = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.42, 2.4), wood)
-    bed.position.set(0, 0.72, 0.35)
-    bed.castShadow = true
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.55, 0.18), wood)
-    seat.position.set(0, 1.05, -0.55)
     this.mass = 1.5
     this.bed.rotation.order = 'YXZ'
-    this.bed.add(bed, seat, this.seat)
+    this.bed.add(this.seat)
     this.group.add(this.bed)
     this.team.forEach((pony, i) => {
       pony.group.position.set(i ? 0.37 : -0.37, 0, -1.02)
       this.group.add(pony.group)
     })
-    const pole = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 1.6), wood)
-    pole.position.set(0, 0.68, -1.55)
-    const yoke = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.055, 0.055), wood)
-    yoke.position.set(0, 0.74, -2.32)
-    this.group.add(pole, yoke)
-    const addWheel = (x: number, z: number) => {
-      const spin = new THREE.Group()
-      const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.1, 10), dark)
-      tire.rotation.z = Math.PI / 2
-      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.7, 0.05), wood)
-      spin.add(tire, spoke)
-      spin.position.set(x, 0.42, z)
-      this.group.add(spin)
-      this.wheels.push(spin)
+    this.seat.position.set(0, 1.17, -0.06)
+  }
+
+  /** Put the modelled one on once it has loaded. */
+  dress(parts: Record<'body' | 'pole' | 'front' | 'rear', THREE.BufferGeometry>): void {
+    const paint = new THREE.Color(0xffffff)
+    this.bed.add(painted(parts.body, paint))
+    this.group.add(painted(parts.pole, paint))
+    for (const [part, z, radius] of [['front', -0.45, 0.42], ['rear', 1.15, 0.52]] as const) {
+      const wheel = painted(parts[part], paint)
+      for (const side of [1, -1]) {
+        const spin = new THREE.Group()
+        const one = wheel.clone()
+        if (side < 0) one.rotation.y = Math.PI
+        spin.add(one)
+        spin.position.set(side * 0.8, radius, z)
+        this.group.add(spin)
+        this.wheels.push({ spin, pace: 0.42 / radius })
+      }
     }
-    addWheel(-0.82, -0.45)
-    addWheel(0.82, -0.45)
-    addWheel(-0.82, 1.15)
-    addWheel(0.82, 1.15)
-    this.seat.position.set(0, 1.15, -0.15)
   }
 
   protected move(dt: number, input: VehicleInput, world: World): void {
@@ -907,7 +891,7 @@ export class Wagon extends Vehicle {
   }
 
   protected show(): void {
-    for (const wheel of this.wheels) wheel.rotation.x = this.spin
+    for (const { spin, pace } of this.wheels) spin.rotation.x = this.spin * pace
     this.bed.position.y = clamp(this.heave.x, -0.12, 0.12)
     this.bed.rotation.set(this.nod.x, 0, this.sway.x)
     // Not quite in step with each other.
