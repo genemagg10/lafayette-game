@@ -1239,7 +1239,7 @@ async function main() {
     { id: 'downtown', name: 'Downtown Lafayette', x: spawn.x, z: spawn.z },
     { id: 'reservoir', name: 'Lafayette Reservoir', x: r1(heliSpot.x), z: r1(heliSpot.z) },
     { id: 'bart', name: 'Lafayette Station', x: bart.x, z: bart.z },
-    { id: 'overlook', name: 'Hillside overlook', x: memorial.x, z: memorial.z },
+    { id: 'overlook', name: 'The Crosses', x: memorial.x, z: memorial.z },
   ]
   if (collectibles[0]) places.push({ id: 'rim', name: 'Reservoir rim', x: collectibles[0].x, z: collectibles[0].z })
 

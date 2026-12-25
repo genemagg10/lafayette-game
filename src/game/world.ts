@@ -4,13 +4,15 @@ import { uniform } from 'three/tsl'
 import { WaterMesh } from 'three/addons/objects/WaterMesh.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Blockers, MeshBuilder, drapePath, pointInPoly, tint } from './geom.ts'
-import { Heightfield, F_ROAD, F_WATER } from './height.ts'
-import { badgeTexture, facadeMaterial, foliageMaterial, glassMaterial, waterMaterial, pavingMaterial, hillDry, makeSignTexture, pillTexture, poiAccent, roadMaterial, roadPaintMaterial, flatworkMaterial, streetMaterial, streetNameTexture, structureMaterial, townLeafMaterial, type Textures } from './materials.ts'
+import { Heightfield, F_WATER } from './height.ts'
+import { badgeTexture, facadeMaterial, foliageMaterial, glassMaterial, waterMaterial, pavingMaterial, hillDry, pillTexture, poiAccent, roadMaterial, roadPaintMaterial, flatworkMaterial, streetMaterial, streetNameTexture, structureMaterial, townLeafMaterial, type Textures } from './materials.ts'
 import { dressTown } from './dress.ts'
 import { dressFacade, runsOf, type Front } from './facades.ts'
 import { SignBoard } from './signs.ts'
 import { Terrain } from './terrain.ts'
-import { addClassroomRows, dressDistricts, footprintSize, schoolDress } from './districts.ts'
+import { CROSSES_YEAR, raiseCrosses } from './crosses.ts'
+import { dressDistricts } from './districts.ts'
+import { raiseHall, type HallRow, type Roads } from './halls.ts'
 import { Bart } from './bart.ts'
 import { spanVisible } from './eras.ts'
 import { Fixtures, type FixturesFile } from './fixtures.ts'
@@ -24,7 +26,8 @@ import type { Forest } from './forest.ts'
 import { Cover, type GroundCover } from './ground.ts'
 import { TENANTS, lookFor, type Look } from './blocks.ts'
 import { Shops, coverOf, raiseShop, type ShopRow } from './shops.ts'
-import { SKINS, makeSkins, type SkinName } from './kit.ts'
+import { partOf } from './whereabouts.ts'
+import { SKINS, makeSkins, type SkinName, type Skins } from './kit.ts'
 import { landmarkAt, looseLandmarks } from './landmarks.ts'
 import { Pavement, type Edging, type PavingMaterials } from './pavement.ts'
 import { layPaint, symbolSheet } from './paint.ts'
@@ -72,6 +75,9 @@ interface Seg {
   name: string
   cls: string
 }
+
+/** A name without its case, marks and legal tail, so that two spellings of it meet. */
+const plain = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 11)
 
 /** A dozen thin stalks leaning out of one root. */
 function reedClump(): THREE.BufferGeometry {
@@ -128,7 +134,6 @@ export class World {
   private readonly streetFade = uniform(0)
   private baseUrl = ''
   private readonly segGrid = new Map<string, Seg[]>()
-  private readonly signs: THREE.Object3D[] = []
   private readonly shops: { x: number; z: number; wall: number }[] = []
   private readonly postsFile: PostsFile
   private posts: Posts | null = null
@@ -154,6 +159,9 @@ export class World {
   readonly homes: Homes
   /** Downtown, as measured. */
   private readonly blocks: Shops
+  private readonly halls: HallRow[]
+  /** Names that hang on a building outside downtown, and need no label floating over them. */
+  private readonly signed: Set<string>
   /** Metres around the camera where houses have their doors, trim and planting. */
   private yardReach = 220
   private readonly reedGeo = reedClump()
@@ -187,7 +195,7 @@ export class World {
   /** The tile under construction. */
   private site: { key: string; work: Work } | null = null
 
-  constructor(scene: THREE.Scene, meta: Meta, height: Heightfield, roads: Road[], tileset: TileSet, homes: HomeRow[], shops: ShopRow[], posts: PostsFile, textures: Textures, baseUrl: string) {
+  constructor(scene: THREE.Scene, meta: Meta, height: Heightfield, roads: Road[], tileset: TileSet, homes: HomeRow[], shops: ShopRow[], halls: HallRow[], posts: PostsFile, textures: Textures, baseUrl: string) {
     this.meta = meta
     this.postsFile = posts
     this.height = height
@@ -261,6 +269,8 @@ export class World {
     this.bushMat = townLeafMaterial()
     this.reedMat = foliageMaterial(0x6a8f45, 0.9, 0.85)
     this.blocks = new Shops(shops)
+    this.halls = halls
+    this.signed = new Set(halls.flatMap((row) => row.signs ?? []).map(plain))
     this.homes = new Homes(homes.filter(([x, z]) => !onTank(x, z)), height, (x, z, max) => this.nearestRoad(x, z, max), (x, z) => this.pavement.asphalt(x, z) !== null, (x, z) => this.onTrail(x, z), this.finished)
 
   }
@@ -275,7 +285,9 @@ export class World {
     this.root.add(this.buildWater(water))
     yield
     yield* this.addPosts(this.postsFile)
-    this.addMemorial()
+    const crosses = raiseCrosses(this.height)
+    this.root.add(crosses)
+    this.tagSpan(crosses, CROSSES_YEAR, null)
   }
 
   /** Highway 24 and BART, on their bridges. */
@@ -889,6 +901,8 @@ export class World {
     if (best < 180 * 180) return name
     const road = this.roadName(x, z)
     if (road) return road
+    const part = partOf(x, z)
+    if (part) return part
     if (this.height.sample(x, z) > this.waterLevel + 40) return 'The hills'
     return 'Lafayette'
   }
@@ -1089,9 +1103,6 @@ export class World {
         item.sprite.scale.set(s, s, 1)
       }
     }
-    for (const sign of this.signs) {
-      sign.rotation.y = Math.atan2(camera.position.x - sign.position.x, camera.position.z - sign.position.z)
-    }
     this.posts?.tick(time)
   }
 
@@ -1232,49 +1243,6 @@ export class World {
     this.tagSpan(posts.root, SIGNAL_YEAR, null)
   }
 
-  private addMemorial(): void {
-    const m = this.meta.memorial
-    const count = 64
-    const upright = new THREE.BoxGeometry(0.1, 1.15, 0.05)
-    upright.translate(0, 0.7, 0)
-    const arm = new THREE.BoxGeometry(0.58, 0.08, 0.05)
-    arm.translate(0, 0.95, 0)
-    const mat = new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.7 })
-    const a = new Instances(upright, mat, count)
-    const b = new Instances(arm, mat, count)
-    const dummy = new THREE.Object3D()
-    const along = new THREE.Vector2(0.964, -0.264)
-    const north = new THREE.Vector2(-0.264, -0.964)
-    const curb = new THREE.Vector2(m.x, -746)
-    let n = 0
-    for (let row = 0; row < 8 && n < count; row++) {
-      for (let col = -4; col < 4 && n < count; col++) {
-        const x = curb.x + along.x * col * 6.5 + north.x * (6 + row * 7.2)
-        const z = curb.y + along.y * col * 6.5 + north.y * (6 + row * 7.2)
-        if (this.height.flag(x, z) & (F_ROAD | F_WATER)) continue
-        const y = this.height.sample(x, z)
-        dummy.position.set(x, y, z)
-        dummy.rotation.set(0, hash01(n * 3) * 0.4, 0)
-        dummy.scale.set(1, 0.8 + hash01(n * 5) * 0.45, 1)
-        dummy.updateMatrix()
-        a.setMatrixAt(n, dummy.matrix)
-        b.setMatrixAt(n, dummy.matrix)
-        n++
-      }
-    }
-    a.shown = n
-    b.shown = n
-    this.root.add(a, b)
-    const tex = makeSignTexture('Remember')
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 0.85), new THREE.MeshBasicMaterial({ map: tex, transparent: true }))
-    const sx = curb.x + north.x * 4
-    const sz = curb.y + north.y * 4
-    sign.position.set(sx, this.height.sample(sx, sz) + 1.7, sz)
-    sign.lookAt(sx, sign.position.y, sz + 8)
-    this.root.add(sign)
-    this.signs.push(sign)
-  }
-
   private *buildVectorTile(key: string, data: VectorTile): Work {
     const [tx, tz] = key.split(',').map(Number)
     const group = new THREE.Group()
@@ -1365,13 +1333,7 @@ export class World {
       }
       const measured = later ? undefined : this.blocks.find(sx, sz)
       const look = lookFor(sx, sz, (sx * 10 + sz) | 0, measured && coverOf(measured))
-      const dress = schoolDress(name, sx, sz, footprintSize(poly), height)
-      if (dress?.rows) {
-        addClassroomRows(paper, later ? bartRoofs : roofs, poly, (x, z) => this.height.sample(x, z))
-        this.blockers.add(key, poly, this.roofOf(poly, dress.height), null)
-        continue
-      }
-      if (look && measured && !dress) {
+      if (look && measured) {
         const { fronts: lay, top } = raiseShop(site, measured, look, facing, (poly[0] * 10 + poly[1] * 3) | 0, (x, z) => this.nearestRoad(x, z, 40))
         for (const front of lay) {
           fronts.push(front)
@@ -1384,19 +1346,14 @@ export class World {
       // The scan has every downtown building there was in 2018. Anything since is one storey until it is measured.
       let builtHeight = look ? 4.6 : height
       if (later) builtHeight = Math.min(16, Math.max(builtHeight, height))
-      let wallPaint = look ? look.wall : wallHex
-      let roofPaint = look ? 0xaaa59b : roofHex
-      if (dress) {
-        builtHeight = dress.height
-        wallPaint = dress.wall
-        roofPaint = dress.roof
-      }
-      // Outside downtown, houses come from homes.json, which knows far more of them than the tile does.
-      if (!inDowntown(sx, sz) && !later && !dress) continue
+      // Outside downtown, houses come from homes.json and everything else from halls.json.
+      if (!inDowntown(sx, sz) && !later) continue
+      const wallPaint = look ? look.wall : wallHex
+      const roofPaint = look ? 0xaaa59b : roofHex
       this.blockers.add(key, poly, this.roofOf(poly, builtHeight), later ? 1973 : null)
       const shop = kind === 'c' || kind === 's' || (name.length > 2 && height > 4)
-      let target = dress ? paper : look ? skins[look.skin] : later ? (rich ? (shop ? bartShops : bartWalls) : bartPaper) : rich ? (shop ? shops : walls) : paper
-      if (look && later && !dress) target = bartPaper
+      let target = look ? skins[look.skin] : later ? (rich ? (shop ? bartShops : bartWalls) : bartPaper) : rich ? (shop ? shops : walls) : paper
+      if (look && later) target = bartPaper
       let maxY = -Infinity
       for (let i = 0; i < n; i++) maxY = Math.max(maxY, ground(poly[i * 2], poly[i * 2 + 1]))
       const yTop = maxY + builtHeight + (rich ? 0.42 : 0)
@@ -1413,6 +1370,17 @@ export class World {
     }
     const side = this.tileset.tileMeters
     const [left, near] = [this.tileset.originX + tx * side, this.tileset.originZ + tz * side]
+    const lanes: Roads = {
+      any: (x, z, max) => this.nearestRoad(x, z, max),
+      street: (x, z, max = 72) => this.closestRoad(x, z, max, 4, (seg) => /^(primary|secondary|tertiary|residential|unclassified)$/.test(seg.cls)),
+    }
+    // The station's car park got its panels long after the trains came.
+    const recent: Site = { ...site, skins: Object.fromEntries(SKINS.map((name) => [name, bartPaper])) as Skins }
+    for (const row of this.halls) {
+      if (row.x < left || row.x >= left + side || row.z < near || row.z >= near + side) continue
+      raiseHall(row.look === 'solar' ? recent : site, row, facing, lanes)
+      yield
+    }
     for (const place of looseLandmarks(left, near, left + side, near + side)) {
       place.build(site)
       yield
@@ -1704,9 +1672,10 @@ export class World {
       if (poi.k === 'place') {
         const label = this.addLabel(group, poi.n, poi.x, poi.z, 'place')
         if (nearStation) this.tagSpan(label, 1973, null)
+        else if (/crosses/i.test(poi.n)) this.tagSpan(label, CROSSES_YEAR, null)
         continue
       }
-      if (!rich) continue
+      if (!rich || this.signed.has(plain(poi.n))) continue
       if (seen.size > 36) continue
       const accent = poiAccent(poi.k)
       const landmark = /station|park|civic|worship|townhall|library/.test(poi.k) || poi.n.length > 18

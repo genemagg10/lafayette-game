@@ -1032,25 +1032,3 @@ export function badgeTexture(accent: string, landmark = false): CanvasTexture {
   badgeCache.set(key, tex)
   return tex
 }
-
-export function makeSignTexture(title: string): CanvasTexture {
-  const canvas = document.createElement('canvas')
-  canvas.width = 512
-  canvas.height = 128
-  const g = canvas.getContext('2d')
-  if (!g) throw new Error('Canvas unavailable')
-  g.fillStyle = '#f7f1e4'
-  g.fillRect(0, 0, 512, 128)
-  g.strokeStyle = '#2f5d34'
-  g.lineWidth = 10
-  g.strokeRect(8, 8, 496, 112)
-  g.fillStyle = '#1c2430'
-  g.font = `700 52px ${UI_FONT}`
-  g.textAlign = 'center'
-  g.textBaseline = 'middle'
-  const text = title.length > 26 ? title.slice(0, 24) + '…' : title
-  g.fillText(text, 256, 68)
-  const tex = new CanvasTexture(canvas)
-  tex.colorSpace = SRGBColorSpace
-  return tex
-}
