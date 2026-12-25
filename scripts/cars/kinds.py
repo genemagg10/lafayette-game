@@ -608,8 +608,10 @@ KINDS['bus'] = dict(
     mirror=(1.20, 6.02, 2.22), mirror_size=(0.24, 0.42, 0.13), mirror_paint='gloss', plate_rear=0.70, wipers=((-0.95, -0.05), (0.05, 0.95)), roof_lift=0.0,
     extras=[
         door(4.42, 5.52, 0.40, 2.42, 1.272), door(-1.18, 0.08, 0.40, 2.42, 1.272), rack, lambda b: p.arms(b.s),
-        words('LAFAYETTE BART', (0.68, 5.875, 2.622), (-1, 0, 0), (0, 0, 1), 0.112, 'sign'),
+        words('6 LAFAYETTE BART', (0.80, 5.875, 2.622), (-1, 0, 0), (0, 0, 1), 0.112, 'sign'), words('6 MORAGA', (0.55, 5.875, 2.606), (-1, 0, 0), (0, 0, 1), 0.150, 'sign2'),
         words('COUNTY CONNECTION', (1.279, -4.75, 2.74), (0, 1, 0), (0, 0, 1), 0.13, 'green'), words('COUNTY CONNECTION', (-1.279, -1.90, 2.74), (0, -1, 0), (0, 0, 1), 0.13, 'green'),
+        # Boxes over the front wheels, which stand higher than the floor.
+        bolt((0.66, 2.70, 0.50), (1.25, 4.00, 1.04), 'cloth', 0.05, True),
         bolt((-0.85, -4.9, 2.90), (0.85, -2.9, 3.16), 'whitepaint', 0.07), bolt((-0.70, 1.2, 2.90), (0.70, 2.6, 3.12), 'whitepaint', 0.07),
     ],
     room=dict(dash=5.35, floor=0.55, stern=-5.6, top=1.12, wide=1.10, front=[], triangles=500, screen=False, column=1.1,

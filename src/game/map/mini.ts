@@ -1,7 +1,7 @@
 import { UI_FONT } from '../pieces.ts'
 import { aim, project, type Chart, type View } from './chart.ts'
 import { INKS } from './colors.ts'
-import { arrow, dot, line, mark, pin } from './marks.ts'
+import { arrow, board, dot, line, mark, pin } from './marks.ts'
 import type { Spot } from './spots.ts'
 
 /** What both maps draw on top of the town. */
@@ -18,6 +18,10 @@ export interface Scene {
   spots: Spot[]
   /** The player's own bike, car and helicopter, wherever they were left. */
   rides: { icon: string; x: number; z: number }[]
+  /** The buses out on their route, without the one the player is on. */
+  buses: { x: number; z: number }[]
+  /** Whether the player is on foot, or on the bus, and may want to know about stops. */
+  afoot: boolean
   year: number
 }
 
@@ -101,7 +105,7 @@ export class Mini {
     this.chart.paint(this.patch.getContext('2d')!, this.seen, { year, small: true })
   }
 
-  private marks(view: View, { spots, rides, goal }: Scene, r: number): void {
+  private marks(view: View, { spots, rides, buses, afoot, goal }: Scene, r: number): void {
     const { g } = this
     const { ratio } = view
     const c = r / ratio
@@ -110,15 +114,21 @@ export class Mini {
       return [px / ratio, py / ratio, Math.hypot(px - r, py - r) / ratio]
     }
     for (const spot of spots) {
-      if (spot.kind !== 'do' && spot.kind !== 'find') continue
+      const stop = afoot && spot.icon === 'bus-front'
+      if (spot.kind !== 'do' && spot.kind !== 'find' && !stop) continue
       const [x, y, far] = at(spot.x, spot.z)
       if (spot.key === goal?.key || far > c + 10) continue
       if (spot.kind === 'do') mark(g, spot, x, y, 18)
+      else if (stop) mark(g, spot, x, y, 14)
       else dot(g, spot, x, y)
     }
     for (const { icon, x, z } of rides) {
       const [px, py, far] = at(x, z)
       if (far < c + 8 && Math.hypot(px - c, py - c * (1 + this.low)) > 13) mark(g, { kind: 'go', icon }, px, py, 15)
+    }
+    for (const { x, z } of buses) {
+      const [px, py, far] = at(x, z)
+      if (far < c + 8) board(g, px, py, 14)
     }
     if (!goal) return
     // Where you are headed never leaves the map: past the rim, its badge waits there.

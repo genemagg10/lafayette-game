@@ -15,7 +15,7 @@ import { Names } from './names.ts'
 import { Plan, type Box } from './plan.ts'
 import { Plots } from './plots.ts'
 import { Sheet, type SheetHost } from './sheet.ts'
-import { activities, landmarks, places, type Landmark, type Spot } from './spots.ts'
+import { activities, landmarks, places, stops, type Landmark, type Spot, type Stop } from './spots.ts'
 
 /** What the maps ask of the game. */
 export interface MapHost extends Omit<SheetHost, 'scene' | 'streets' | 'walked' | 'trip'> {
@@ -26,6 +26,8 @@ export interface MapHost extends Omit<SheetHost, 'scene' | 'streets' | 'walked' 
   /** A way to go that has no goal, such as a race course. */
   course(): number[] | null
   landmarks(): Landmark[]
+  /** Where the bus stops, in the years it runs. */
+  stops(): Stop[]
   /** Metres to show from the middle of the small map to its rim. */
   reach(): number
   /** A corner is coming up. */
@@ -149,13 +151,13 @@ export class TownMap {
       this.redraw()
     }
     const { year } = this.host.scene()
-    const [found, fun] = [this.host.landmarks(), this.host.activities()]
-    const known = `${year} ${found.map((one) => (one.found ? 1 : 0)).join('')} ${fun.map((one) => one.stars).join('')}`
+    const [found, fun, line] = [this.host.landmarks(), this.host.activities(), this.host.stops()]
+    const known = `${year} ${line.length} ${found.map((one) => (one.found ? 1 : 0)).join('')} ${fun.map((one) => one.stars).join('')}`
     if (known === this.known) return
     this.known = known
     // The shops of today were not there in 1955.
     const now = year > 2000
-    this.spots = [...activities(fun), ...landmarks(found), ...(now ? this.fixed : [])]
+    this.spots = [...activities(fun), ...landmarks(found), ...stops(line), ...(now ? this.fixed : [])]
     this.sheet.spots = this.spots
     this.finder.fill([...this.spots, ...this.names.streets])
     this.sheet.refresh()

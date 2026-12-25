@@ -21,6 +21,8 @@ street tiles or to the lamps.
 | Where each pole stands | the scan where it hit one, or a street lamp on the line; about every 43 m in between |
 | The line from Moraga over the hills, 115,000 volts | towers from OpenStreetMap, heights from the scan |
 | Bus stops, their names, and about 100 hydrants | OpenStreetMap |
+| Where bus 6 stops, and in what order | OpenStreetMap, and County Connection's [route map](https://countyconnection.com/wp-content/uploads/maps/6.pdf) |
+| The streets it takes between the Boulevard and BART | read off the one-way busway: up Happy Valley Road, back down Oak Hill Road |
 | The other 400 or so hydrants | spaced as the fire code asks, at corners where there is one |
 | Docks and walkways at the reservoir | OpenStreetMap |
 | Which boats are out | made up; rowboats at the north dock and pedal boats at the south one, as in the aerials |
@@ -33,5 +35,9 @@ Apple.
 
 ## The code
 
+`bus.py` lays the line that a bus's front axle follows. It takes the lanes from `roads.json`, bends in to the curb at each
+stop, pulls a bus of 12 metres along it, and moves the line over wherever the tail would cut a curb or swing across the
+middle of the road. It prints how far each door ends up from its sign.
+
 `src/game/wires.ts` stands the poles and hangs the wires, `fixtures.ts` has hydrants, bus stops, tanks and huts,
-`shore.ts` the docks, the boats and the tower. A `Deck` in `shore.ts` is a floor somebody can stand on.
+`shore.ts` the docks, the boats and the tower, `buses.ts` drives the buses and `passenger.ts` is the seat. A `Deck` in `shore.ts` is a floor somebody can stand on.

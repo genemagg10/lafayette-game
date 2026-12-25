@@ -13,6 +13,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from bus import bus  # noqa: E402
 from shore import shore  # noqa: E402
 from street import hydrants, stops  # noqa: E402
 from town import DEEP, NORTH, PUBLIC, WEST, WIDE, Ground  # noqa: E402
@@ -31,11 +32,13 @@ def main(things, scan):
     for lamp in posts["lamps"]:
         if lamp[3] != 1:
             lamp[3] = 2 if tuple(lamp[:2]) in hung else 0
+    called = stops(things)
     out = {
         "lines": lines,
         "grid": towers(things),
         "hydrants": hydrants(things),
-        "stops": stops(things),
+        "stops": called,
+        "bus": bus(called),
         "shore": shore(things, lambda x, z: WATER - float(ground.at(x, z))),
     }
     dense = lambda data: json.dumps(data, separators=(",", ":"), ensure_ascii=False)

@@ -42,15 +42,16 @@ def hydrants(things):
 
 
 def stops(things):
-    """x, z, the way the sign faces the road, 1 for a shelter, 2 for a bench, 0 for a sign alone, and the name."""
-    lines = [r for r in roads() if r["t"] in STREETS and not r["path"]]
+    """x, z, the way the sign faces the road, 1 for a shelter, 2 for a bench, 0 for a sign alone, and the name. Where the
+    survey saw no sidewalk, 4 more for a slab to wait on."""
+    lines = [r for r in roads() if (r["t"] in STREETS or r["n"] == "Bart Busway") and not r["path"]]
     dots = np.vstack([r["p"] for r in lines])
     tree = cKDTree(dots)
     out = []
     for t in things:
         if t["kind"] != "bus_stop" or not inside(t["x"], t["z"]):
             continue
-        x, z = step_off(t["x"], t["z"], 0.75)
+        x, z = t["x"], t["z"]
         # The middle of the street beside it, not of its closest corner.
         best = None
         for r in lines:
@@ -63,7 +64,14 @@ def stops(things):
             if best is None or far < best[0]:
                 best = (far, q[k])
         px, pz = best[1]
+        # The sign stands at the curb, wherever along the walk somebody put it on the map.
+        for r in np.arange(0, 9, 0.2):
+            u, v = x + (px - x) / best[0] * r, z + (pz - z) / best[0] * r
+            if off_street(u, v) < 0.9:
+                x, z = u, v
+                break
+        x, z = step_off(x, z, 0.75)
         face = round(math.degrees(math.atan2(px - x, z - pz))) % 360
         kind = 1 if "BART" in t["name"] or "Mount Diablo" in t["name"].split("&")[0] else 2 if tree.query((x, z))[0] < 40 and len(out) % 3 == 0 else 0
-        out.append([round(float(x), 1), round(float(z), 1), face, kind, t["name"]])
+        out.append([round(float(x), 1), round(float(z), 1), face, kind + (4 if off_street(x, z) < 0.4 else 0), t["name"]])
     return out

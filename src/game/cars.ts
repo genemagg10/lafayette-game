@@ -52,6 +52,8 @@ export interface CarState {
   empty?: boolean
   /** How far off it is drawn, for one that is seen from farther away than the rest. */
   reach?: number
+  /** Which of the two places on its sign a bus is headed for. */
+  board?: 0 | 1
 }
 
 const loader = new GLTFLoader()
@@ -247,6 +249,12 @@ export class Fleet {
     this.reach = REACH[tier]
   }
 
+  /** Metres from the middle of a car to its bumper and to its door. A middling one until its model is here. */
+  half(kind: CarKind): [number, number] {
+    const model = this.models.get(kind)
+    return model ? [model.long / 2, model.wide / 2] : [2.3, 0.92]
+  }
+
   /** How far away a car is still drawn. */
   get range(): number {
     return this.reach.range
@@ -348,7 +356,8 @@ export class Fleet {
     const batch = this.batches.get(key)
     if (!batch || batch.n >= batch.mesh.capacity) return false
     batch.mesh.setMatrixAt(batch.n, matrix)
-    batch.paint?.setXYZW(batch.n, paint.r, paint.g, paint.b, car.v === undefined && !car.brake ? -1 : car.brake)
+    const lamp = car.v === undefined && !car.brake ? -1 : car.brake
+    batch.paint?.setXYZW(batch.n, paint.r, paint.g, paint.b, car.kind === 'bus' && key !== 'driver' ? lamp + 2 + (car.board ?? 0) * 2 : lamp)
     batch.n += 1
     return true
   }

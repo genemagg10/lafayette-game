@@ -287,6 +287,21 @@ export class AudioBus {
     this.burst(0.07, 'lowpass', 700, 0.1)
   }
 
+  /** A bus letting its air out as it kneels to the curb, or shutting up to go. */
+  doors(open: boolean, distance: number): void {
+    this.ensure()
+    const k = 1 / (1 + (distance / 14) ** 2)
+    this.burst(open ? 0.75 : 0.32, 'highpass', open ? 2300 : 3100, 0.13 * k)
+    window.setTimeout(() => this.burst(0.09, 'lowpass', 520, 0.16 * k), open ? 420 : 160)
+  }
+
+  /** The bell a passenger rings. */
+  stopBell(): void {
+    this.ensure()
+    this.tone(988, 0.9, 'sine', 0.16)
+    this.tone(1976, 0.4, 'sine', 0.05)
+  }
+
   /** A locked car saying hello, or goodbye. */
   chirpChirp(): void {
     this.ensure()

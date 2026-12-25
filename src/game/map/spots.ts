@@ -10,6 +10,10 @@ export interface Spot extends Place {
   done?: boolean
   /** A sentence to go with the name. */
   line?: string
+  /** What it is, where the kind says too little. */
+  word?: string
+  /** What else somebody might type to find it. */
+  also?: string
 }
 
 export interface Landmark {
@@ -19,6 +23,15 @@ export interface Landmark {
   z: number
   found: boolean
   line?: string
+}
+
+/** A bus stop, on its own side of the road. */
+export interface Stop {
+  name: string
+  /** Where the buses that stop here are headed. */
+  bound: string
+  x: number
+  z: number
 }
 
 /** Icon, how early the name shows, and a name that fits on a map. The rest is worked out from the name. */
@@ -104,6 +117,10 @@ export function landmarks(list: Landmark[]): Spot[] {
 
 export function activities(list: FunMark[]): Spot[] {
   return list.map(({ id, name, x, z, kind, stars }) => ({ key: `do ${id}`, kind: 'do', icon: ACTIVITIES[id] ?? RIDES[kind], rank: 2, name, x, z, done: stars === 3 }))
+}
+
+export function stops(list: Stop[]): Spot[] {
+  return list.map(({ name, bound, x, z }, k) => ({ key: `stop ${k}`, kind: 'go', icon: 'bus-front', rank: 4, name, x, z, word: `Bus 6 to ${bound}`, also: 'bus stop 6 county connection' }))
 }
 
 export function places(list: Place[]): Spot[] {
