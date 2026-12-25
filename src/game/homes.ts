@@ -83,7 +83,7 @@ const PITCH = 0.36
 const EAVE = 0.6
 const RAKE = 0.4
 /** Side of a square of town whose walls and roofs are drawn together. */
-const DISTRICT = 1100
+const DISTRICT = 1600
 /** Side of a square whose doors, trim and planting are built and dropped together. */
 const YARD = 128
 
@@ -129,7 +129,7 @@ function roofShape(inset: number): BufferGeometry {
 
 const gableRoof = roofShape(0)
 /** A hip end slopes like the sides, so how far it runs in depends on how long the roof is. */
-const HIPS = [0.2, 0.29, 0.38, 0.49]
+const HIPS = [0.22, 0.33, 0.47]
 const hipRoofs = HIPS.map(roofShape)
 /** The wall that closes a gable at both ends. */
 const gableEnds = solid([[0.5, 0, 0.5], [0.5, 0, -0.5], [0.5, 1, 0], [-0.5, 0, -0.5], [-0.5, 0, 0.5], [-0.5, 1, 0]])

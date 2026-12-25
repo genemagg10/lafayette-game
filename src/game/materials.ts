@@ -545,12 +545,18 @@ const wallMetres = () => vec2(positionWorld.x.mul(normalWorldGeometry.z).sub(pos
 /** Fine lines are only drawn where a pixel can hold them. */
 const closeUp = (metres: number) => smoothstep(float(metres * 0.45), float(metres), positionView.length()).oneMinus()
 
+/**
+ * Light off the lawn and the drive. The reflection probe holds only sky, so a wall turned away
+ * from the sun would come out sky blue without it.
+ */
+const lawnBounce = () => mix(vec3(1.36, 1.06, 0.72), vec3(1, 1, 1), smoothstep(float(-0.05), float(0.3), normalWorldGeometry.dot(sunDirShade)))
+
 /** House wall, trowelled. The copy's tint is the paint. */
 export function stuccoMaterial(): MeshStandardNodeMaterial {
   const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0 })
   const at = wallMetres()
   const stain = noiseAt(vec2(at.x.mul(0.21), at.y.mul(0.05))).g
-  material.colorNode = grain('plaster', at.mul(0.34), 0.7).mul(stain.mul(0.2).add(0.88)) as never
+  material.colorNode = grain('plaster', at.mul(0.34), 0.7).mul(stain.mul(0.2).add(0.88)).mul(lawnBounce()) as never
   return material
 }
 
@@ -561,7 +567,7 @@ export function sidingMaterial(): MeshStandardNodeMaterial {
   const lap = fract(at.y.div(0.18))
   const shadow = smoothstep(0.8, 0.96, lap).mul(0.42).add(lap.mul(0.07)).mul(closeUp(70))
   const stain = noiseAt(vec2(at.x.mul(0.17), at.y.mul(0.06))).g
-  material.colorNode = vec3(1, 1, 1).mul(shadow.oneMinus()).mul(stain.mul(0.16).add(0.9)) as never
+  material.colorNode = lawnBounce().mul(shadow.oneMinus()).mul(stain.mul(0.16).add(0.9)) as never
   return material
 }
 
