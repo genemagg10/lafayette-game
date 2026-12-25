@@ -84,7 +84,7 @@ Heightmap in, OSM roads in, then the player builds. Realism is cartographic, not
 - Afternoon sun is lerped toward a staged 38° / 225° pose. The real Lafayette sun is the point.
 - The sky shader paints a gradient. Perez coefficients are computed and then unused.
 - Dusk does not match a Lafayette backyard: the photo is a deep blue zenith, peach horizon, black oak lace, geese.
-- Plaza dressing is a lawn and two posts. The real Plaza has cedar colonnades, the grist-mill wheel, and the Lafayette statue. City sources do not document a fountain; adding one would fail the local test.
+- Plaza dressing is a lawn and two posts. The real Plaza has cedar colonnades, the grist-mill wheel, and the Lafayette statue. (Since built to its measured plan: `src/game/plaza.ts`.) City sources do not document a fountain; adding one would fail the local test.
 - Park Theatre marquee reads “PARK” on a blank board. The library is a tinted extrusion. Town Hall Theatre on Moraga is easy to miss.
 - Traffic is sparse. Pedestrians are capsules. Birds are boxes. No dusk geese.
 - Audio is wind, footsteps, a horn, a few chirps. The boulevard, the freeway, and the Res do not sound different.

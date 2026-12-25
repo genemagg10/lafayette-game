@@ -2,6 +2,7 @@ import { BufferAttribute, BufferGeometry, Mesh, type Group, type Material } from
 import { Floor } from './floor.ts'
 import type { Heightfield } from './height.ts'
 import type { PaintFile } from './paint.ts'
+import { area, type Ring } from './paving.ts'
 import type { Work } from './slices.ts'
 import { unpack } from './unpack.ts'
 
@@ -107,6 +108,45 @@ export class Pavement {
     const tile = i < 0 || i > 63 ? null : (this.tiles.get(j * 64 + i) ?? null)
     if (tile) this.last = tile
     return tile
+  }
+
+  /**
+   * Medians, and the beds of parking lots: what lies inside a curb with no sidewalk. One that runs on
+   * into the next tile is cut at the seam.
+   */
+  islands(i: number, j: number): Ring[] {
+    const tile = this.tiles.get(j * 64 + i)
+    if (!tile) return []
+    const found: Ring[] = []
+    const keep = (points: number[]) => {
+      if (points.length < 3 || points.some((k) => tile.flags[k] >> 5)) return
+      // Driveways may cross it, but a patch with hardly any curb is only a gap in the asphalt.
+      if (points.filter((k) => tile.flags[k] & F_CURB).length < points.length * 0.35) return
+      const ring = points.map((k): [number, number] => [tile.x[k], tile.z[k]])
+      // The rim runs with the pavement on its left, so round an island it goes the other way.
+      if (area(ring) < -1.5) found.push(ring)
+    }
+    const side = (k: number) => Math.min(tile.x[k] - tile.x0, tile.z[k] - tile.z0, tile.x0 + SIDE - tile.x[k], tile.z0 + SIDE - tile.z[k]) < 0.05
+    let start = 0
+    for (const n of tile.rings) {
+      const at = Array.from({ length: n }, (_, k) => start + k)
+      start += n
+      const cut = at.findIndex(side)
+      if (cut < 0) {
+        keep(at)
+        continue
+      }
+      let run: number[] = []
+      for (let k = 0; k <= n; k++) {
+        const point = at[(cut + k) % n]
+        run.push(point)
+        if (k === 0 || !side(point)) continue
+        const [a, b] = [run[0], point]
+        if (run.length > 3 && Math.hypot(tile.x[a] - tile.x[b], tile.z[a] - tile.z[b]) < 8) keep(run)
+        run = [point]
+      }
+    }
+    return found
   }
 
   /** Lay the asphalt of one tile, then its edges. */

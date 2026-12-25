@@ -118,6 +118,9 @@ byera = defaultdict(Counter)
 x0, z0 = GR['originX'] + 16, GR['originZ'] + 16
 x1, z1 = GR['originX'] + GR['sizeX'] - 16, GR['originZ'] + GR['sizeZ'] - 16
 used = 0
+# Downtown is built from the map's own tiles, which know its shops but few of the houses round its edges.
+shops = [Polygon(np.array(b['p']).reshape(-1, 2)).buffer(0) for b in B if b['src'] == 'tile']
+shops = STRtree([p for p in shops if downtown(p.centroid.x, p.centroid.y)])
 for k, b in enumerate(B):
     if b['src'] != 'ov':
         continue
@@ -130,7 +133,10 @@ for k, b in enumerate(B):
     c = P.centroid
     if b['name'] and 'visitor center' in b['name'].lower():
         continue
-    if downtown(c.x, c.y) or campus(c.x, c.y) or landmark(c.x, c.y) or math.hypot(c.x - bart['x'], c.y - bart['z']) < 90:
+    if downtown(c.x, c.y) and sum(shops.geometries[i].intersection(P).area for i in shops.query(P)) > P.area * 0.15:
+        drop['a shop'] += 1
+        continue
+    if campus(c.x, c.y) or landmark(c.x, c.y) or math.hypot(c.x - bart['x'], c.y - bart['z']) < 90:
         drop['built elsewhere'] += 1
         continue
     if not (x0 < c.x < x1 and z0 < c.y < z1):

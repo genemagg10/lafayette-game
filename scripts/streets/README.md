@@ -3,8 +3,8 @@
 What this folder is about: every patch of asphalt in Lafayette in the shape a public laser scan saw it, with
 its curbs, sidewalks and paint, the ground it lies on, Highway 24 with its bridges, and BART through the middle.
 
-The scripts that measure it are working notes, not tidied yet, so this describes the steps and the files.
-The game never runs them.
+The scripts that first measured it are working notes, not tidied yet, so this describes the steps and the files.
+Only step 9 has its scripts here. The game never runs them.
 
 ## Where it comes from
 
@@ -31,6 +31,10 @@ Nothing is taken from Google or Apple.
    and nothing pokes through the pavement of the freeway.
 7. **Lanes.** The middle of every through lane on the streets that have lines, so cars drive between them.
 8. **Trees and posts.** 2,346 trunks that stood on the new asphalt were moved to its edge and 368 were dropped.
+
+9. **Downtown again.** `medians.py` put the planted medians of Mt. Diablo Boulevard through downtown, where the
+   height of the road surface shows them, and `deck.py` took the parking deck on Golden Gate Way
+   out of the bare ground. Both change the files below in place and were run once.
 
 ## The files
 
