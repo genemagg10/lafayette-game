@@ -31,10 +31,10 @@ Nothing is taken from Google or Apple.
    and nothing pokes through the pavement of the freeway.
 7. **Lanes.** The middle of every through lane on the streets that have lines, so cars drive between them.
 8. **Trees and posts.** 2,346 trunks that stood on the new asphalt were moved to its edge and 368 were dropped.
-
 9. **Downtown again.** `medians.py` put the planted medians of Mt. Diablo Boulevard through downtown, where the
-   height of the road surface shows them, and `deck.py` took the parking deck on Golden Gate Way
-   out of the bare ground. Both change the files below in place and were run once.
+   height of the road surface shows them, `lanes.py` moved the traffic beside them into the painted lanes, and
+   `deck.py` took the parking deck on Golden Gate Way out of the bare ground. All three change the files below in
+   place and were run once, in that order.
 
 ## The files
 

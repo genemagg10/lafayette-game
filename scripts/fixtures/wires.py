@@ -218,5 +218,10 @@ def wires(scan, posts):
             piece.append(p)
         if len(piece) > 1:
             out.append(piece)
+    for piece in out:
+        # Nobody ends a line in the middle of a crossing.
+        for end in (0, -1):
+            if len(piece) > 2 and piece[end][3] != 2 and off_street(*piece[end][:2]) < -2:
+                piece.pop(end)
     hung = [(x, z) for piece in out for x, z, _, kind, _ in piece if kind == 2]
     return [[round(float(v), 1) for p in piece for v in p[:3]] for piece in out], hung

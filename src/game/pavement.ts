@@ -18,6 +18,8 @@ const CURB = 0.13
 /** A street rises towards its middle so rain runs off, this much a metre. */
 const CROWN = 0.02
 const CROWN_REACH = 3.6
+/** Where two tiles meet in the middle of a street, both look and lie as they do this far from its edge. */
+const JOINT = 2
 /** Width of the concrete pan along a curb. */
 const PAN = 0.42
 /** From the gutter to the back of the curb. */
@@ -432,8 +434,42 @@ export function open(buffer: ArrayBuffer, x0: number, z0: number) {
   return { x, z, rings, edge, curb, tone, flags, index, paint }
 }
 
+/**
+ * Mark what runs along the side of a tile as a seam, where the file does not say so itself, or a curb
+ * and a sidewalk would be laid straight across the street there. Gives back the points between two
+ * seams, which are in the middle of the pavement and not at its edge.
+ */
+function joints(x: Float32Array, z: Float32Array, rings: Uint16Array, flags: Uint8Array, x0: number, z0: number): Set<number> {
+  const inside = new Set<number>()
+  // Points are kept to two centimetres, so one on the side may lie a little inside it.
+  const sides = (k: number) => [x[k] - x0, x0 + SIDE - x[k], z[k] - z0, z0 + SIDE - z[k]].map((d) => d < 0.05)
+  let start = 0
+  for (const n of rings) {
+    let before = false
+    let first = false
+    let here = sides(start)
+    for (let k = 0; k < n; k++) {
+      const [a, b] = [start + k, start + ((k + 1) % n)]
+      const next = sides(b)
+      const along = here.some((on, s) => on && next[s])
+      if (along) {
+        flags[a] |= F_SEAM
+        flags[b] |= F_SEAM
+        if (before) inside.add(a)
+      }
+      if (k === 0) first = along
+      before = along
+      here = next
+    }
+    if (before && first) inside.add(start)
+    start += n
+  }
+  return inside
+}
+
 function read(buffer: ArrayBuffer, x0: number, z0: number, height: Heightfield): Tile {
   const { x, z, rings, edge, curb, tone, flags, index, paint } = open(buffer, x0, z0)
+  for (const k of joints(x, z, rings, flags, x0, z0)) edge[k] = JOINT * 20
   const n = x.length
   const y = new Float32Array(n)
   const sunk = new Float32Array(n)
