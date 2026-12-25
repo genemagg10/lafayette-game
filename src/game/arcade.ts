@@ -79,6 +79,7 @@ export class Rewards {
   private lastX = Number.NaN
   private lastZ = Number.NaN
   private nextMark = 100
+  private saving = false
 
   constructor() {
     try {
@@ -129,6 +130,25 @@ export class Rewards {
     this.gems += gems
     this.pop(text)
     this.save()
+  }
+
+  /** Put gems away without a word. Written down a moment later, however many come at once. */
+  add(gems: number): void {
+    this.gems += gems
+    if (this.saving) return
+    this.saving = true
+    window.setTimeout(() => {
+      this.saving = false
+      this.save()
+    }, 1500)
+  }
+
+  /** False when there are not enough. */
+  spend(gems: number): boolean {
+    if (this.gems < gems) return false
+    this.gems -= gems
+    this.save()
+    return true
   }
 
   badge(id: string): void {

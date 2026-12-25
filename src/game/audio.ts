@@ -237,6 +237,75 @@ export class AudioBus {
     }, 220)
   }
 
+  /** One step up a five-note scale for each thing in a row, so a run of them plays a tune. */
+  ding(step = 0): void {
+    this.ensure()
+    const scale = [0, 2, 4, 7, 9]
+    const n = Math.max(0, Math.min(14, step))
+    const note = 587 * 2 ** ((scale[n % 5] + 12 * Math.floor(n / 5)) / 12)
+    this.tone(note, 0.24, 'sine', 0.09)
+    this.tone(note * 2, 0.12, 'triangle', 0.025)
+  }
+
+  /** A burst of filtered noise that slides from one pitch to another. */
+  private hiss(dur: number, from: number, to: number, gain: number, type: BiquadFilterType = 'bandpass'): void {
+    this.ensure()
+    if (!this.ctx || !this.master) return
+    const t = this.ctx.currentTime
+    const len = Math.floor(this.ctx.sampleRate * dur)
+    const buffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate)
+    const data = buffer.getChannelData(0)
+    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 2
+    const src = this.ctx.createBufferSource()
+    src.buffer = buffer
+    const filter = this.ctx.createBiquadFilter()
+    filter.type = type
+    filter.frequency.setValueAtTime(from, t)
+    filter.frequency.exponentialRampToValueAtTime(to, t + dur)
+    const g = this.ctx.createGain()
+    g.gain.value = gain
+    src.connect(filter)
+    filter.connect(g)
+    g.connect(this.master)
+    src.start(t)
+  }
+
+  splash(amount = 1): void {
+    this.hiss(0.25 + 0.35 * amount, 1500, 380, 0.3 * amount)
+    this.tone(150, 0.14, 'sine', 0.08 * amount)
+  }
+
+  /** A float bobbing under for a moment. */
+  plip(): void {
+    this.ensure()
+    this.tone(720, 0.05, 'sine', 0.07)
+    window.setTimeout(() => this.tone(1080, 0.05, 'sine', 0.05), 45)
+  }
+
+  /** One tooth of a fishing reel. */
+  click(): void {
+    this.tone(2300, 0.018, 'square', 0.02)
+  }
+
+  /** A rolled newspaper landing. */
+  paper(): void {
+    this.hiss(0.09, 900, 300, 0.4, 'lowpass')
+    this.tone(120, 0.07, 'sine', 0.09)
+  }
+
+  /** A ball on a goalpost. */
+  clank(): void {
+    this.ensure()
+    this.tone(830, 0.4, 'triangle', 0.09)
+    this.tone(1247, 0.3, 'sine', 0.05)
+  }
+
+  /** A small crowd that is very pleased. */
+  cheer(): void {
+    this.hiss(1.1, 700, 1500, 0.2)
+    this.chime()
+  }
+
   /** Rubber-stamp thump for a walking milestone. */
   thump(): void {
     this.ensure()

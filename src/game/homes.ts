@@ -264,6 +264,18 @@ export class Homes {
     return place(home, ...off(face, u, away))
   }
 
+  /** Front doors around a spot: the sill, and which way the door looks. */
+  doorsNear(x: number, z: number, reach: number): { x: number; y: number; z: number; nx: number; nz: number }[] {
+    return this.homes.flatMap((home) => {
+      if (Math.hypot(home.x - x, home.z - z) > reach) return []
+      const door = this.openings(home).find((hole) => hole.kind === 'door')
+      if (!door) return []
+      const [dx, dz] = this.spot(home, door.face, door.u, 0)
+      const [ox, oz] = this.spot(home, door.face, door.u, 1)
+      return [{ x: dx, y: home.y + door.y, z: dz, nx: ox - dx, nz: oz - dz }]
+    })
+  }
+
   private onFace(frame: Frame, home: Home, face: Face): Frame {
     const [x, z] = place(home, face.x, face.z)
     return frame.at(x, home.y, z, home.yaw + face.yaw)
