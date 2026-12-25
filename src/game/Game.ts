@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { F_BUILDING, F_WATER, Heightfield } from './height.ts'
 import type { HomeRow } from './homes.ts'
 import type { HallRow } from './halls.ts'
+import { Sights } from './sights.ts'
 import type { ShopRow } from './shops.ts'
 import { whereabouts } from './whereabouts.ts'
 import { unpack } from './unpack.ts'
@@ -148,6 +149,7 @@ export class Game {
   private milo!: Walker
   private juniper!: Walker
   private hover: KidId | null = null
+  private readonly sights = new Sights()
   private waveUntil: Record<KidId, number> = { milo: 0, juniper: 0 }
   private kidId: KidId = loadKid()
   private titleTime = 0
@@ -391,7 +393,11 @@ export class Game {
       const lake = this.lakeCenter(water)
       this.traffic = new Traffic(this.scene, roads, this.world, lake, this.camera, base)
       this.traffic.setQuality(this.quality)
-      this.traffic.onHorn = (distance) => this.audio.passingHorn(distance)
+      this.traffic.onHorn = (distance) => {
+        this.audio.passingHorn(distance)
+        if (distance < 15) this.walker.manner.feel('wow', 0.9)
+      }
+      this.audio.onCheer = () => this.rejoice()
       this.traffic.onChirp = (distance) => {
         if (distance < 60) this.audio.chirpChirp()
       }
@@ -426,6 +432,8 @@ export class Game {
       this.deliveries = new Deliveries(this.scene, this.world, this.way, meta.pois)
       await rest()
       this.feats.on((feat) => {
+        if (feat.kind === 'smash' || feat.kind === 'pound') this.walker.manner.feel('wince', 0.32)
+        else if (feat.kind !== 'return') this.walker.manner.feel('glad', 2.2)
         if (feat.kind === 'drift') {
           this.rewards.grant(feat.amount, `${['', 'Drift', 'Nice drift', 'Super drift'][feat.amount]} +${feat.amount}`)
           this.rewards.badge('explorer-drift')
@@ -973,8 +981,10 @@ export class Game {
       this.greet(this.discover.update(pos.x, pos.z))
       this.collect.update(dt, pos.x, pos.y, pos.z, (note, done) => {
         this.audio.found()
+        this.rejoice()
         this.hud.toast(done ? `${note} That’s every keepsake.` : note)
       })
+      this.lookAbout(dt, pos)
       this.mixAudio(pos)
       this.present(pos)
       this.maybeAdapt(dt)
@@ -1468,12 +1478,34 @@ export class Game {
     this.traffic.honk(pos.x, pos.z)
   }
 
+  /** Both arms in the air for something won or found. */
+  private rejoice(): void {
+    const { manner } = this.walker
+    manner.away()
+    manner.feel('glad', 2.6)
+    manner.do('hooray')
+  }
+
+  /** What the kid you are playing turns to look at. */
+  private lookAbout(dt: number, pos: { x: number; y: number; z: number; heading: number; speed: number }): void {
+    const { walker } = this
+    const first = this.cam.mode === 'first'
+    walker.watching = first
+    if (first || this.portals?.inside) return
+    this.sights.update(dt, walker.manner, { ...pos, busy: this.ride !== 'foot' || walker.flying || walker.swimming }, this.camera.position, (into) => {
+      this.collect.sights(pos.x, pos.z, into)
+      this.traffic.sights(pos.x, pos.z, into)
+    })
+  }
+
   private greet(arrived: { id: string; kind: 'place' | 'view'; name: string; line: string; history: string; people: { name: string; role: string; contribution: string; source: string }[]; approximate: boolean }[]): void {
     if (arrived.length === 0) return
     this.audio.chime()
     const place = arrived.find((spot) => spot.kind === 'place')
     const view = arrived.find((spot) => spot.kind === 'view')
     const keep = this.coarse ? 'Tap Keep this view.' : 'Press V to keep the view.'
+    const spot = this.discover.places.find((each) => each.id === place?.id)
+    if (spot) this.walker.manner.look({ at: { x: spot.x, y: this.world.height.sample(spot.x, spot.z), z: spot.z }, lift: 5 }, 2.6, 'wow')
     if (place) {
       const lines = this.eraId === 'fifties' ? this.linesFor(place.id) : undefined
       this.hud.showStory({
@@ -2078,7 +2110,8 @@ export class Game {
       const turn = Math.sin((now / 1000) * ((Math.PI * 2) / 8)) * ((3 * Math.PI) / 180)
       kid.group.rotateY(turn)
       kid.setChosen(id === this.kidId)
-      kid.preview(dt, now < this.waveUntil[id])
+      const [friend, theirs] = id === 'juniper' ? [this.milo, this.waveUntil.milo] : [this.juniper, this.waveUntil.juniper]
+      kid.preview(dt, now < this.waveUntil[id], friend, now < theirs)
     })
     castGlow.value = shown > 0 ? 1 : 0
     if (pause) document.body.dataset.cast = String(shown)
