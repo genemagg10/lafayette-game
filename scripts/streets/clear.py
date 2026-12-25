@@ -1,0 +1,238 @@
+"""Keeps the way clear: lanes on the asphalt, and trunks and poles out of lanes and trails.
+
+    pip install numpy opencv-python-headless
+    python3 scripts/streets/clear.py           # safe to run again after any change to streets or trees
+
+A lane that was measured, or guessed from the width of its street, can run over a curb where the street
+narrows. Each point of it moves sideways by as little as puts a car's width of asphalt around it. A trunk or
+a pole in the way of a car, or of a bike on a trail, steps to the nearest free ground. In `roads.json` only
+`l` changes, so the list of walked streets stays good.
+"""
+import gzip
+import json
+import re
+import struct
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+import town  # noqa: E402
+
+DATA = town.PUBLIC / "data"
+TREES = town.PUBLIC / "assets/forest/trees.lft"
+# From the middle of a lane to the curb, where there is room.
+CLEAR = 1.25
+# What a car and a bike need on each side, bumper and elbows included.
+CAR, BIKE = 1.15, 0.7
+STREET = re.compile("^(primary|secondary|tertiary|residential|unclassified|living_street)$")
+# Trunk radius against crown radius, as in src/game/forest.ts.
+TRUNK = np.array([0.1, 0.062, 0.088, 0.11, 0])
+
+
+def along(p):
+    """How far each point is from the start, and a function from metres to places and the way right."""
+    run = np.r_[0, np.cumsum(np.hypot(*np.diff(p, axis=0).T))]
+
+    def at(d):
+        k = np.clip(np.searchsorted(run, d, "right"), 1, len(run) - 1)
+        t = (p[k] - p[k - 1]) / np.maximum(run[k] - run[k - 1], 1e-6)[:, None]
+        return p[k - 1] + t * (d - run[k - 1])[:, None], np.stack([-t[:, 1], t[:, 0]], 1)
+
+    return run[-1], at
+
+
+def on_map(q, rim=8):
+    return (q[..., 0] > town.WEST + rim) & (q[..., 0] < town.WEST + town.WIDE - rim) & (q[..., 1] > town.NORTH + rim) & (q[..., 1] < town.NORTH + town.DEEP - rim)
+
+
+def stops(length):
+    """A lane has a value every ten metres and one at the end."""
+    return np.append(np.arange(0, length, 10.0)[: max(1, int(np.ceil(length / 10 - 1e-9)))], length)
+
+
+def guess(row):
+    """Where the game puts the lanes of a street that has none in the file, right of the way they go."""
+    if row.get("o"):
+        return [-1.6, 1.6] if row["w"] > 6.4 else [0, 0]
+    return [min(3.1, max(1.55, row["w"] * 0.25))] * 4
+
+
+def keep_lanes(row, line):
+    length, at = along(line)
+    if length < 12:
+        return False
+    ways = 2 if row.get("o") else 4
+    d = stops(length)
+    if "l" in row:
+        lanes = np.array(row["l"], float).reshape(ways, -1) / 10
+        d = np.append(np.arange(lanes.shape[1] - 1) * 10.0, length)
+    else:
+        lanes = np.repeat(np.array(guess(row), float)[:, None], len(d), 1)
+    before = lanes.copy()
+    # Across the street, and a little before and after each point.
+    across = np.arange(-15, 15.01, 0.25)
+    room = np.full((len(d), len(across)), np.inf)
+    for ahead in (-4, -2, 0, 2, 4):
+        spot, right = at(np.clip(d + ahead, 0, length))
+        q = spot[:, None] + right[:, None] * across[None, :, None]
+        room = np.minimum(room, np.where(on_map(q), -town.off_street(q[..., 0], q[..., 1]), 9))
+    for i in range(len(d)):
+        paved = room[i] > 0.1
+        starts = np.where(np.diff(np.r_[0, paved.astype(int)]) == 1)[0]
+        ends = np.where(np.diff(np.r_[paved.astype(int), 0]) == -1)[0]
+        spans = [(across[a], across[b]) for a, b in zip(starts, ends) if across[b] - across[a] > 1.5]
+        if not spans:
+            continue
+        for way in range(ways):
+            side = 1 if way < 2 else -1
+            want = lanes[way, i] * side
+            here = int(np.argmin(abs(across - want)))
+            if room[i, here] >= CLEAR - 0.35:
+                continue
+            # Far off its own street, a measured lane means nothing.
+            if abs(want) > row["w"] / 2 + 3:
+                want = guess(row)[way] * side
+            a, b = min(spans, key=lambda s: max(s[0] - want, want - s[1], 0) + 0.2 * max(s[0], -s[1], 0))
+            a, b = a + CLEAR, b - CLEAR
+            lanes[way, i] = side * ((a + b) / 2 if a > b else min(max(want, a), b))
+    if np.abs(lanes - before).max() < 0.2:
+        return False
+    row["l"] = [int(v) for v in np.round(lanes * 10).ravel()]
+    return True
+
+
+def ways(rows):
+    """Points every half metre down the middle of whatever is driven, and of whatever is ridden."""
+    car, bike = [], []
+    for row, line in rows:
+        if "y" in row or row["t"].startswith("motorway"):
+            continue
+        length, at = along(line)
+        d = np.arange(0, length, 0.5)
+        if not len(d):
+            continue
+        spot, right = at(d)
+        if row["t"] == "service":
+            car.append(spot)
+        elif STREET.match(row["t"]):
+            if "l" in row:
+                n = 2 if row.get("o") else 4
+                lanes = np.array(row["l"], float).reshape(n, -1) / 10
+                s = np.append(np.arange(lanes.shape[1] - 1) * 10.0, length)
+                offs = [np.interp(d, s, lane) for lane in lanes]
+            else:
+                offs = [np.full(len(d), v) for v in guess(row)]
+            car += [spot + right * (off * (1 if k < 2 else -1))[:, None] for k, off in enumerate(offs)]
+        elif row["t"] in ("path", "track", "cycleway", "footway"):
+            bike.append(spot)
+    return np.concatenate(car), np.concatenate(bike)
+
+
+class Way:
+    """Metres from the middle of the nearest lane or trail, less what goes along it needs."""
+
+    def __init__(self, car, bike):
+        import cv2
+
+        self.cell = 0.125
+        self.cv2 = cv2
+        self.sets = [(self.sort(car), CAR), (self.sort(bike), BIKE)]
+
+    @staticmethod
+    def sort(points):
+        cells = {}
+        for key, q in zip(map(tuple, np.floor(points / 8).astype(int)), points):
+            cells.setdefault(key, []).append(q)
+        return {key: np.array(list_) for key, list_ in cells.items()}
+
+    def room(self, x, z):
+        best = np.full(np.shape(x), np.inf)
+        i, j = int(np.floor(np.mean(x) / 8)), int(np.floor(np.mean(z) / 8))
+        for cells, need in self.sets:
+            near = [cells[i + a, j + b] for a in (-1, 0, 1) for b in (-1, 0, 1) if (i + a, j + b) in cells]
+            if near:
+                q = np.concatenate(near)
+                best = np.minimum(best, np.hypot(np.asarray(x)[..., None] - q[:, 0], np.asarray(z)[..., None] - q[:, 1]).min(-1) - need)
+        return best
+
+    def step(self, x, z, r, reach=4.5, snap=None):
+        """The nearest free place for something `r` across its middle, the same place if it is free, or nothing."""
+        if self.room(np.array([x]), np.array([z]))[0] >= r:
+            return x, z
+        turn = np.linspace(0, 2 * np.pi, 32, endpoint=False)
+        for out in np.arange(0.25, reach, 0.25):
+            u, v = x + np.sin(turn) * out, z - np.cos(turn) * out
+            if snap:
+                u, v = snap(u, v)
+            ok = (self.room(u, v) >= r) & (town.off_street(u, v) > min(r, 0.4)) & ~town.indoors(u, v)
+            if ok.any():
+                k = int(np.argmax(np.where(ok, town.off_street(u, v), -np.inf)))
+                return float(u[k]), float(v[k])
+        return None
+
+
+def clear_trees(way):
+    raw = bytearray(gzip.decompress(TREES.read_bytes()))
+    count, cols, rows, square, step = struct.unpack("<IHHff", raw[4:20])
+    at = 20 + 48
+    each = np.frombuffer(raw, "<u2", cols * rows, at).copy()
+    at += cols * rows * 2
+    kept = np.frombuffer(bytes(raw[at:]), np.uint8).reshape(5, count).copy()
+    home = np.repeat(np.arange(cols * rows), each)
+    west, north = town.WEST + home % cols * square, town.NORTH + home // cols * square
+    x, z = west + kept[0] * step, north + kept[1] * step
+    trunk = TRUNK[kept[4] >> 5] * kept[3] * 0.08
+    gone = np.zeros(count, bool)
+    moved = 0
+    for i in np.where(trunk > 0)[0]:
+        # Kept in quarter metres from the corner of its own square.
+        snap = lambda u, v: (west[i] + np.clip(np.round((u - west[i]) / step), 0, 255) * step, north[i] + np.clip(np.round((v - north[i]) / step), 0, 255) * step)  # noqa: B023, E731
+        spot = way.step(x[i], z[i], trunk[i], snap=snap)
+        if spot is None:
+            gone[i] = True
+        elif spot != (x[i], z[i]):
+            kept[0, i], kept[1, i] = round((spot[0] - west[i]) / step), round((spot[1] - north[i]) / step)
+            moved += 1
+    kept = kept[:, ~gone]
+    head = struct.pack("<4sIHHff", bytes(raw[:4]), kept.shape[1], cols, rows, square, step) + bytes(raw[20:68])
+    TREES.write_bytes(gzip.compress(head + np.bincount(home[~gone], minlength=cols * rows).astype("<u2").tobytes() + kept.tobytes(), 9, mtime=0))
+    print(moved, "trees moved,", int(gone.sum()), "dropped")
+
+
+def clear_posts(way):
+    moved = 0
+    places = {"posts": (("stops", 0, 1), ("corners", 0, 1), ("lamps", 0, 1)), "fixtures": (("lines", 0, 3), ("grid", 0, 3), ("hydrants", 0, 2))}
+    for name, lists in places.items():
+        file = DATA / f"{name}.json"
+        text = file.read_text()
+        held = json.loads(text)
+        for what, first, stride in lists:
+            flat = not isinstance(held[what][0], list)
+            for item in [held[what]] if flat else held[what]:
+                for k in range(first, len(item), stride) if name == "fixtures" else [first]:
+                    spot = way.step(item[k], item[k + 1], 0.2, reach=9)
+                    if spot is None:
+                        print("no room for", what, item[k : k + 2])
+                    elif spot != (item[k], item[k + 1]):
+                        item[k], item[k + 1] = round(spot[0], 1), round(spot[1], 1)
+                        moved += 1
+        file.write_text(json.dumps(held, separators=(",", ":"), ensure_ascii=False) + "\n" * text.endswith("\n"))
+    print(moved, "posts and poles moved")
+
+
+def main():
+    file = DATA / "roads.json"
+    rows = json.loads(file.read_text())
+    lines = [np.cumsum(np.array(row["p"], float).reshape(-1, 2), 0) / 10 for row in rows]
+    count = sum(keep_lanes(row, line) for row, line in zip(rows, lines) if STREET.match(row["t"]) and "y" not in row and row["w"] >= 6)
+    file.write_text(json.dumps(rows, separators=(",", ":")))
+    print(count, "streets with a lane moved back onto the asphalt")
+    way = Way(*ways(list(zip(rows, lines))))
+    clear_trees(way)
+    clear_posts(way)
+
+
+if __name__ == "__main__":
+    main()

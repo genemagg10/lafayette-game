@@ -123,7 +123,7 @@ export class World {
   private readonly richTiles = new Set<string>()
   private readonly pavedTiles = new Set<string>()
   /** The streets as surveyed. */
-  private readonly pavement: Pavement
+  readonly pavement: Pavement
   private readonly built = new Map<string, THREE.Group>()
   private readonly empty = new Set<string>()
   private readonly inflight = new Map<string, Promise<void>>()
@@ -155,7 +155,7 @@ export class World {
   private readonly poles: { x: number; z: number; r: number }[] = []
   private readonly drivePolys: number[][] = []
   /** Where traffic drives, a point every few metres, x and z in turn. */
-  private readonly wheels = new Map<string, number[]>()
+  private wheels = new Map<string, number[]>()
   /** Beds, lawns and paving laid by hand, tile by tile. */
   private readonly laid = new Map<string, Ring[]>()
   private readonly driveGrid = new Map<string, number[]>()
@@ -594,32 +594,38 @@ export class World {
     return this.closestRoad(x, z, max, 2, () => true)
   }
 
-  /** Whether a lane of traffic runs over a ring, or too close beside it for a car. */
-  private drivenOver(ring: Ring): boolean {
-    if (!this.wheels.size) {
-      for (const road of this.roads) {
-        if (road.d || road.w < 6 || /service|motorway|trunk|_link/.test(road.t)) continue
-        const line = bends(road)
-        // Where no lane was measured, cars keep a quarter of the street from its middle.
-        const guess = clamp(road.w * 0.25, 1.55, 3.1)
-        for (let i = 0; i + 1 < line.length; i++) {
-          const { x, z, lanes = road.o ? [0] : [guess, guess, guess, guess] } = line[i]
-          const [dx, dz] = [line[i + 1].x - x, line[i + 1].z - z]
-          const len = Math.hypot(dx, dz) || 1
-          // Onward first, then back, each to the right of its own way. Every five metres is often enough.
-          for (const [k, off] of lanes.entries()) {
-            for (let d = 0; d < len; d += 5) {
-              const side = lerp(off, line[i + 1].lanes?.[k] ?? off, d / len) * (k < 2 ? 1 : -1)
-              const [px, pz] = [x + (dx * d - dz * side) / len, z + (dz * d + dx * side) / len]
-              const key = `${Math.floor(px / LANE_CELL)},${Math.floor(pz / LANE_CELL)}`
-              const list = this.wheels.get(key)
-              if (list) list.push(px, pz)
-              else this.wheels.set(key, [px, pz])
-            }
+  /** Note where the wheels of every car in town go, for `drivenOver`. */
+  private *noteWheels(): Work {
+    if (this.wheels.size) return
+    const wheels = new Map<string, number[]>()
+    for (const [n, road] of this.roads.entries()) {
+      if (n % 60 === 0) yield
+      if (road.d || road.w < 6 || /service|motorway|trunk|_link/.test(road.t)) continue
+      const line = bends(road)
+      // Where no lane was measured, cars keep a quarter of the street from its middle.
+      const guess = clamp(road.w * 0.25, 1.55, 3.1)
+      for (let i = 0; i + 1 < line.length; i++) {
+        const { x, z, lanes = road.o ? [0] : [guess, guess, guess, guess] } = line[i]
+        const [dx, dz] = [line[i + 1].x - x, line[i + 1].z - z]
+        const len = Math.hypot(dx, dz) || 1
+        // Onward first, then back, each to the right of its own way. Every five metres is often enough.
+        for (const [k, off] of lanes.entries()) {
+          for (let d = 0; d < len; d += 5) {
+            const side = lerp(off, line[i + 1].lanes?.[k] ?? off, d / len) * (k < 2 ? 1 : -1)
+            const [px, pz] = [x + (dx * d - dz * side) / len, z + (dz * d + dx * side) / len]
+            const key = `${Math.floor(px / LANE_CELL)},${Math.floor(pz / LANE_CELL)}`
+            const list = wheels.get(key)
+            if (list) list.push(px, pz)
+            else wheels.set(key, [px, pz])
           }
         }
       }
     }
+    this.wheels = wheels
+  }
+
+  /** Whether a lane of traffic runs over a ring, or too close beside it for a car. */
+  private drivenOver(ring: Ring): boolean {
     const xs = ring.map((p) => p[0])
     const zs = ring.map((p) => p[1])
     const cell = (v: number) => Math.floor(v / LANE_CELL)
@@ -1309,7 +1315,7 @@ export class World {
         this.apron(pavers, { x1, z1, x2, z2, nx: -(z2 - z1) / len, nz: (x2 - x1) / len }, 12)
       },
     }
-    this.settle(group, key)
+    yield* this.settle(group, key)
     yield
     yield* this.pavement.build(tx, tz, group, this.streetMats, this.edging)
     const paint = this.pavement.paint(tx, tz)
@@ -1410,20 +1416,27 @@ export class World {
       place.build(site)
       yield
     }
+    yield* this.noteWheels()
     for (const rim of this.pavement.islands(tx, tz)) {
       // The plaza lays its own, and what stands under a station's canopy is no garden. A few islands were
       // measured where cars drive, so they stay bare.
       const [x, z] = heart(rim)
       if (laid.some((ring) => within(ring, x, z)) || this.height.flag(x, z) & F_BUILDING || this.drivenOver(rim)) continue
       plantIsland(site, rim)
+      yield
     }
     yield
     this.addMesh(group, walls, this.windowMat, true)
     this.addMesh(group, shops, this.storeMat, true)
+    yield
     this.addMesh(group, paper, this.paperMat, true)
     this.addMesh(group, roofs, this.roofMat, true)
+    yield
     this.addMesh(group, joinery, this.skinMats.trim, false, true)
-    for (const name of SKINS) this.addMesh(group, skins[name], this.skinMats[name], name !== 'glass' && name !== 'neon', name !== 'glass')
+    for (const name of SKINS) {
+      yield
+      this.addMesh(group, skins[name], this.skinMats[name], name !== 'glass' && name !== 'neon', name !== 'glass')
+    }
     const station = new THREE.Group()
     station.name = 'bart-era'
     this.addMesh(station, bartWalls, this.windowMat, true)
@@ -1436,10 +1449,13 @@ export class World {
     }
     yield
     this.addMesh(group, pavers, this.paverMat, false, true)
+    yield
     this.addMesh(group, slabs, this.walkMat, false, true)
     this.addMesh(group, sod, this.skinMats.turf, false, true)
     yield* this.addRoads(group, data.transportation ?? [], rich)
+    yield
     plantBushes(group, bushes, this.bushMat)
+    yield
     plantClumps(group, clumps, this.bushMat)
     yield
     this.addSigns(data, signs, fronts)
@@ -1454,12 +1470,13 @@ export class World {
   }
 
   /** What a tile owes its houses: solid walls, driveways, cars and garden trees. The houses themselves are in `homes`. */
-  private settle(group: THREE.Group, key: string): void {
+  private *settle(group: THREE.Group, key: string): Work {
     const { center } = group.userData as { center: { x: number; z: number } }
     const half = this.tileset.tileMeters / 2
     const area = [center.x - half, center.z - half, center.x + half, center.z + half] as const
     for (const { poly, roof } of this.homes.walls(...area)) this.blockers.add(key, poly, roof, null)
-    const { drives, cars } = this.homes.gardens(...area, 0)
+    yield
+    const { drives, cars } = yield* this.homes.gardens(...area, 0)
     if (!this.driven.has(key)) this.noteDrives(drives)
     this.driven.add(key)
     const [tx, tz] = key.split(',').map(Number)
@@ -1467,7 +1484,12 @@ export class World {
     // The player's own cars wait by the park.
     const kept = [START.car, START.vintage, START.wagon]
     const all = [...cars, ...seen].filter((car) => !kept.some((own) => Math.hypot(own.x - car.x, own.z - car.z) < 5))
-    const level = all.map((car) => this.parkedAt(car.x, car.z, car.heading)).filter((car) => Math.abs(car.pitch) < STEEP && Math.abs(car.roll) < STEEP * 0.6)
+    const level: CarState[] = []
+    for (const [i, { x, z, heading }] of all.entries()) {
+      if (i % 40 === 0) yield
+      const car = this.parkedAt(x, z, heading)
+      if (Math.abs(car.pitch) < STEEP && Math.abs(car.roll) < STEEP * 0.6) level.push(car)
+    }
     this.parkedCars.set(key, area[0], area[1], level)
   }
 

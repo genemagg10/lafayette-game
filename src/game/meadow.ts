@@ -8,6 +8,8 @@ import type { Season } from './types.ts'
 
 const GRASS_MAX = 21000
 const FLOWER_MAX = 2600
+/** Side of the square of clumps kept from one planting to the next. It must be wider than any `TIER` needs. */
+const KEEP = 256
 /** Milliseconds a frame may spend on planting. */
 const PLANT_MS = 2
 
@@ -44,6 +46,10 @@ function clump(width: number, height: number): THREE.BufferGeometry {
   return geo
 }
 
+const UP = new THREE.Vector3(0, 1, 0)
+const SLOPE = new THREE.Vector3()
+const SPIN = new THREE.Quaternion()
+
 const SPRING = [0xf0852b, 0xf29a34, 0xf4efe2, 0x7c6bc4, 0xf2cf56]
 
 /**
@@ -60,6 +66,13 @@ export class Meadow {
   private dirty = true
   /** The patch being planted. The last one stays up until it is done. */
   private patch: Work | null = null
+  /**
+   * What the last plantings found, by grid square modulo `KEEP`, so a walk only works out the new edge.
+   * `spots` says whose square an entry is, `grown` what stands there: 0 nothing, 1 wild grass, 2 lawn.
+   */
+  private readonly spots = new Int32Array(KEEP * KEEP * 2).fill(1 << 30)
+  private readonly grown = new Uint8Array(KEEP * KEEP)
+  private readonly clumps = new Float32Array(KEEP * KEEP * 16)
   private readonly at = new THREE.Vector2(Infinity, Infinity)
   private readonly grass: THREE.InstancedMesh
   private readonly flowers: THREE.InstancedMesh
@@ -82,7 +95,7 @@ export class Meadow {
 
   setQuality(quality: keyof typeof TIER): void {
     this.quality = quality
-    this.dirty = true
+    this.bump()
   }
 
   setSeason(season: Season): void {
@@ -94,6 +107,7 @@ export class Meadow {
   bump(): void {
     this.dirty = true
     this.patch = null
+    this.spots.fill(1 << 30)
   }
 
   update(x: number, z: number, agl: number): void {
@@ -121,11 +135,8 @@ export class Meadow {
   private *scatter(x: number, z: number): Work {
     const { reach, step } = TIER[this.quality]
     const frame = new THREE.Object3D()
-    const up = new THREE.Vector3(0, 1, 0)
-    const slope = new THREE.Vector3()
-    const spin = new THREE.Quaternion()
     const color = new THREE.Color()
-    const h = this.height
+    const matrices = this.grass.instanceMatrix.array
     // The shader sinks clumps past `reach`. Plant a little beyond it, so the next few steps are covered.
     const span = reach + 8
     let grass = 0
@@ -145,21 +156,21 @@ export class Meadow {
         const n = hash01(seed + 2)
         // Thin out with distance, where clumps overlap on screen.
         if (n < (d / span) * 0.5 - 0.08) continue
-        if (!this.open(px, pz)) continue
-        const cover = this.cover?.(px, pz) ?? Cover.straw
-        if (cover === Cover.paved || (cover === Cover.litter && hash01(seed + 5) > 0.22)) continue
-        slope.set(h.sample(px - 1, pz) - h.sample(px + 1, pz), 2, h.sample(px, pz - 1) - h.sample(px, pz + 1)).normalize()
-        frame.quaternion.setFromUnitVectors(up, slope).multiply(spin.setFromAxisAngle(up, n * 40))
-        frame.position.set(px, h.sample(px, pz) - 0.02, pz)
-        const lawn = cover === Cover.lawn
-        const tall = lawn ? 0.3 + n * 0.16 : 0.6 + hash01(seed + 3) * 0.75
-        frame.scale.set(0.85 + n * 0.45, tall, 0.85 + n * 0.45)
-        frame.updateMatrix()
-        this.grass.setMatrixAt(grass, frame.matrix)
+        const slot = (i & (KEEP - 1)) * KEEP + (j & (KEEP - 1))
+        if (this.spots[slot * 2] !== i || this.spots[slot * 2 + 1] !== j) {
+          this.spots[slot * 2] = i
+          this.spots[slot * 2 + 1] = j
+          this.grown[slot] = this.grow(frame, px, pz, n, seed)
+          frame.matrix.toArray(this.clumps, slot * 16)
+        }
+        const kind = this.grown[slot]
+        if (!kind) continue
+        for (let k = 0; k < 16; k++) matrices[grass * 16 + k] = this.clumps[slot * 16 + k]
         grass += 1
         // Spring flowers come in drifts of one colour.
         const drift = hash01(Math.floor(px / 9) * 31 + Math.floor(pz / 9) * 17)
-        if (this.season !== 'spring' || lawn || flowers >= FLOWER_MAX || drift < 0.45 || hash01(seed + 4) > 0.4) continue
+        if (this.season !== 'spring' || kind === 2 || flowers >= FLOWER_MAX || drift < 0.45 || hash01(seed + 4) > 0.4) continue
+        frame.matrix.fromArray(this.clumps, slot * 16).decompose(frame.position, frame.quaternion, frame.scale)
         frame.scale.set(1, 0.8 + n * 0.5, 1)
         frame.updateMatrix()
         this.flowers.setMatrixAt(flowers, frame.matrix)
@@ -174,6 +185,22 @@ export class Meadow {
     this.grass.instanceMatrix.needsUpdate = true
     this.flowers.instanceMatrix.needsUpdate = true
     if (this.flowers.instanceColor) this.flowers.instanceColor.needsUpdate = true
+  }
+
+  /** Stand a clump in `frame`, or say with 0 that nothing grows here. */
+  private grow(frame: THREE.Object3D, x: number, z: number, n: number, seed: number): 0 | 1 | 2 {
+    if (!this.open(x, z)) return 0
+    const cover = this.cover?.(x, z) ?? Cover.straw
+    if (cover === Cover.paved || (cover === Cover.litter && hash01(seed + 5) > 0.22)) return 0
+    const h = this.height
+    SLOPE.set(h.sample(x - 1, z) - h.sample(x + 1, z), 2, h.sample(x, z - 1) - h.sample(x, z + 1)).normalize()
+    frame.quaternion.setFromUnitVectors(UP, SLOPE).multiply(SPIN.setFromAxisAngle(UP, n * 40))
+    frame.position.set(x, h.sample(x, z) - 0.02, z)
+    const lawn = cover === Cover.lawn
+    const tall = lawn ? 0.3 + n * 0.16 : 0.6 + hash01(seed + 3) * 0.75
+    frame.scale.set(0.85 + n * 0.45, tall, 0.85 + n * 0.45)
+    frame.updateMatrix()
+    return lawn ? 2 : 1
   }
 
   private open(x: number, z: number): boolean {
