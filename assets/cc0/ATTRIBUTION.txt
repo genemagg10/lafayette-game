@@ -12,5 +12,5 @@ MakeHuman (http://www.makehumancommunity.org), CC0 since September 2020, by way 
 - public/assets/people/*.glb, put together, posed and simplified by scripts/blender/people.py
 
 Made for this game:
-- public/assets/cars/*.glb, by scripts/blender/cars.py. They are not models of any real make.
+- public/assets/cars/*.glb, by scripts/cars/build.py. They are not models of any real make.
 - public/assets/land/asphalt.ktx2 and wear.webp, by scripts/land/asphalt.py.
