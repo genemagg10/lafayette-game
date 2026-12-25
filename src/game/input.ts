@@ -234,6 +234,11 @@ export class Input {
     if (this.knob) this.knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`
   }
 
+  /** The use key, or the pill, is down. */
+  get using(): boolean {
+    return this.useHeld
+  }
+
   private down(code: string): boolean {
     return this.keys.has(code)
   }

@@ -23,17 +23,18 @@ Open [http://127.0.0.1:4731/](http://127.0.0.1:4731/). The baked map is already 
 | Space | Jump, drift a car, hop the bike (hold longer to go higher), or climb in the air. Hold it on foot to take off. |
 | F | Take off on foot. In the air, settle toward a landing. |
 | Ctrl | Descend in the helicopter, or dive while flying |
-| E | Enter or leave a nearby bike, car, wagon, or helicopter, or borrow any parked or stopped car. At speed it pulls up first. Beside another ride, E swaps seats without a camera cut. Also steps through a memory door, or winds the town clock |
+| G | Things to do |
+| E | Do what the prompt says: start a game, cast, throw, kick. Otherwise enter or leave a nearby bike, car, wagon, or helicopter, or borrow any parked or stopped car. At speed it pulls up first. Beside another ride, E swaps seats without a camera cut. Also steps through a memory door, or winds the town clock |
 | H | Bike bell or car horn |
 | C | Chase, first-person, or cinematic camera |
 | V | At a viewpoint, keep the view. Press again to step back into the ramble. |
 | M | Street map. It fills in as you roam. Click a street you know, or a place you’ve found, then Travel. Pause lists the same places |
-| F3 | Daybook: light, time, weather, places |
+| F3 | Settings: time of day, weather, hills, picture, places |
 | Enter | Start from the title, or leave the pause menu |
 | Esc | Pause, swap between Milo and Juniper, and wind the town clock |
 | P | Hide the HUD |
 
-The title flyover asks you to pick a rambler. Milo is nine, in a straw hat, a striped T-shirt and a red cape, and he bounces when he runs. Juniper is eleven, in a teal jacket and a sky-blue scarf with a school bag on her back, and she is lighter on her feet. Hover either of them and they wave. The choice stays in this browser, and Esc opens it again from the boulevard.
+Play asks who is exploring today. Milo is nine, in a straw hat, a striped T-shirt and a red cape, and he bounces when he runs. Juniper is eleven, in a teal jacket and a sky-blue scarf with a school bag on her back, and she is lighter on her feet. Hover either of them and they wave. The choice stays in this browser, and Esc opens it again from the boulevard.
 
 On foot, double-tap Space or press F and you lift off. You hover, then W glides and Shift boosts, with the view widening and the wind coming up as you go faster. A and D bank, and a hard turn at speed barrel-rolls. Space climbs, Ctrl dives, and a pull-up trades the dive for a swoop. Meeting the ground gently is a soft landing. Diving into it is a ground pound. The cape stays out the whole time. Buildings and the hills stay solid, and you can set down on a roof.
 
@@ -45,7 +46,16 @@ Any parked car can be borrowed. The town gave Milo and Juniper the Key to the Ci
 
 Kitchens around downtown have food to deliver. Walk, ride, or drive onto the turning paper bag outside one and it names a real address across town. A gold line on both maps shows the way along the streets, and an on-time bag earns more gems, with a little extra for a run of them. A late one still pays, and an order you wander away from goes to someone else.
 
-Gold columns stand on places you haven’t found. A teal column near the plaza starts a short treasure hunt for the next column. A coral column at the reservoir is a surfboard to take to the library, and another downtown is a book for the same desk. Tour, on the right, is optional: it points at the next place and pays a couple of gems when you arrive. None of these can be failed. The corner map is a circle and pulls back while you’re in the air. Distance and gems sit at the top left, the place name at the top right.
+**Things to do** (the star at the top, or G) lists six games set in real places, how far away each one is, and your stars:
+
+- **Paper Route**, Bickerstaff Road. Twelve houses, sixteen papers. Throw from a moving bike just before each gold column and aim for the mat.
+- **Pier Fishing**, on the reservoir's real T-shaped pier. Cast, wait for the float to go under, then hold to reel and let go when it runs. The lake's trout, bass, catfish and sunfish bite by season and hour, and everything goes back.
+- **Long Shot**, on the Stanley school field. A ball, a goal, and the longest shot you dare. A bike or a car can score too.
+- **Old Railway Sprint**, by bike on the Lafayette-Moraga Trail, **Happy Valley Sweep** by car, and **Rings over Downtown** in the air. Each is timed through gates, and your best run comes back as a ghost to race.
+
+*Show me the way* draws the route on the maps and strings gems along the streets, so the trip pays as well. Finishing anything earns at least one star, and nothing takes a star or a gem away. Gems buy new colors for Milo's cape and Juniper's scarf at the bottom of the list. Bests stay in this browser. The code is in `src/game/fun`; add a game by writing a `Pastime` (`types.ts`) and listing it in `fun.ts`. The gates, the prize ball, the paper stand and the pier's furniture are invented; the places are not. None of it exists in 1955.
+
+Tour, on the right, is optional: it points at the next place and pays a couple of gems when you arrive. None of these can be failed. The corner map is a circle and pulls back while you’re in the air. Distance and gems sit at the top left, the place name at the top right.
 
 Esc opens the town clock. Today is the town as it stands. 1955 is Mt. Diablo Boulevard before the freeway bypass: Highway 24 still runs along that street (the bypass comes about 1957–59 and is rebuilt about 1969–70), the Park Theater is the bright spot, and BART is not in the valley yet. A wagon and a cream coupe replace the modern car. The helicopter and on-foot flight stay in every year. The other years on the clock — the 1860s settlement, the orchard town with the electric railway (passengers 1913–41), and the 1970s — are listed from the history pack and locked, because those towns are not rebuilt to walk yet. A brass clock also stands on the downtown sidewalk; press E there. The year dissolves and the street rebuilds around you. Discovery cards in 1955 show the sourced year and what the same place is today. A line marked placeholder is an invented look. The orchard rows, wagon, and cream coupe are those stand-ins.
 
@@ -174,7 +184,7 @@ Until the iPhone scans arrive, `public/splats/lion.spz` stands on the plaza lawn
 
 `anchor` is the place id the game already knows: `plaza`, `theater`, `library`, `cross`, `bart`, `reservoir`, or the slug of a researched landmark inside the heightfield. `position` is meters from that anchor, x east, y up, z south. `rotation` is degrees. `yaw` turns the glowing door. `fitHeight` is how tall the scan stands on the street; `memoryFitHeight` is how tall it stands after you step through. Optional `lat` and `lon` override the anchor point when the scan was taken a few meters off the pin.
 
-5. Reload. The door appears at the landmark. Walk close and the scan fades in. Press E to step into it, and E again at the door behind you to come back. The Daybook (F3) has a Plaza button that stands you in front of the sample door.
+5. Reload. The door appears at the landmark. Walk close and the scan fades in. Press E to step into it, and E again at the door behind you to come back. Settings (F3) has a Plaza button that stands you in front of the sample door.
 
 Replace the lion record when the real plaza scan is ready, or leave the lion and add the new landmark beside it. Only the nearest capture within `stream` meters is loaded.
 
@@ -216,9 +226,9 @@ Every tier ends in the same colour grade, worked out in display space so the lig
 | Reservoir | Mirrors the hills on a computer | Rippled sky | Rippled sky |
 | Grass reach | 62 m | 42 m | 26 m |
 
-Computers start on Vivid and phones on Balanced. If the frame rate drops, the game gives up sharpness first, then shadows and bloom, then a tier, and takes them back when the picture has been smooth for a while. A phone in low-power mode draws 30 frames a second whatever the game does, so it is left alone. The Daybook (F3) is three controls: Light, Time, and Weather, plus a list of places. The fps line and the WebGPU adapter dump stay behind `?debug`. `?gpu=webgl` starts on WebGL, `?gpu=lose` drops the device twice so recovery can be checked, and `?gpu=info` prints the adapter line.
+Computers start on Sharpest and phones on Balanced. If the frame rate drops, the game gives up sharpness first, then shadows and bloom, then a tier, and takes them back when the picture has been smooth for a while. A phone in low-power mode draws 30 frames a second whatever the game does, so it is left alone. Settings (F3) has the time of day, the weather, the hills and the picture, plus a list of places. The fps line and the WebGPU adapter dump stay behind `?debug`. `?gpu=webgl` starts on WebGL, `?gpu=lose` drops the device twice so recovery can be checked, and `?gpu=info` prints the adapter line.
 
-The sun follows the real Lafayette solar position. One wind bends the grass, the crowns, the boulevard flags, and Milo’s cape or Juniper’s scarf together. Summer hills go gold, winter hills go green, and spring adds flowers. The skyline is the real one, from Mt. Diablo to the bay, and fades with the distance. At dusk a V of geese crosses, the street lamps come on, and cars switch on their headlamps. The season button in the Daybook cycles summer, winter, and spring.
+The sun follows the real Lafayette solar position. One wind bends the grass, the crowns, the boulevard flags, and Milo’s cape or Juniper’s scarf together. Summer hills go gold, winter hills go green, and spring adds flowers. The skyline is the real one, from Mt. Diablo to the bay, and fades with the distance. At dusk a V of geese crosses, the street lamps come on, and cars switch on their headlamps. Settings has a button for each season. The colors, lettering and pieces of the interface are described in [docs/interface.md](docs/interface.md).
 
 ### Loading
 

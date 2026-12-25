@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { loadPerson, Person, type Template } from './people.ts'
 import { clothMaterial } from './wind.ts'
+import type { MeshStandardNodeMaterial } from 'three/webgpu'
 
 export type KidId = 'milo' | 'juniper'
 
@@ -66,6 +67,15 @@ export const KIDS: Record<KidId, Kid> = {
   },
 }
 
+const dyed: Record<KidId, number> = { milo: KIDS.milo.cloth, juniper: KIDS.juniper.cloth }
+const cloths: Record<KidId, MeshStandardNodeMaterial[]> = { milo: [], juniper: [] }
+
+/** Change the color of a kid's cape or scarf end, wherever that kid is showing. */
+export function dyeCloth(id: KidId, hex: number): void {
+  dyed[id] = hex
+  for (const material of cloths[id]) material.color.set(hex)
+}
+
 export function loadKid(): KidId {
   try {
     return localStorage.getItem(KEY) === 'juniper' ? 'juniper' : 'milo'
@@ -98,7 +108,9 @@ export async function loadKids(base: string): Promise<Record<KidId, KidRig>> {
 function buildKid(kid: Kid, template: Template): KidRig {
   const body = new Person(template, { hair: kid.hair, shirt: kid.shirt, pants: kid.pants })
   const { spine_03: back, neck_01: neck } = body.bone
-  const { root: cloth, tip: clothTip } = kid.flight === 'wide' ? cape(back, neck, clothMaterial(kid.cloth)) : scarfEnd(back, neck, clothMaterial(kid.cloth))
+  const material = clothMaterial(dyed[kid.id])
+  cloths[kid.id].push(material)
+  const { root: cloth, tip: clothTip } = kid.flight === 'wide' ? cape(back, neck, material) : scarfEnd(back, neck, material)
 
   const ring = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.007, 8, 64), new THREE.MeshBasicMaterial({ color: 0xe7c36a }))
   ring.rotation.x = Math.PI / 2

@@ -241,6 +241,8 @@ export function dressDistricts(root: THREE.Object3D, height: Heightfield, water:
     for (const p of shore) {
       if (placed >= 28) break
       if (docks.some((dock) => Math.hypot(dock.x - p.x, dock.z - p.z) < 36)) continue
+      // fun/fishing.ts builds this one.
+      if (Math.hypot(p.x + 1297, p.z - 719) < 24) continue
       addPier(p.x, p.z, 11, 1.7)
       placed += 1
     }
@@ -273,7 +275,6 @@ export function dressDistricts(root: THREE.Object3D, height: Heightfield, water:
       const tip = new THREE.Vector3(x + (dx / span) * 18, waterY + 0.74, z + (dz / span) * 18)
       group.add(deckBetween(land, tip, 2.4, wood, true))
     }
-    longPier(-1298.5, 719.1)
     longPier(-1087.6, 548.8)
     for (const dock of docks) {
       const dx = cx - dock.x
