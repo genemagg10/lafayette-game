@@ -5,7 +5,7 @@ import { WaterMesh } from 'three/addons/objects/WaterMesh.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Blockers, MeshBuilder, appendRibbon, drapePath, pointInPoly, tint } from './geom.ts'
 import { Heightfield, F_ROAD, F_WATER } from './height.ts'
-import { badgeTexture, facadeMaterial, foliageMaterial, glassMaterial, waterMaterial, pavingMaterial, hillDry, makeSignTexture, pillTexture, poiAccent, roadMaterial, flatworkMaterial, streetMaterial, streetNameTexture, townLeafMaterial, type Textures } from './materials.ts'
+import { badgeTexture, facadeMaterial, foliageMaterial, glassMaterial, waterMaterial, pavingMaterial, hillDry, makeSignTexture, pillTexture, poiAccent, roadMaterial, roadPaintMaterial, flatworkMaterial, streetMaterial, streetNameTexture, townLeafMaterial, type Textures } from './materials.ts'
 import { dressTown } from './dress.ts'
 import { dressFacade, runsOf, type Front } from './facades.ts'
 import { SignBoard } from './signs.ts'
@@ -24,12 +24,16 @@ import { Shops, coverOf, raiseShop, type ShopRow } from './shops.ts'
 import { SKINS, makeSkins, type SkinName } from './kit.ts'
 import { landmarkAt, looseLandmarks } from './landmarks.ts'
 import { Pavement, type Edging, type PavingMaterials } from './pavement.ts'
+import { drawSymbols, layPaint } from './paint.ts'
 import { Lettering, neonMaterial, paverMaterial, seamMaterial, shingleMaterial, sidingMaterial, stoneMaterial, tileMaterial } from './skins.ts'
 import type { Site } from './site.ts'
 import { tileKey, tileOf, type TileSet, type VectorTile } from './tiles.ts'
+import { CarPark } from './carpark.ts'
 import { parkedCar, type CarState } from './cars.ts'
 import { Instances } from './instances.ts'
+import { UI_FONT } from './pieces.ts'
 import { rest, type Work } from './slices.ts'
+import { START } from './start.ts'
 import { signalGreen } from './traffic.ts'
 import { StreetLamps, type Lamp } from './lamps.ts'
 import type { Meta, Road, Season, WaterFile } from './types.ts'
@@ -123,13 +127,13 @@ export class World {
   forest: Forest | null = null
   private segCell = 40
   /** Pieces of road held up in the air, by cell. */
-  private readonly decks = new Map<string, Seg[]>()
+  private readonly bridges = new Map<string, Seg[]>()
   private readonly poles: { x: number; z: number; r: number }[] = []
   private readonly drivePolys: number[][] = []
   private readonly driveGrid = new Map<string, number[]>()
   /** Tiles whose driveways are in `drivePolys`. */
   private readonly driven = new Set<string>()
-  private readonly homes: Homes
+  readonly homes: Homes
   /** Downtown, as measured. */
   private readonly blocks: Shops
   /** Metres around the camera where houses have their doors, trim and planting. */
@@ -151,10 +155,11 @@ export class World {
   private eraYear = 2026
   /** Rings of 512 m tiles kept around the player. */
   private tileReach = 2
-  private readonly parkedCars = new Map<string, CarState[]>()
+  private readonly parkedCars = new CarPark()
   readonly townGlassMat: MeshStandardNodeMaterial
   private readonly paverMat: MeshStandardNodeMaterial
   private readonly streetMats: PavingMaterials
+  private readonly paintMat = roadPaintMaterial(new THREE.CanvasTexture(drawSymbols(UI_FONT)))
   private readonly edging: Edging = { bricked: inPaved, drive: (x, z) => this.onDrive(x, z) }
   private readonly waterMat: MeshStandardNodeMaterial
   private eraBits: { obj: THREE.Object3D; startYear: number | null; endYear: number | null }[] = []
@@ -245,7 +250,7 @@ export class World {
     this.bushMat = townLeafMaterial()
     this.reedMat = foliageMaterial(0x6a8f45, 0.9, 0.85)
     this.blocks = new Shops(shops)
-    this.homes = new Homes(homes, height, (x, z, max) => this.nearestRoad(x, z, max), (x, z) => this.pavement.asphalt(x, z) !== null, this.finished)
+    this.homes = new Homes(homes, height, (x, z, max) => this.nearestRoad(x, z, max), (x, z) => this.pavement.asphalt(x, z) !== null, (x, z) => this.onTrail(x, z), this.finished)
 
   }
 
@@ -270,10 +275,9 @@ export class World {
     this.root.add(forest.root)
   }
 
-  /** Benches, planters and parked cars along the boulevard. */
+  /** Benches and planters along the boulevard. */
   dressStreets(): void {
-    const curb = dressTown(this.root, this.roads, this.height, this.meta.spawn, (x, z, dx, dz, name) => this.sibling(x, z, dx, dz, name), (x, z, name, slack) => this.nearJunction(x, z, name, slack))
-    this.parkedCars.set('curb', curb)
+    dressTown(this.root, this.roads, this.height, this.meta.spawn, (x, z, dx, dz, name) => this.sibling(x, z, dx, dz, name))
   }
 
   /** Scenery for the slack in later frames. */
@@ -379,7 +383,7 @@ export class World {
         }
         this.insertSeg(this.segGrid, seg, 0)
         const over = (t: number) => seg.ay + (seg.by - seg.ay) * t > this.height.sample(seg.ax + (seg.bx - seg.ax) * t, seg.az + (seg.bz - seg.az) * t) + 5
-        if (over(0) || over(0.5) || over(1)) this.insertSeg(this.decks, seg, seg.w / 2 + 0.3)
+        if (over(0) || over(0.5) || over(1)) this.insertSeg(this.bridges, seg, seg.w / 2 + 0.3)
       }
     }
   }
@@ -414,19 +418,9 @@ export class World {
     return best
   }
 
-  /** True within `slack` metres of the edge of a street with another name. */
-  private nearJunction(x: number, z: number, name: string, slack: number): boolean {
-    for (const seg of this.segsAt(x, z)) {
-      if (!seg.paved || seg.name === name || seg.w < 5 || seg.cls === 'service') continue
-      const d = this.segDistance(x, z, seg)
-      if (d && d.dist < seg.w * 0.5 + slack) return true
-    }
-    return false
-  }
-
-  /** Cars standing in lots and along the curb, in every loaded tile. */
-  *parked(): Iterable<CarState> {
-    for (const cars of this.parkedCars.values()) yield* cars
+  /** Cars standing in lots, driveways and along the curb: in every loaded tile, or only around a spot. */
+  parked(x?: number, z?: number, reach?: number): Iterable<CarState> {
+    return this.parkedCars.near(x, z, reach)
   }
 
   signals(): readonly { x: number; z: number; dx: number; dz: number }[] {
@@ -470,29 +464,38 @@ export class World {
     return out
   }
 
+  /** Level floors above the ground or the water, such as a pier. Square to the map. */
+  readonly decks: { x: number; z: number; w: number; d: number; y: number }[] = []
+
+  private deckAt(x: number, z: number): number {
+    let y = -Infinity
+    for (const deck of this.decks) if (Math.abs(x - deck.x) <= deck.w / 2 && Math.abs(z - deck.z) <= deck.d / 2) y = Math.max(y, deck.y)
+    return y
+  }
+
   /** Flat floor while a memory portal has moved the walker off the heightfield. */
   memoryFloor: number | null = null
 
   surface(x: number, z: number, refY: number | null): number {
     if (this.memoryFloor !== null) return this.memoryFloor
-    const ground = this.pavement.at(x, z) ?? this.height.sample(x, z)
-    const deck = this.deckAt(x, z, ground)
-    if (deck === null) return ground
-    return (refY === null ? deck <= ground + 2.4 : Math.abs(deck - refY) < 2.1) ? deck : ground
+    const ground = Math.max(this.pavement.at(x, z) ?? this.height.sample(x, z), this.deckAt(x, z))
+    const bridge = this.bridgeAt(x, z, ground)
+    if (bridge === null) return ground
+    return (refY === null ? bridge <= ground + 2.4 : Math.abs(bridge - refY) < 2.1) ? bridge : ground
   }
 
   /** Asphalt under someone at height `y`, on the ground or on a bridge. */
   onPaved(x: number, z: number, y: number): boolean {
     const street = this.pavement.asphalt(x, z)
     if (street !== null && Math.abs(street - y) < 2.2) return true
-    const deck = this.deckAt(x, z, this.height.sample(x, z))
-    return deck !== null && Math.abs(deck - y) < 2.2
+    const bridge = this.bridgeAt(x, z, this.height.sample(x, z))
+    return bridge !== null && Math.abs(bridge - y) < 2.2
   }
 
   /** The highest bridge over a point, or null. */
-  private deckAt(x: number, z: number, ground: number): number | null {
+  private bridgeAt(x: number, z: number, ground: number): number | null {
     let best: number | null = null
-    for (const seg of this.decks.get(`${Math.floor(x / this.segCell)},${Math.floor(z / this.segCell)}`) ?? []) {
+    for (const seg of this.bridges.get(`${Math.floor(x / this.segCell)},${Math.floor(z / this.segCell)}`) ?? []) {
       const abx = seg.bx - seg.ax
       const abz = seg.bz - seg.az
       const t = Math.max(0, Math.min(1, ((x - seg.ax) * abx + (z - seg.az) * abz) / (abx * abx + abz * abz || 1)))
@@ -506,6 +509,11 @@ export class World {
   /** Closest paved approach, used to keep a house off the asphalt. */
   nearestRoad(x: number, z: number, max = 72): { x: number; z: number; dx: number; dz: number; w: number } | null {
     return this.closestRoad(x, z, max, 2, () => true)
+  }
+
+  /** On a footpath or a cycle path, or right beside one. */
+  private onTrail(x: number, z: number): boolean {
+    return this.segsAround(x, z, 1).some((seg) => seg.trail && (this.segDistance(x, z, seg)?.dist ?? Infinity) < seg.w / 2 + 1.8)
   }
 
   /**
@@ -735,7 +743,7 @@ export class World {
 
   isDeep(x: number, z: number): boolean {
     if (this.memoryFloor !== null) return false
-    return (this.height.flag(x, z) & F_WATER) !== 0 && this.height.sample(x, z) < this.waterLevel - 0.6
+    return (this.height.flag(x, z) & F_WATER) !== 0 && this.height.sample(x, z) < this.waterLevel - 0.6 && this.deckAt(x, z) === -Infinity
   }
 
   setSun(dir: THREE.Vector3): void {
@@ -1333,6 +1341,8 @@ export class World {
     this.settle(group, key)
     yield
     yield* this.pavement.build(tx, tz, group, this.streetMats, this.edging)
+    const paint = this.pavement.paint(tx, tz)
+    if (paint) yield* layPaint(paint, this.tileset.originX + tx * meters, this.tileset.originZ + tz * meters, this.pavement, ground, group, this.paintMat)
     const bart = this.bartAt()
     for (const raw of data.building ?? []) {
       if (!Array.isArray(raw) || raw.length < 9) continue
@@ -1470,7 +1480,24 @@ export class World {
     const { drives, cars } = this.homes.gardens(...area, 0)
     if (!this.driven.has(key)) this.noteDrives(drives)
     this.driven.add(key)
-    if (cars.length) this.parkedCars.set(key, cars.map((car) => parkedCar(car.x, this.height.sample(car.x, car.z) + 0.1, car.z, car.heading, car.seed)))
+    const [tx, tz] = key.split(',').map(Number)
+    const seen = this.pavement.paint(tx, tz)?.cars.map(([x, z, h]) => ({ x: area[0] + x / 100, z: area[1] + z / 100, heading: (h * Math.PI) / 180 })) ?? []
+    // The player's own cars wait by the park.
+    const kept = [START.car, START.vintage, START.wagon]
+    const all = [...cars, ...seen].filter((car) => !kept.some((own) => Math.hypot(own.x - car.x, own.z - car.z) < 5))
+    this.parkedCars.set(key, area[0], area[1], all.map((car) => this.parkedAt(car.x, car.z, car.heading)))
+  }
+
+  /** A car standing square on whatever ground it is on. */
+  private parkedAt(x: number, z: number, heading: number): CarState {
+    const [fx, fz] = [Math.sin(heading), -Math.cos(heading)]
+    const at = (along: number, across: number) => {
+      const [px, pz] = [x + fx * along - fz * across, z + fz * along + fx * across]
+      return this.pavement.asphalt(px, pz) ?? this.height.sample(px, pz) + 0.03
+    }
+    const [front, back, right, left] = [at(1.4, 0), at(-1.4, 0), at(0, 0.8), at(0, -0.8)]
+    const car = parkedCar(x, (front + back) / 2, z, heading, x * 0.37 + z, this.eraYear)
+    return Object.assign(car, { pitch: Math.atan2(front - back, 2.8), roll: Math.atan2(right - left, 1.6) })
   }
 
   private addMesh(group: THREE.Group, builder: MeshBuilder, material: THREE.Material, shadow: boolean, receive = shadow): void {

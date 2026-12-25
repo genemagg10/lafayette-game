@@ -84,6 +84,11 @@ export class Deliveries {
     return `${this.target.name} · ${far} · ${this.left > 0 ? `${Math.ceil(this.left)}s` : 'late'}`
   }
 
+  /** The nearest place with food to carry. */
+  kitchenNear(x: number, z: number): Stop | null {
+    return nearest(this.kitchens, x, z, Infinity)
+  }
+
   /** Put everything away, for the years before these kitchens opened. */
   clear(): void {
     this.carrying = false
@@ -93,7 +98,13 @@ export class Deliveries {
     this.marker.visible = false
   }
 
-  update(dt: number, x: number, y: number, z: number, world: World): ActivityNote | null {
+  /** While `quiet`, no kitchen offers anything. An order already on board carries on. */
+  update(dt: number, x: number, y: number, z: number, world: World, quiet = false): ActivityNote | null {
+    if (quiet && !this.carrying) {
+      this.clear()
+      this.look = 0
+      return null
+    }
     this.spin += dt
     this.bag.rotation.y = this.spin * 0.9
     this.bag.position.y = 2.1 + Math.sin(this.spin * 2) * 0.12

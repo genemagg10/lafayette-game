@@ -6,12 +6,12 @@ import type { ShopRow } from './shops.ts'
 import { unpack } from './unpack.ts'
 import { World } from './world.ts'
 import { Walker, type FlightInput } from './actor.ts'
-import { Bike, Car, Helicopter, Wagon, type VehicleInput } from './vehicles.ts'
-import { ChaseCamera } from './camera.ts'
+import { Bike, Car, Helicopter, NO_HANDS, Wagon, type VehicleInput } from './vehicles.ts'
+import { ChaseCamera, type Motion } from './camera.ts'
 import { Input } from './input.ts'
 import { AudioBus } from './audio.ts'
 import { Atmosphere } from './atmosphere.ts'
-import { Traffic } from './traffic.ts'
+import { Traffic, type Mover } from './traffic.ts'
 import { Collectibles } from './collectibles.ts'
 import { Discover, type ViewSpot } from './discover.ts'
 import { loadStories } from './stories.ts'
@@ -29,7 +29,9 @@ import { buildFreeway } from './freeway.ts'
 import { Wildlife } from './wildlife.ts'
 import { addBanners } from './banners.ts'
 import { projectSun, shaftGain, valleyFog } from './wind.ts'
-import { Wash } from './wash.ts'
+import { Feel } from './feel.ts'
+import { Garage, CAR_NAMES } from './garage.ts'
+import { Litter } from './litter.ts'
 import { forwardFromHeading, rightFromHeading } from './math.ts'
 import type { TileSet } from './tiles.ts'
 import { beam, loadCars } from './cars.ts'
@@ -37,17 +39,20 @@ import { KIDS, loadKid, loadKids, saveKid, type KidId } from './kids.ts'
 import { MemoryPortals, loadSplatManifest } from './splats.ts'
 import { ERA_BY_ID, asToday, loadEra, loadEraCopy, saveEra, type EraId, type EraSpec, type ThenNow } from './eras.ts'
 import { loadHistory } from './history.ts'
-import { Juice, Rewards } from './arcade.ts'
+import { Feats, Rewards } from './arcade.ts'
 import { Activities } from './beams.ts'
 import { Deliveries } from './deliveries.ts'
 import { layRoads, type RoadRow } from './roads.ts'
 import { RoadGraph } from './route.ts'
+import { Colors } from './fun/colors.ts'
+import { Fun } from './fun/fun.ts'
+import type { Who } from './fun/types.ts'
 import { Instances } from './instances.ts'
 import { finish, frameDone, lendScheduler, rest } from './slices.ts'
 import { createTownClock } from './period.ts'
 import { START } from './start.ts'
 import { StreetAtlas } from './streets.ts'
-import type { CamKind, CamMode, Meta, RideKind, WaterFile } from './types.ts'
+import type { CamKind, CamMode, Meta, RideKind, Road, WaterFile } from './types.ts'
 
 type Mount = Bike | Car | Wagon | Helicopter
 
@@ -183,7 +188,6 @@ export class Game {
   private readonly scene = new THREE.Scene()
   private readonly camera: THREE.PerspectiveCamera
   private readonly input: Input
-  private readonly wash: Wash
   private readonly audio = new AudioBus()
   private readonly hud = new Hud()
   private readonly cam = new ChaseCamera()
@@ -206,10 +210,21 @@ export class Game {
   private collect!: Collectibles
   private discover!: Discover
   private portals: MemoryPortals | null = null
-  private juice!: Juice
+  readonly feats = new Feats()
+  private feel!: Feel
+  private litter!: Litter
+  private readonly eye = new THREE.Vector3()
+  private garage!: Garage
+  /** Slowing down to hop out. */
+  private leaving = false
+  /** The ride somebody just left, while its springs settle. */
+  private settling: { ride: Mount; t: number } | null = null
   private rewards!: Rewards
   private activities!: Activities
   private deliveries!: Deliveries
+  private fun: Fun | null = null
+  /** Read before the kids load, so they turn up in what they were wearing. */
+  private readonly colors = new Colors()
   private meta!: Meta
   private ride: RideKind = 'foot'
   private active: Mount | null = null
@@ -231,7 +246,6 @@ export class Game {
   private fastFor = 0
   private sinceStep = 0
   private qualityLock = false
-  private lastBump = -1
   private sawPresent = 0
   private halted = false
   private sunBucket = ''
@@ -262,7 +276,6 @@ export class Game {
     this.camera = new THREE.PerspectiveCamera(58, 1, 0.25, 15000)
     this.input = new Input(canvas)
     if (this.dev) (window as unknown as { lafayette: Game }).lafayette = this
-    this.wash = new Wash(this.scene)
     window.addEventListener('resize', () => this.resize())
     const params = new URLSearchParams(window.location.search)
     const raw = [params.get('x'), params.get('z'), params.get('lx'), params.get('lz')]
@@ -284,9 +297,10 @@ export class Game {
     }
     this.hud.onTravel = (x, z, name) => this.travel(x, z, name)
     this.hud.onWeather = (id) => this.atmo?.setWeather(id)
-    this.hud.onSeason = () => {
-      if (!this.atmo || !this.world) return
-      const season = this.atmo.toggleSeason()
+    this.hud.onSeason = (pick) => {
+      if (!this.atmo || !this.world || pick === this.atmo.season) return
+      if (pick) this.atmo.season = pick
+      const season = pick ?? this.atmo.toggleSeason()
       this.world.setSeason(season)
       this.meadow?.setSeason(season)
       this.hud.setSeasonLabel(season)
@@ -456,6 +470,15 @@ export class Game {
       this.traffic = new Traffic(this.scene, roads, this.world, lake, this.camera, base)
       this.traffic.setQuality(this.quality)
       this.traffic.onHorn = (distance) => this.audio.passingHorn(distance)
+      this.traffic.onChirp = (distance) => {
+        if (distance < 60) this.audio.chirpChirp()
+      }
+      this.garage = new Garage(this.scene, this.traffic, this.world, base)
+      this.traffic.onHome = () => {
+        this.audio.chirpChirp()
+        this.feats.tell('return')
+        this.hud.toast('Two chirps. The car you borrowed is driving itself home.')
+      }
       await rest()
       this.collect = new Collectibles(this.scene, meta.collectibles, this.world)
       this.discover = new Discover(this.scene, this.world, meta)
@@ -463,26 +486,29 @@ export class Game {
       this.discover.useHistory(history, meta.origin)
       const spotAt = (id: string, x: number, z: number) => this.discover.places.find((p) => p.id === id) ?? { x, z }
       await rest()
-      this.juice = new Juice(this.scene)
+      this.feel = new Feel(this.scene, this.world, this.audio, this.cam, this.feats)
+      this.litter = new Litter(this.scene, this.world)
+      this.litter.onHit = (kind, power, x, y, z) => {
+        this.audio.bonk(kind, power)
+        if (kind === 'box') this.feel.fx.puff('dust', x, y, z, 3, 1.5, 0, 0, 0.5)
+        this.feats.tell('smash')
+      }
       this.rewards = new Rewards()
       this.activities = new Activities(
         this.scene,
         this.world,
-        spotAt('library', 818, -436),
-        spotAt('reservoir', -813, 845),
         spotAt('plaza', 584, -428),
       )
-      this.deliveries = new Deliveries(
-        this.scene,
-        this.world,
-        new RoadGraph(roads, (x, z, dx, dz, name) => this.world.sibling(x, z, dx, dz, name) > 0),
-        meta.pois,
-      )
+      const graph = new RoadGraph(roads, (x, z, dx, dz, name) => this.world.sibling(x, z, dx, dz, name) > 0)
+      this.deliveries = new Deliveries(this.scene, this.world, graph, meta.pois)
       await rest()
-      this.juice.onStyle = (points) => {
-        this.rewards.grant(1, `+${points} style`)
-        this.rewards.badge('explorer-drift')
-      }
+      this.feats.on((feat) => {
+        if (feat.kind === 'drift') {
+          this.rewards.grant(feat.amount, `${['', 'Drift', 'Nice drift', 'Super drift'][feat.amount]} +${feat.amount}`)
+          this.rewards.badge('explorer-drift')
+        } else if (feat.kind === 'spin') this.rewards.grant(2, '360 spin +2')
+        else if (feat.kind === 'air') this.rewards.grant(1, `${feat.amount.toFixed(1)}s in the air +1`)
+      })
       this.portals = new MemoryPortals(this.scene, base, splats)
       this.portals.onSwap = (swap) => this.swapMemory(swap)
       this.portals.prepare = (what) => this.prepare(what)
@@ -502,6 +528,7 @@ export class Game {
       this.input.allowLock = false
       this.focus.set(START.x, 160, START.z)
       this.furnish(height, water)
+      this.world.later((stage) => this.openFun(stage, roads, graph))
       this.hud.building(0.65)
       // The flyover sees the next blocks too. Somebody already waiting to play does not need them yet.
       await this.world.preload(START.x, START.z, NEIGHBOURS, () => this.eager)
@@ -512,8 +539,8 @@ export class Game {
       void loadWear(base)
       void loadFarPhoto(this.picture.renderer, base)
       void loadCars(base).then((cars) => {
-        this.car.dress(cars.suv, 0x2f5a4d)
-        this.vintage.dress(cars.classic, 0xe9d9b4)
+        this.car.dress('suv', cars.suv, new THREE.Color(0x2f5a4d))
+        this.vintage.dress('classic', cars.classic, new THREE.Color(0xe9d9b4))
       })
     } catch (err) {
       console.error(err)
@@ -540,6 +567,59 @@ export class Game {
       this.wildlife = new Wildlife(stage)
       this.wildlife.onHonk = () => this.audio.honkGoose()
     })
+  }
+
+  /** Things to do around town. See fun/fun.ts. */
+  private openFun(stage: THREE.Object3D, roads: Road[], graph: RoadGraph): void {
+    const { world, audio, rewards } = this
+    const fun = new Fun(
+      stage,
+      {
+        world,
+        roads,
+        audio,
+        rewards,
+        season: () => this.atmo.season,
+        hour: () => this.atmo.minutes / 60,
+        touch: () => this.input.usingTouch,
+        lend: (kind, x, z, heading) => this.lend(kind, x, z, heading),
+        toast: (text) => this.hud.toast(text),
+      },
+      (ax, az, bx, bz) => graph.find(ax, az, bx, bz),
+      [
+        {
+          id: 'food',
+          name: 'Food runs',
+          where: 'The nearest kitchen',
+          pitch: 'Real Lafayette kitchens have orders for real front doors. On time tips more, and late still pays.',
+          spot: (x, z) => this.deliveries.kitchenNear(x, z),
+        },
+      ],
+      this.colors,
+    )
+    fun.ready = () => this.mode === 'play' && !this.hud.mapOpen && !this.photo && !this.eraAnim && !this.portals?.inside
+    fun.setLive(this.eraId === 'today')
+    this.fun = fun
+  }
+
+  private lend(kind: 'bike' | 'car' | 'fly' | 'walk', x: number, z: number, heading: number): void {
+    // A borrowed car stays borrowed.
+    const mine = this.active instanceof Car ? this.active : this.car
+    if (this.ride !== 'foot') this.dismount()
+    if (kind === 'bike' || kind === 'car') {
+      const ride = kind === 'bike' ? this.bike : mine
+      ride.place(x, z, heading, this.world)
+      this.audio.whoosh(0.7)
+      this.mount(ride, true)
+      return
+    }
+    this.walker.place(x, this.world.surface(x, z, null), z, heading)
+    this.cam.cut(heading)
+    if (kind === 'fly') this.travelTakeoff = true
+  }
+
+  private who(): Who {
+    return { ...this.position(), ride: this.ride, flying: this.walker.flying, body: this.walker.group, rig: this.active?.group ?? this.walker.group }
   }
 
   /** Draw the first frame behind the picture on the title screen, then take the picture away. */
@@ -756,7 +836,7 @@ export class Game {
     if (this.input.mapEdge && this.mode === 'play' && !this.photo) this.hud.toggleMap()
     if (this.input.debugEdge && this.mode !== 'pause' && !this.photo) this.hud.toggleDebug()
     if (this.input.hudEdge && !this.photo) this.hud.setHudHidden(this.hudHidden())
-    const playing = this.mode === 'play' && !this.hud.mapOpen && !this.photo
+    const playing = this.mode === 'play' && !this.hud.mapOpen && !this.photo && !this.fun?.panel.open
     if (this.mode === 'play' || this.mode === 'pause') this.tickEra(Math.min(0.35, raw))
     if (playing && this.input.travel) this.chooseTravel(this.input.travel)
     if (playing) this.simulate(dt)
@@ -793,7 +873,7 @@ export class Game {
     for (const car of [this.car, this.vintage]) this.traffic.shade.put(car.x, car.y, car.z, car.heading, 2.5, 5.3, this.portals?.inside ? 0 : 0.72)
     if (!this.portals?.inside) this.world.lamps?.shine(this.traffic.glow, this.camera.position)
     if (this.active instanceof Car) beam(this.traffic.glow, pos.x, pos.y, pos.z, pos.heading, this.active.pitch)
-    if (this.mode === 'play') this.traffic.update(dt, this.atmo.time, pos.x, pos.z, pos.y, this.ride === 'foot', pos.speed)
+    if (this.mode === 'play') this.traffic.update(dt, this.atmo.time, pos.x, pos.z, pos.y, this.ride === 'foot', this.mover())
     else this.traffic.hold()
     if (this.mode === 'title' && !this.picking) {
       this.milo.group.visible = false
@@ -801,7 +881,14 @@ export class Game {
     } else if (this.mode === 'title' || this.mode === 'pause') this.stageCast(dt)
     if (playing) {
       const camKind: CamKind = this.walker.flying ? 'fly' : this.ride
-      this.cam.update(dt, this.input, this.camera, this.world, { x: pos.x, y: pos.y, z: pos.z }, pos.heading, camKind, pos.speed, this.walker.bank)
+      const ride = this.active
+      const motion: Motion = { course: ride?.course ?? pos.heading, turbo: ride ? ride.turbo : this.walker.turbo, airborne: ride?.airborne ?? false }
+      if (this.cam.mode === 'first') {
+        motion.eye = ride?.eye ? ride.group.localToWorld(this.eye.copy(ride.eye)) : this.walker.eyes(this.eye, pos.heading)
+        motion.rise = ride ? -ride.group.matrixWorld.elements[9] : 0
+      }
+      this.cam.update(dt, this.input, this.camera, this.world, { x: pos.x, y: pos.y, z: pos.z }, pos.heading, camKind, pos.speed, this.walker.bank, motion)
+      this.feel.fx.update(dt, this.camera, this.atmo.night)
       this.hud.setLetterbox(this.cam.mode === 'cine')
       this.greet(this.discover.update(pos.x, pos.z))
       this.collect.update(dt, pos.x, pos.y, pos.z, (note, done) => {
@@ -821,40 +908,12 @@ export class Game {
     blurAmount.value = this.quality === 'low' ? 0 : Math.min(flying ? 0.085 : 0.05, pos.speed * (flying ? 0.0025 : 0.0018))
     const lines = document.getElementById('speedlines')
     const fringe = document.getElementById('fringe')
-    const slide = this.active instanceof Car ? this.active.slide : 0
-    const boosting = (flying && this.input.sprint) || (this.active instanceof Car && (this.input.handbrake || slide > 0.2) && Math.abs(pos.speed) > 6)
-    const streak = Math.max(
-      flying ? Math.min(0.78, Math.max(0, (pos.speed - 3.5) * 0.032)) : Math.min(0.55, Math.max(0, (pos.speed - 8) * 0.03)),
-      Math.min(0.8, slide * 0.9),
-      boosting ? 0.42 : 0,
-    )
+    const turbo = this.active ? this.active.turbo : (this.walker?.turbo ?? 0)
+    const kicked = this.active instanceof Car && this.active.boost > 0
+    const quick = flying ? (pos.speed - 6) * 0.018 : this.ride === 'foot' ? 0 : (pos.speed - 10) * 0.016
+    const streak = playing ? Math.min(0.85, Math.max(0, quick) + turbo * 0.4 + (kicked ? 0.35 : 0)) : 0
     if (lines) lines.style.opacity = String(streak)
-    if (fringe) fringe.style.opacity = flying && pos.speed > 8 || slide > 0.18 || boosting ? String(Math.min(0.7, streak)) : '0'
-    if (playing) {
-      let source: { x: number; y: number; z: number; agl: number; speed: number } | null = null
-      let strength = 0
-      if (this.ride === 'heli' && this.heli.agl < 18) {
-        source = this.heli
-        strength = 1
-      } else if (this.ride === 'bike' && Math.abs(this.bike.speed) > 3) {
-        source = this.bike
-        strength = Math.abs(this.bike.speed) / 12
-      } else if (flying && this.walker.agl < 11 && this.walker.speed > 8) {
-        source = {
-          x: this.walker.x,
-          y: this.walker.y - this.walker.agl,
-          z: this.walker.z,
-          agl: this.walker.agl,
-          speed: this.walker.speed,
-        }
-        strength = Math.min(1.15, this.walker.speed / 16)
-      }
-      if (this.walker.landFx === 'pound') {
-        source = { x: this.walker.x, y: this.walker.y, z: this.walker.z, agl: 0.3, speed: 10 }
-        strength = 1.45
-      }
-      this.wash.update(dt, source, strength)
-    }
+    if (fringe) fringe.style.opacity = turbo > 0.4 || kicked ? String(Math.min(0.6, streak * 0.8)) : '0'
     const anchorX = this.mode === 'title' ? this.look.x : memory && portals ? portals.holdX : pos.x
     const anchorZ = this.mode === 'title' ? this.look.z : memory && portals ? portals.holdZ : pos.z
     const ground = this.world.height.sample(anchorX, anchorZ)
@@ -912,7 +971,8 @@ export class Game {
       this.travelSettle = false
       const wasFlying = this.walker.flying
       const wasGrounded = this.walker.onGround && !wasFlying
-      const pace = this.walker.flying || takeoff ? 1 : this.input.sprint ? 6.5 : 2.45
+      // A run that is held turns into a dash.
+      const pace = this.walker.flying || takeoff ? 1 : this.input.sprint ? 6.5 + 6 * this.walker.turbo : 2.45
       let ascend = this.input.ascend
       if (this.walker.flying && this.input.usingTouch && this.input.moveY < -0.15) {
         ascend = Math.max(-1, Math.min(1, ascend + this.input.moveY))
@@ -923,6 +983,7 @@ export class Game {
         ascend,
         steer: this.input.moveX,
         boost: this.input.sprint,
+        turbo: this.input.turbo && !this.portals?.inside,
       }
       this.walker.update(dt, wx * pace, wz * pace, this.input.jumpEdge && !takeoff, this.world, flight)
       if (!wasFlying && this.walker.flying) {
@@ -932,7 +993,9 @@ export class Game {
         this.hud.noteCoach()
       } else if (this.walker.landFx === 'pound') {
         this.audio.thud()
-        this.hud.toast('Ground pound.')
+        this.feel.shout('Ground pound')
+        this.traffic.quake(this.walker.x, this.walker.z, 13, 4.6)
+        this.litter.blast(this.walker.x, this.walker.z, 11, 9)
       } else if (this.walker.landFx === 'soft') this.audio.whoosh(0.45)
       else if (wasGrounded && !this.walker.onGround && !this.walker.flying) this.audio.blip('jump', this.walker.kid.bright)
       if (this.walker.onGround && !this.walker.flying && this.walker.speed > 1.8 && !this.walker.swimming) {
@@ -944,29 +1007,35 @@ export class Game {
         }
       }
     } else if (this.active) {
-      const vehicleInput: VehicleInput = {
-        throttle: this.input.throttle,
-        steer: this.input.steer,
-        handbrake: this.input.handbrake && this.ride === 'car',
-        ascend: this.ride === 'heli' ? this.input.ascend : 0,
-      }
-      this.active.update(dt, vehicleInput, this.world)
+      this.active.update(dt, this.hands(this.active), this.world)
+      if (this.leaving && !this.active.airborne && Math.abs(this.active.speed) < 2.2) this.dismount()
       this.walker.animate(dt)
       if (this.active === this.wagon && Math.abs(this.wagon.speed) > 0.8) {
-        this.hoof -= dt
+        this.hoof -= dt * (0.6 + Math.abs(this.wagon.speed) * 0.09)
         if (this.hoof <= 0) {
           this.audio.clop()
           this.hoof = 0.42
         }
       }
     }
-    if (!this.portals?.inside) this.bumpCars()
-    if (this.juice && this.activities && this.rewards && !this.portals?.inside) {
+    if (this.settling) {
+      const { ride } = this.settling
+      this.settling.t -= dt
+      if (ride !== this.active && ride.group.visible) ride.update(dt, NO_HANDS, this.world)
+      if (this.settling.t <= 0 || ride === this.active) this.settling = null
+    }
+    if (this.active !== this.heli && this.settling?.ride !== this.heli) this.heli.coast(dt)
+    if (!this.portals?.inside) {
+      this.bumpCars()
+      this.nudgeLitter(dt)
+    }
+    this.feel.update(dt, this.active, this.walker, this.input)
+    this.garage.update(dt, this.position().x, this.position().z)
+    if (this.activities && this.rewards && !this.portals?.inside) {
       const here = this.position()
-      this.juice.update(dt, this.active instanceof Car ? this.active : null)
       const dusk = this.atmo.sunAlt < 0.22 && this.atmo.sunAlt > -0.12
       if (this.eraId !== 'today') this.deliveries.clear()
-      const run = this.eraId === 'today' ? this.deliveries.update(dt, here.x, here.y, here.z, this.world) : null
+      const run = this.eraId === 'today' ? this.deliveries.update(dt, here.x, here.y, here.z, this.world, this.fun?.busy) : null
       const note = this.activities.update(dt, here.x, here.y, here.z, this.world, this.discover, dusk)
       for (const item of [note, run]) {
         if (!item) continue
@@ -974,6 +1043,8 @@ export class Game {
         else this.hud.toast(item.text)
       }
       this.rewards.step(here.x, here.z, this.discover.placeCount().found)
+      const { input } = this
+      this.fun?.update(dt, this.who(), { use: input.useEdge, held: input.using, move: Math.min(1, Math.hypot(input.moveX, input.moveY)) }, this.kidId)
     }
     if (this.portals?.inside) this.portals.contain(this.walker.x, this.walker.z, (dx, dz) => this.walker.ease(dx, dz))
     else this.softenEdge(dt)
@@ -986,28 +1057,74 @@ export class Game {
     }
   }
 
-  /** Cars are solid, whether they are parked or driving. */
+  /** Said once a session for each kind of ride. */
+  private coach(ride: Mount): void {
+    if (this.coached.has(ride.kind)) return
+    this.coached.add(ride.kind)
+    const touch = this.input.usingTouch
+    const turbo = touch ? 'Tap Turbo to keep getting faster.' : 'Hold Shift for turbo.'
+    const trick = ride instanceof Car
+      ? touch ? 'Hold Drift in a bend, then let go for a boost.' : 'Hold Space in a bend to drift, then let go for a boost.'
+      : ride instanceof Bike
+        ? touch ? 'Hold Hop, then let go. Steer as you leave the ground to spin.' : 'Hold Space, then let go to hop. Steer as you leave the ground to spin.'
+        : ''
+    this.hud.toast(`${turbo} ${trick}`.trim())
+  }
+
+  private readonly coached = new Set<string>()
+
+  /** What the player is asking of the ride. */
+  private hands(ride: Mount): VehicleInput {
+    const { input } = this
+    let { throttle } = input
+    if (input.cruise && throttle > -0.3) throttle = 1
+    // One thumb cannot hold two pedals, so sliding keeps the gas on.
+    if (input.usingTouch && input.handbrake && ride instanceof Car && ride.speed > 7 && throttle >= 0) throttle = 1
+    if (this.leaving) {
+      if (throttle > 0.3) this.leaving = false
+      else throttle = ride.speed > 0.5 ? -1 : 0
+    }
+    return {
+      throttle,
+      steer: input.steer,
+      handbrake: input.handbrake && (ride instanceof Car || ride instanceof Bike),
+      ascend: ride === this.heli ? input.ascend : 0,
+      turbo: input.turbo,
+    }
+  }
+
+  /** The player as something that runs into things. */
+  private mover(): Mover {
+    const { active, walker } = this
+    return active ? { vx: active.vx, vz: active.vz, mass: active.mass } : { vx: walker.vx, vz: walker.vz, mass: 0.12 }
+  }
+
+  /** Cars are solid, whether they are parked or driving. Hit hard enough, they slide. */
   private bumpCars(): void {
     const ride = this.active
-    if (this.ride === 'heli' && this.heli.agl > 2) return
-    const pos = this.position()
-    const long = this.ride === 'car' ? 1.25 : 0
-    let hard = false
+    if (ride === this.heli && this.heli.agl > 2) return
     // A car is tested at its nose and its tail.
-    for (const end of long ? [long, -long] : [0]) {
+    for (const end of ride instanceof Car || ride === this.wagon ? [1.25, -1.25] : [0]) {
       const at = this.position()
       const f = forwardFromHeading(at.heading)
-      const push = this.traffic.collide(at.x + f.x * end, at.z + f.z * end, at.y, ride ? (long ? 0.85 : 0.45) : 0.32)
+      const push = this.traffic.collide(at.x + f.x * end, at.z + f.z * end, at.y, ride ? (end ? 0.85 : 0.45) : 0.32, this.mover())
       if (!push.hit) continue
-      hard = true
-      if (ride) ride.ease(push.dx, push.dz)
-      else this.walker.ease(push.dx, push.dz)
+      if (!ride) {
+        this.walker.ease(push.dx, push.dz)
+        continue
+      }
+      ride.x += push.dx
+      ride.z += push.dz
+      ride.shove(push.dvx, push.dvz)
+      if (push.force > 1.5) this.feel.crash(at.x + f.x * end, at.y, at.z + f.z * end, push.force)
     }
-    if (hard && ride && pos.speed > 5 && this.atmo.time - this.lastBump > 0.8) {
-      this.lastBump = this.atmo.time
-      this.audio.thud()
-      navigator.vibrate?.(24)
-    }
+  }
+
+  private nudgeLitter(dt: number): void {
+    const at = this.position()
+    const feet = this.active ? at.y : this.walker.y
+    this.litter.update(dt, at.x, feet, at.z, this.mover(), this.active instanceof Car || this.active === this.wagon ? 1.35 : this.active ? 0.5 : 0.3)
+    if (this.active === this.heli && this.heli.agl < 7 && this.heli.power > 0.8) this.litter.blast(at.x, at.z, 9, (7 - this.heli.agl) * 0.9)
   }
 
   private nearestRide(reach = 3.5): Mount | null {
@@ -1033,6 +1150,7 @@ export class Game {
   }
 
   private rideName(ride: Mount): string {
+    if (this.garage.isLoan(ride)) return (ride as Car).name
     if (ride === this.heli) return 'helicopter'
     if (ride === this.bike) return 'bike'
     if (ride === this.wagon) return 'wagon'
@@ -1059,7 +1177,7 @@ export class Game {
       this.travelTakeoff = true
       return
     }
-    const ride = kind === 'bike' ? this.bike : kind === 'heli' ? this.heli : this.car
+    const ride = kind === 'bike' ? this.bike : kind === 'heli' ? this.heli : this.car.group.visible ? this.car : this.vintage
     if (!ride) return
     const heading = this.walker.heading
     const right = rightFromHeading(heading)
@@ -1068,7 +1186,7 @@ export class Game {
     if (this.walker.flying) this.travelSettle = true
     if (this.ride !== 'foot') this.dismount()
     ride.place(x, z, heading, this.world)
-    this.hud.poof(kind === 'bike' ? 'Bike' : kind === 'heli' ? 'Helicopter' : 'Car')
+    if (this.coached.has(ride.kind)) this.hud.poof(kind === 'bike' ? 'Bike' : kind === 'heli' ? 'Helicopter' : 'Car')
     this.audio.whoosh(0.7)
     this.mount(ride, true)
   }
@@ -1087,6 +1205,7 @@ export class Game {
       this.hud.toast('This memory couldn’t be opened.')
       return
     }
+    if (!this.portals?.inside && this.fun?.use()) return
     if (this.ride === 'foot' && !this.walker.flying && !this.nearestRide() && this.nearClock()) {
       this.pause()
       this.hud.toast('Wind the town clock.')
@@ -1102,17 +1221,49 @@ export class Game {
         this.hud.toast('Set the helicopter down before you hop out.')
         return
       }
+      // Moving too fast to step off: pull up first.
+      if (this.ride !== 'heli' && (this.active?.airborne || Math.abs(this.active?.speed ?? 0) > 2.2)) {
+        this.leaving = !this.leaving
+        return
+      }
       this.dismount()
       return
     }
+    if (this.walker.flying) return
     const ride = this.nearestRide()
-    if (!ride) return
-    this.mount(ride, true)
+    if (ride) {
+      this.mount(ride, true)
+      return
+    }
+    const offer = this.garage.offer(this.walker.x, this.walker.z, this.walker.y)
+    const loan = offer && this.garage.borrow(offer)
+    if (!loan) return
+    const fresh = !this.coached.has('car')
+    this.mount(loan.car, true)
+    this.feats.tell('borrow')
+    if (loan.first) {
+      this.hud.showStory({
+        kicker: 'A gift from the town',
+        title: 'The Key to the City',
+        history: 'The town gave you a big brass key for being such good neighbors. It turns out it starts every car in Lafayette.',
+        line: `${loan.line} Leave the car anywhere. It knows its own way home.`,
+      })
+    } else if (!fresh) this.hud.toast(loan.line)
   }
 
   private mount(ride: Mount, cutCam: boolean): void {
+    const last = this.active
+    if (last && last !== ride) {
+      this.settling = { ride: last, t: 2 }
+      if (this.garage.isLoan(last)) this.garage.giveBack()
+    }
+    this.leaving = false
+    this.input.cruise = false
     this.ride = ride.kind
     this.active = ride
+    ride.dip(ride instanceof Bike ? 0.5 : 0.9)
+    if (ride instanceof Car) this.audio.door()
+    this.coach(ride)
     this.walker.sit(true, ride instanceof Bike ? ride.pedals : null)
     ride.seat.add(this.walker.group)
     this.walker.group.position.set(0, -this.walker.hipY, 0)
@@ -1132,14 +1283,38 @@ export class Game {
       x = ride.x - right.x * 1.9
       z = ride.z - right.z * 1.9
     }
-    const resolved = this.world.blockers.resolve(x, z, 0.4)
+    // Set down on a roof, you step out onto the roof, on whichever side has some.
+    const roof = ride === this.heli ? this.world.blockers.roofAt(ride.x, ride.z) : null
+    const up = roof != null && Math.abs(ride.y - roof) < 1.5
+    const resolved = up ? this.roofBeside(ride, roof) : this.world.blockers.resolve(x, z, 0.4)
     this.scene.add(this.walker.group)
     this.walker.group.visible = true
     this.walker.sit(false)
-    this.walker.place(resolved.x, this.world.surface(resolved.x, resolved.z, null), resolved.z, ride.heading)
+    this.walker.place(resolved.x, up ? roof : this.world.surface(resolved.x, resolved.z, null), resolved.z, ride.heading)
+    // Step off with some of the speed still in the legs.
+    this.walker.vx = ride.vx * 0.8
+    this.walker.vz = ride.vz * 0.8
     this.ride = 'foot'
     this.active = null
+    this.leaving = false
+    this.input.cruise = false
+    ride.dip(-0.8)
+    if (ride instanceof Car) this.audio.door()
+    if (this.garage.isLoan(ride)) this.garage.giveBack()
+    else this.settling = { ride, t: 2.5 }
     this.cam.snap(ride.heading)
+  }
+
+  /** Clear of the cabin and still on this roof. */
+  private roofBeside(ride: Mount, roof: number): { x: number; z: number } {
+    for (const turn of [0.5, -0.5, 0, 1]) {
+      const a = ride.heading + turn * Math.PI
+      const x = ride.x + Math.sin(a) * 2
+      const z = ride.z - Math.cos(a) * 2
+      const there = this.world.blockers.roofAt(x, z)
+      if (there != null && Math.abs(there - roof) < 0.6) return { x, z }
+    }
+    return { x: ride.x, z: ride.z }
   }
 
   private horn(): void {
@@ -1335,13 +1510,11 @@ export class Game {
   private readonly ear = new THREE.Vector3()
 
   private mixAudio(pos: { x: number; z: number; speed: number }): void {
-    const rush = this.walker.flying ? Math.min(1.35, this.walker.airSpeed / 16) : 0
+    const rush = this.walker.flying ? Math.min(1.8, this.walker.airSpeed / 22) : Math.min(1, pos.speed / 34)
     this.audio.wind(0.15 + this.atmo.wind * 0.6 + (this.ride === 'heli' ? 0.35 : 0) + rush)
     this.audio.rotor(0.7, this.heli.rpm())
-    const engine = this.active === this.wagon ? 0 : this.ride === 'car' ? (this.active === this.vintage ? 0.75 : 1) : this.ride === 'bike' ? 0.35 : 0
-    this.audio.engine(engine, pos.speed)
     this.camera.getWorldDirection(this.ear)
-    this.audio.hear(this.camera.position, this.ear, this.heli, this.car)
+    this.audio.hear(this.camera.position, this.ear, this.heli, this.active ?? this.car)
     const lake = this.meta?.places.find((place) => place.id === 'reservoir')
     const station = this.meta?.places.find((place) => place.id === 'bart')
     const waterNear = lake ? Math.max(0, 1 - Math.hypot(pos.x - lake.x, pos.z - lake.z) / 280) : 0
@@ -1375,17 +1548,28 @@ export class Game {
     const clock = this.ride === 'foot' && !flying && !near && !this.portals?.inside && this.nearClock()
     const touch = this.input.usingTouch
     const portal = this.portals?.hint(this.ride === 'foot' && !flying, touch) ?? { prompt: null, use: null }
-    const pill = portal.use ?? (clock ? 'Town clock' : near ? `Hop on ${this.rideName(near)}` : swap ? 'Hop out' : this.ride !== 'foot' ? 'Hop out' : null)
+    const todo = !portal.use && !this.portals?.inside ? (this.fun?.offer() ?? null) : null
+    const offer = this.ride === 'foot' && !flying && !near && !clock && !this.portals?.inside ? this.garage.offer(pos.x, pos.z, pos.y) : null
+    const pill = portal.use ?? todo ?? (offer ? `Borrow this ${CAR_NAMES[offer.kind]}` : clock ? 'Town clock' : near ? `Hop on ${this.rideName(near)}` : swap ? 'Hop out' : this.ride !== 'foot' ? 'Hop out' : null)
     this.hud.setUseLabel(pill)
     const wheels = this.ride !== 'foot' && this.ride !== 'heli'
-    this.hud.setContext(flying || this.ride === 'heli' ? 'Up' : this.ride === 'car' ? 'Drift' : wheels ? null : 'Jump')
+    this.hud.setContext(flying || this.ride === 'heli' ? 'Up' : this.active instanceof Car ? 'Drift' : this.ride === 'bike' ? 'Hop' : wheels ? null : 'Jump')
+    this.hud.setTurbo(this.active ? this.active.turbo : this.walker.turbo, this.input.cruise, this.ride === 'bike' || this.ride === 'car')
     this.hud.setPedals(wheels ? 'Go' : null, wheels ? 'Brake' : flying || this.ride === 'heli' ? 'Down' : null)
     const prompt = portal.prompt
       ? portal.prompt
+      : todo
+      ? touch || this.fun?.panel.speaking
+        ? ''
+        : `Press E: ${todo}`
       : near
       ? touch
         ? ''
         : `Press E to ride the ${this.rideName(near)}`
+      : offer
+      ? touch
+        ? ''
+        : `Press E to borrow this ${CAR_NAMES[offer.kind]}`
       : clock
         ? touch
           ? ''
@@ -1446,8 +1630,9 @@ export class Game {
       heading: pos.heading,
       gems: this.rewards?.gemsLabel() ?? '0 gems',
       distance: this.rewards?.distanceLabel() ?? '0 m',
-      activity: this.deliveries?.label() || this.activities?.label() || '',
-      route: this.deliveries?.route?.points ?? null,
+      activity: this.fun?.label() || this.deliveries?.label() || this.activities?.label() || '',
+      route: this.fun?.route ?? this.deliveries?.route?.points ?? null,
+      todo: this.portals?.inside ? [] : (this.fun?.marks() ?? []),
       miniSpan: flying || this.ride === 'heli' ? 700 : 220,
     })
   }
@@ -1590,7 +1775,11 @@ export class Game {
     }
     this.discover.setYear(spec.year)
     this.world.setEra(spec.year)
+    this.fun?.setLive(id === 'today')
+    if (this.active && this.garage.isLoan(this.active)) this.dismount()
+    this.garage.clear()
     this.traffic.setYear(spec.year)
+    this.litter.setYear(spec.year)
     this.showEraRides(spec)
     this.audio.setEraBed(id === 'fifties')
     this.hud.setEra(id, spec.id === 'today' ? 'Today' : `${spec.short} · ${spec.label}`)
@@ -1676,6 +1865,10 @@ export class Game {
 
   private togglePause(): void {
     if (this.eraAnim) return
+    if (this.fun?.panel.open) {
+      this.fun.panel.toggle(false)
+      return
+    }
     if (this.mode === 'boot' || this.mode === 'title') return
     if (this.hud.mapOpen) {
       this.hud.toggleMap(false)
@@ -1690,6 +1883,8 @@ export class Game {
   }
 
   private pause(): void {
+    this.audio.engine(0, 0, 0)
+    this.audio.tires(0, true, 0)
     this.mode = 'pause'
     this.input.allowLock = false
     if (document.pointerLockElement) document.exitPointerLock()
@@ -1716,31 +1911,21 @@ export class Game {
     const pause = this.mode === 'pause'
     const w = Math.max(1, window.innerWidth)
     const h = Math.max(1, window.innerHeight)
-    const dist = pause ? 3.4 : 4.4
+    const dist = 4.4
     const metresPerPx = (2 * dist * Math.tan((this.camera.fov * Math.PI) / 360)) / h
     // On the way in, both stand full length on the space above the cards, side by side.
-    const floor = (document.getElementById('cast-kicker')?.getBoundingClientRect().top ?? h * 0.7) - 22
+    const floor = (document.getElementById('cast-kicker')?.getBoundingClientRect().top ?? h * 0.7) - 34
     const tall = Math.max(60, Math.min(floor - Math.max(18, h * 0.06), w * 0.92))
     const apart = Math.max(172, tall * 0.56)
-    const sheet = document.getElementById('cast')?.getBoundingClientRect()
     let shown = 0
     buttons.forEach((button) => {
       const id = (button.dataset.kid || 'milo') as KidId
       const kid = id === 'juniper' ? this.juniper : this.milo
-      let x = w / 2 + (id === 'juniper' ? apart / 2 : -apart / 2)
-      let y = floor
-      let scale = (tall * metresPerPx) / KID_HEIGHT
-      let show = true
-      if (pause) {
-        const rect = button.getBoundingClientRect()
-        x = rect.left + rect.width / 2
-        y = rect.top + rect.height * 0.32
-        scale = Math.max(0.35, (rect.height * 0.5 * metresPerPx) / 1.55)
-        // The head sits above the card. Hide it once it would cross a 12px inset under the sheet top.
-        const headTop = rect.top - rect.height * 0.22
-        const modelBottom = rect.top + rect.height * 0.62
-        show = !!sheet && rect.height > 24 && headTop >= sheet.top + 12 && modelBottom <= sheet.bottom - 8
-      }
+      const x = w / 2 + (id === 'juniper' ? apart / 2 : -apart / 2)
+      const y = floor
+      const scale = (tall * metresPerPx) / KID_HEIGHT
+      // The pause sheet has portraits of its own.
+      const show = !pause
       kid.stand(this.camera, (x / w) * 2 - 1, 1 - (y / h) * 2, dist, scale)
       kid.group.visible = show
       if (show) shown += 1

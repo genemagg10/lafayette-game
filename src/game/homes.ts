@@ -177,6 +177,7 @@ export class Homes {
   private readonly nearestRoad: (x: number, z: number, max: number) => RoadSpot | null
   /** True on asphalt, as surveyed. */
   private readonly onStreet: (x: number, z: number) => boolean
+  private readonly onTrail: (x: number, z: number) => boolean
   /** Built pieces go here, to be warmed up and shown. */
   private readonly finished: { push(piece: Group): unknown }
   private readonly homes: Home[]
@@ -196,11 +197,13 @@ export class Homes {
     height: Heightfield,
     nearestRoad: (x: number, z: number, max: number) => RoadSpot | null,
     onStreet: (x: number, z: number) => boolean,
+    onTrail: (x: number, z: number) => boolean,
     finished: { push(piece: Group): unknown },
   ) {
     this.height = height
     this.nearestRoad = nearestRoad
     this.onStreet = onStreet
+    this.onTrail = onTrail
     this.finished = finished
     this.homes = rows.map((row) => this.settle(row))
     for (const home of this.homes) {
@@ -263,6 +266,18 @@ export class Homes {
   /** World x and z of a point `away` metres in front of a wall. */
   private spot(home: Home, face: Face, u: number, away: number): [number, number] {
     return place(home, ...off(face, u, away))
+  }
+
+  /** Front doors around a spot: the sill, and which way the door looks. */
+  doorsNear(x: number, z: number, reach: number): { x: number; y: number; z: number; nx: number; nz: number }[] {
+    return this.homes.flatMap((home) => {
+      if (Math.hypot(home.x - x, home.z - z) > reach) return []
+      const door = this.openings(home).find((hole) => hole.kind === 'door')
+      if (!door) return []
+      const [dx, dz] = this.spot(home, door.face, door.u, 0)
+      const [ox, oz] = this.spot(home, door.face, door.u, 1)
+      return [{ x: dx, y: home.y + door.y, z: dz, nx: ox - dx, nz: oz - dz }]
+    })
   }
 
   private onFace(frame: Frame, home: Home, face: Face): Frame {
@@ -420,12 +435,10 @@ export class Homes {
         if (len > 6.5 && hash01(home.seed + 60) > 0.62) {
           const side = w > 4 ? (hash01(home.seed + 61) > 0.5 ? 0.26 : -0.26) * w : 0
           const t = 3.6 / len
-          cars.push({
-            x: ax + (bx - ax) * t + (-(bz - az) / len) * side,
-            z: az + (bz - az) * t + ((bx - ax) / len) * side,
-            heading: Math.atan2(bx - ax, -(bz - az)) + (hash01(home.seed + 62) > 0.4 ? Math.PI : 0),
-            seed: home.seed,
-          })
+          const x = ax + (bx - ax) * t + (-(bz - az) / len) * side
+          const z = az + (bz - az) * t + ((bx - ax) / len) * side
+          const heading = Math.atan2(bx - ax, -(bz - az)) + (hash01(home.seed + 62) > 0.4 ? Math.PI : 0)
+          if (!this.onTrail(x, z)) cars.push({ x, z, heading, seed: home.seed })
         }
       }
       if (home.style === Style.Shed) continue
@@ -460,7 +473,7 @@ export class Homes {
       const steps = Math.ceil(Math.hypot(bx - ax, bz - az) / 2)
       for (let i = 0; i <= steps; i++) {
         const [x, z] = [ax + ((bx - ax) * i) / steps, az + ((bz - az) * i) / steps]
-        if (this.touches(x, z, 0.5)) return false
+        if (this.touches(x, z, 0.5) || this.onTrail(x, z)) return false
         const road = this.nearestRoad(x, z, 14)
         if (road && Math.hypot(road.x - x, road.z - z) < road.w / 2 + 2.4) return false
       }

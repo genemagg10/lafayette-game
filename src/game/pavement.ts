@@ -1,12 +1,13 @@
 import { BufferAttribute, BufferGeometry, Mesh, type Group, type Material } from 'three/webgpu'
 import type { Heightfield } from './height.ts'
+import type { PaintFile } from './paint.ts'
 import type { Work } from './slices.ts'
 import { unpack } from './unpack.ts'
 
 /**
  * Every street, corner, cul-de-sac, median and parking lot in the shape the laser survey saw it, with
- * its gutters, curbs and sidewalks. scripts/streets packs one file per tile: a mesh of asphalt, and
- * for each metre or so of its rim, what borders it there.
+ * its gutters, curbs and sidewalks. scripts/streets packs one file per tile: a mesh of asphalt, for
+ * each metre or so of its rim, what borders it there, and the paint on it (see paint.ts).
  */
 
 const SIDE = 512
@@ -56,6 +57,8 @@ interface Tile {
   asphalt: Floor
   /** Sidewalks and driveway ramps, once built. */
   walks: Floor | null
+  /** Lines, words and parked cars, as traced. */
+  paint: PaintFile
 }
 
 /** Rim flags in the file. */
@@ -88,6 +91,11 @@ export class Pavement {
   at(x: number, z: number): number | null {
     const tile = this.under(x, z)
     return tile ? (tile.asphalt.at(x, z) ?? tile.walks?.at(x, z) ?? null) : null
+  }
+
+  /** What is painted and parked on one tile. */
+  paint(i: number, j: number): PaintFile | null {
+    return this.tiles.get(j * 64 + i)?.paint ?? null
   }
 
   private under(x: number, z: number): Tile | null {
@@ -453,5 +461,6 @@ function read(buffer: ArrayBuffer, x0: number, z0: number, height: Heightfield):
     index[k * 3 + 1] = b
     index[k * 3 + 2] = b + third(k)
   }
-  return { x0, z0, x, y, z, sunk, look, index, rings, flags, asphalt: new Floor(x0, z0, x, y, z, index), walks: null }
+  const paint = JSON.parse(new TextDecoder().decode(bytes.subarray(at))) as PaintFile
+  return { x0, z0, x, y, z, sunk, look, index, rings, flags, asphalt: new Floor(x0, z0, x, y, z, index), walks: null, paint }
 }

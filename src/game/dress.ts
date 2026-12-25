@@ -3,11 +3,9 @@ import type { Heightfield } from './height.ts'
 import { F_WATER } from './height.ts'
 import type { Road } from './types.ts'
 import { Instances } from './instances.ts'
-import { hash01, headingFromForward } from './math.ts'
+import { hash01 } from './math.ts'
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { foliageMaterial } from './materials.ts'
-import { parkedCar, type CarState } from './cars.ts'
-import { START } from './start.ts'
 
 /** A clipped shrub: a ball with its leaves standing off it. */
 function shrub(): THREE.BufferGeometry {
@@ -41,16 +39,14 @@ function ironwork(): THREE.BufferGeometry {
   return mergeGeometries(parts) ?? parts[0]
 }
 
-/** Planters and benches along Mt. Diablo Boulevard. Returns the cars parked at its curbs. */
+/** Planters and benches along Mt. Diablo Boulevard. */
 export function dressTown(
   root: THREE.Object3D,
   roads: Road[],
   height: Heightfield,
   spawn: { x: number; z: number },
   sibling: (x: number, z: number, dx: number, dz: number, name: string) => number,
-  nearJunction: (x: number, z: number, name: string, slack: number) => boolean,
-): CarState[] {
-  const cars: CarState[] = []
+): void {
   const spots: { x: number; z: number; h: number; side: number; salt: number }[] = []
   for (const road of roads) {
     if (!/diablo boulevard/i.test(road.n) || road.d) continue
@@ -75,22 +71,10 @@ export function dressTown(
           const side = gap ? -Math.sign(gap) : hash01((z * 5) | 0) > 0.5 ? 1 : -1
           const at = (off: number) => ({ x: x - dz * off * side, z: z + dx * off * side })
           const salt = spots.length * 17 + ((x * 10) | 0)
-          // Street furniture stands back from the curb. The car sits in the bay beside it.
+          // Street furniture stands back from the curb.
           const walk = at(road.w * 0.5 + 1.5)
           if ((height.flag(walk.x, walk.z) & F_WATER) === 0) {
             spots.push({ ...walk, h: Math.atan2(dx, -dz), side, salt })
-            // Leave the corners clear, so nobody parks on a crosswalk.
-            if (gap && hash01(salt + 3) > 0.25 && !nearJunction(x, z, road.n, 11)) {
-              const bay = at(road.w * 0.5 - 1.15)
-              // The player's own cars wait at the park.
-              if (Math.min(Math.hypot(bay.x - START.car.x, bay.z - START.car.z), Math.hypot(bay.x - START.vintage.x, bay.z - START.vintage.z)) < 7) {
-                d += 11
-                continue
-              }
-              // Parked with the traffic, so the other carriageway is on the left.
-              const way = gap < 0 ? 1 : -1
-              cars.push(parkedCar(bay.x, height.sample(bay.x, bay.z) + 0.1, bay.z, headingFromForward(dx * way, dz * way), salt))
-            }
           }
         }
         d += 11
@@ -98,7 +82,7 @@ export function dressTown(
       carry = d - len
     }
   }
-  if (!spots.length) return cars
+  if (!spots.length) return
 
   const dummy = new THREE.Object3D()
   const potGeo = new THREE.LatheGeometry(
@@ -141,5 +125,4 @@ export function dressTown(
     mesh.receiveShadow = true
   }
   root.add(seats, legs)
-  return cars
 }

@@ -11,6 +11,8 @@ interface Route { pts: Pt[]; cum: number[]; len: number; name: string; width: nu
 interface Stop { route: Route; d: number; x: number; z: number }
 
 const CELL = 90
+/** What a parked or driven car weighs beside the player's. */
+const CAR_MASS = 1.6
 
 function makeRoute(road: Road): Route | null {
   const pts: Pt[] = []
@@ -150,9 +152,54 @@ interface Driver extends CarState {
   pace: number
   wait: number
   look: number
+  /** A borrowed car on its way back. */
+  homeward?: boolean
+}
+
+/** Something moving that may run into cars. */
+export interface Mover {
+  vx: number
+  vz: number
+  mass: number
+}
+
+export interface Bump {
+  dx: number
+  dz: number
+  hit: boolean
+  /** Change of speed for whoever ran into the car. */
+  dvx: number
+  dvz: number
+  /** How fast the two met. */
+  force: number
+}
+
+/** A car that has been knocked and is sliding to a stop, blinking about it. */
+interface Slide {
+  vx: number
+  vy: number
+  vz: number
+  turn: number
+  rock: number
+  /** How the car leaned before it was hit. */
+  lean: number
+  ground: number
+  blink: number
+}
+
+/** A borrowed car left somewhere, on its way back to where it was borrowed. */
+interface Stray {
+  car: CarState
+  home: { x: number; z: number } | null
+  /** Seconds since it was left. */
+  t: number
+  driver: Driver | null
 }
 
 interface Walker {
+  /** Height and speed of a hop out of the way. */
+  up: number
+  hop: number
   person: Person
   route: Route | null
   d: number
@@ -212,6 +259,14 @@ export class Traffic {
   private duckCenter = new THREE.Vector3()
   /** Called when a driver leans on the horn. */
   onHorn: ((distance: number) => void) | null = null
+  /** Called when a knocked car starts to blink and chirp. */
+  onChirp: ((distance: number) => void) | null = null
+  /** Called when a borrowed car sets off for home on its own. */
+  onHome: (() => void) | null = null
+  private readonly slides = new Map<CarState, Slide>()
+  private readonly strays: Stray[] = []
+  /** Spaces whose cars are out on loan. */
+  private readonly empty: { x: number; z: number }[] = []
 
   constructor(scene: THREE.Scene, roads: Road[], world: World, lake: { x: number; z: number }, camera: THREE.Camera, base: string) {
     this.world = world
@@ -236,7 +291,7 @@ export class Traffic {
           person.root.scale.setScalar(0.96 + hash01(i * 5) * 0.08)
           person.root.visible = false
           scene.add(person.root)
-          this.walkers.push({ person, route: null, d: 0, dir: 1, side: 1, offset: 0, x: 0, y: 0, z: 0, heading: 0, v: 0, pace: 1.15 + hash01(i * 11) * 0.4, phase: i * 1.3 })
+          this.walkers.push({ person, route: null, d: 0, dir: 1, side: 1, offset: 0, up: 0, hop: 0, x: 0, y: 0, z: 0, heading: 0, v: 0, pace: 1.15 + hash01(i * 11) * 0.4, phase: i * 1.3 })
         })
         .catch((err) => console.warn('person unavailable', model, err))
     })
@@ -246,7 +301,7 @@ export class Traffic {
   /** Fewer neighbours on a small device. */
   setQuality(tier: 'low' | 'medium' | 'high'): void {
     this.quota = tier === 'high' ? { cars: 22, people: 12 } : tier === 'medium' ? { cars: 15, people: 8 } : { cars: 9, people: 5 }
-    this.fleet.range = tier === 'high' ? 340 : tier === 'medium' ? 260 : 180
+    this.fleet.setQuality(tier)
   }
 
   setYear(year: number): void {
@@ -262,16 +317,15 @@ export class Traffic {
   }
 
   /**
-   * Push a circle out of any car it overlaps. Returns the push, and how hard the cars met.
-   * Moving cars stop when they are hit.
+   * Push a circle out of any car it overlaps. With a `mover` the two trade speed, and the car
+   * slides away as far as the blow was hard. Returns the push, and what the blow does to the mover.
    */
-  collide(x: number, z: number, y: number, radius: number): { dx: number; dz: number; hit: boolean } {
-    let dx = 0
-    let dz = 0
+  collide(x: number, z: number, y: number, radius: number, mover: Mover | null = null): Bump {
+    const out: Bump = { dx: 0, dz: 0, hit: false, dvx: 0, dvz: 0, force: 0 }
     const test = (car: CarState) => {
-      const ox = x + dx - car.x
-      const oz = z + dz - car.z
-      if (ox * ox + oz * oz > 30 || Math.abs(y - car.y) > 1.7) return false
+      const ox = x + out.dx - car.x
+      const oz = z + out.dz - car.z
+      if (ox * ox + oz * oz > 30 || Math.abs(y - car.y) > 1.35) return false
       const sin = Math.sin(car.heading)
       const cos = Math.cos(car.heading)
       const along = ox * sin - oz * cos
@@ -281,31 +335,201 @@ export class Traffic {
       if (Math.abs(along) > halfL || Math.abs(across) > halfW) return false
       const outL = halfL - Math.abs(along)
       const outW = halfW - Math.abs(across)
+      let nx: number
+      let nz: number
+      const deep = Math.min(outL, outW)
       if (outW < outL) {
         const s = Math.sign(across) || 1
-        dx += cos * outW * s
-        dz += sin * outW * s
+        nx = cos * s
+        nz = sin * s
       } else {
         const s = Math.sign(along) || 1
-        dx += sin * outL * s
-        dz -= cos * outL * s
+        nx = sin * s
+        nz = -cos * s
       }
+      out.dx += nx * deep
+      out.dz += nz * deep
+      out.hit = true
+      if (!mover) return true
+      const slide = this.slides.get(car)
+      const into = -((mover.vx + out.dvx - (slide?.vx ?? 0)) * nx + (mover.vz + out.dvz - (slide?.vz ?? 0)) * nz)
+      if (into <= 0.3) return true
+      const share = mover.mass / (mover.mass + CAR_MASS)
+      out.dvx += nx * into * 1.25 * (1 - share)
+      out.dvz += nz * into * 1.25 * (1 - share)
+      out.force = Math.max(out.force, into)
+      // Too light a touch to shift a parked car.
+      if (into * share < 1.2) return true
+      const push = into * 1.25 * share
+      this.knock(car, -nx * push, -nz * push, clamp((oz * nx - ox * nz) * 0.6, -1, 1) * push * 0.2, Math.min(2.2, push * 0.13))
       return true
     }
-    let hit = false
-    for (const car of this.world.parked()) if (test(car)) hit = true
+    for (const car of this.standing(x, z, 6)) test(car)
     for (const car of this.drivers) {
       if (!car.route || !test(car)) continue
-      hit = true
       car.v = 0
-      car.wait = 1.6
+      car.wait = 1.4
     }
-    return { dx, dz, hit }
+    return out
   }
 
-  update(dt: number, time: number, px: number, pz: number, py: number, onFoot: boolean, playerSpeed: number): void {
+  /** Set a car sliding. */
+  private knock(car: CarState, vx: number, vz: number, turn: number, up: number): void {
+    const slide = this.slides.get(car) ?? { vx: 0, vy: 0, vz: 0, turn: 0, rock: 0, lean: car.roll, ground: car.y, blink: 0 }
+    slide.vx += vx
+    slide.vz += vz
+    slide.vy = Math.max(slide.vy, up)
+    slide.turn = clamp(slide.turn + turn, -2.5, 2.5)
+    slide.rock = Math.min(1, slide.rock + Math.hypot(vx, vz) * 0.12 + up * 0.15)
+    if (slide.blink <= 0) {
+      slide.blink = 2.6
+      this.onChirp?.(Math.hypot(car.x - this.eye.x, car.z - this.eye.z))
+    }
+    this.slides.set(car, slide)
+  }
+
+  /** A thump on the ground makes every car nearby jump. */
+  quake(x: number, z: number, reach: number, power: number): void {
+    for (const car of [...this.standing(x, z, reach), ...this.drivers.filter((driver) => driver.route)]) {
+      const d = Math.hypot(car.x - x, car.z - z)
+      if (d > reach) continue
+      const k = 1 - d / reach
+      this.knock(car, ((car.x - x) / (d || 1)) * k * power * 0.3, ((car.z - z) / (d || 1)) * k * power * 0.3, 0, power * (0.35 + k * 0.65))
+    }
+  }
+
+  private slideCars(dt: number): void {
+    for (const [car, slide] of this.slides) {
+      const v = Math.hypot(slide.vx, slide.vz)
+      const keep = v > 0 ? Math.max(0, v - 8.5 * dt) / v : 0
+      slide.vx *= keep
+      slide.vz *= keep
+      slide.turn *= Math.exp(-3.5 * dt)
+      car.heading += slide.turn * dt
+      if (v > 0.02) {
+        const at = this.world.blockers.resolve(car.x + slide.vx * dt, car.z + slide.vz * dt, 1.05, car.y)
+        if (at.hit) slide.vx = slide.vz = 0
+        if (!this.world.isDeep(at.x, at.z)) {
+          car.x = at.x
+          car.z = at.z
+        }
+      }
+      slide.ground = this.world.surface(car.x, car.z, slide.ground)
+      slide.vy -= 13 * dt
+      car.y += slide.vy * dt
+      if (car.y < slide.ground) {
+        car.y = slide.ground
+        slide.rock = Math.min(1, slide.rock + Math.max(0, -slide.vy - 1) * 0.08)
+        slide.vy = slide.vy < -1.6 ? -slide.vy * 0.28 : 0
+      }
+      slide.rock *= Math.exp(-1.7 * dt)
+      slide.blink -= dt
+      car.roll = slide.lean + Math.sin(slide.blink * 15) * slide.rock * 0.07
+      if (slide.blink > 0) car.brake = Math.sin(slide.blink * 14) > 0 ? 1 : 0
+      else if (v < 0.05 && slide.rock < 0.03 && slide.vy === 0) {
+        car.brake = 0
+        car.roll = slide.lean
+        this.slides.delete(car)
+      }
+    }
+  }
+
+  /** The nearest car somebody on foot could borrow: parked, or stopped in the street. */
+  reachable(x: number, z: number, y: number, reach: number): CarState | null {
+    let best: CarState | null = null
+    let near = reach
+    const test = (car: CarState) => {
+      if (Math.abs(car.x - x) > 7 || Math.abs(car.z - z) > 7 || Math.abs(car.y - y) > 2) return
+      const sin = Math.sin(car.heading)
+      const cos = Math.cos(car.heading)
+      const along = Math.abs((x - car.x) * sin - (z - car.z) * cos)
+      const across = Math.abs((x - car.x) * cos + (z - car.z) * sin)
+      const d = Math.hypot(Math.max(0, along - 2.3), Math.max(0, across - 0.92))
+      if (d >= near) return
+      near = d
+      best = car
+    }
+    for (const car of this.standing(x, z, 10)) test(car)
+    for (const car of this.drivers) if (car.route && !car.homeward && car.v < 1.5) test(car)
+    return best
+  }
+
+  /** Take a car off the street. Says where it lives, if it has a space of its own. */
+  lend(car: CarState): { home: { x: number; z: number } | null; driven: boolean } {
+    this.slides.delete(car)
+    const stray = this.strays.findIndex((it) => it.car === car)
+    if (stray >= 0) {
+      const [{ home }] = this.strays.splice(stray, 1)
+      return { home, driven: false }
+    }
+    const driver = this.drivers.find((it) => it === car)
+    if (driver) {
+      driver.route = null
+      // It is somebody else's car from here on.
+      Object.assign(driver, carLook(this.seed++ * 7, this.year), { x: 0, y: -500, z: 0 })
+      return { home: null, driven: true }
+    }
+    const home = { x: car.x, z: car.z }
+    this.empty.push(home)
+    return { home, driven: false }
+  }
+
+  /** Leave a borrowed car here. After a while it drives itself home. */
+  leave(car: CarState, home: { x: number; z: number } | null): void {
+    this.strays.push({ car, home, t: 0, driver: null })
+  }
+
+  private sendHome(dt: number, px: number, pz: number): void {
+    for (const stray of [...this.strays]) {
+      const { car } = stray
+      const far = Math.hypot(car.x - px, car.z - pz)
+      stray.t += dt
+      if (stray.driver) {
+        if (stray.driver.route) continue
+      } else if (stray.t < 12 || far < 12) continue
+      else {
+        const lane = this.driving.around(car.x, car.z, 0, 34).sort((a, b) => Math.hypot(a.x - car.x, a.z - car.z) - Math.hypot(b.x - car.x, b.z - car.z))[0]
+        if (lane) {
+          const p = sample(lane.route, lane.d)
+          const along = Math.sin(car.heading) * p.dx - Math.cos(car.heading) * p.dz >= 0 ? 1 : -1
+          const dir = ([along, -along] as (1 | -1)[]).find((d) => this.laneAt(lane.route, lane.d, d, 1).legal) ?? 1
+          const { offset } = this.laneAt(lane.route, lane.d, dir, 1)
+          stray.driver = Object.assign(car, { route: lane.route, d: lane.d, dir, lane: 1, offset, v: 0, pace: 0.95, wait: 1.1, look: 0, homeward: true })
+          this.drivers.push(stray.driver)
+          this.onHome?.()
+          continue
+        }
+        if (far < 80) continue
+      }
+      this.strays.splice(this.strays.indexOf(stray), 1)
+      this.slides.delete(car)
+      if (stray.driver) this.drivers.splice(this.drivers.indexOf(stray.driver), 1)
+      if (stray.home) this.back.push(stray.home)
+    }
+    // Its space fills again while nobody is looking.
+    for (const home of [...this.back]) {
+      if (Math.hypot(home.x - px, home.z - pz) < 90) continue
+      this.back.splice(this.back.indexOf(home), 1)
+      this.empty.splice(this.empty.indexOf(home), 1)
+    }
+  }
+
+  private readonly back: { x: number; z: number }[] = []
+  private readonly eye = { x: 0, z: 0 }
+
+  /** Every car nobody is driving, within about `reach` of a spot. */
+  private *standing(x: number, z: number, reach: number): Iterable<CarState> {
+    for (const car of this.world.parked(x, z, reach)) if (!this.empty.length || !this.empty.some((at) => Math.abs(at.x - car.x) < 0.6 && Math.abs(at.z - car.z) < 0.6)) yield car
+    for (const stray of this.strays) if (!stray.driver) yield stray.car
+  }
+
+  update(dt: number, time: number, px: number, pz: number, py: number, onFoot: boolean, player: Mover): void {
+    this.eye.x = px
+    this.eye.z = pz
+    this.sendHome(dt, px, pz)
     this.updateCars(dt, time, px, pz, py, onFoot)
-    this.updatePeople(dt, px, pz, py, playerSpeed)
+    this.slideCars(dt)
+    this.updatePeople(dt, px, pz, py, player)
     this.updateBirds(dt)
     this.hold()
   }
@@ -319,7 +543,8 @@ export class Traffic {
 
   private *everyCar(): Iterable<CarState> {
     for (const car of this.drivers) if (car.route) yield car
-    yield* this.world.parked()
+    const { x, z } = this.camera.position
+    yield* this.standing(x, z, this.fleet.range)
   }
 
   /** Lane centre to the right of the route line, and which way traffic runs here. 0 is either way. */
@@ -379,11 +604,16 @@ export class Traffic {
 
   private updateCars(dt: number, time: number, px: number, pz: number, py: number, onFoot: boolean): void {
     this.drivers.forEach((car, index) => {
-      if (index >= this.quota.cars) {
+      const extra = car.homeward === true
+      if (index >= this.quota.cars && !extra) {
         car.route = null
         return
       }
       const range = Math.hypot(car.x - px, car.z - pz)
+      if (extra && (!car.route || range > 190)) {
+        car.route = null
+        return
+      }
       if (!car.route || range > 270) {
         if (!this.place(car, px, pz, car.route ? 130 : 45)) car.route = null
         return
@@ -484,7 +714,8 @@ export class Traffic {
     return clear
   }
 
-  private updatePeople(dt: number, px: number, pz: number, py: number, playerSpeed: number): void {
+  private updatePeople(dt: number, px: number, pz: number, py: number, player: Mover): void {
+    const speed = Math.hypot(player.vx, player.vz)
     this.walkers.forEach((walker, index) => {
       const { person } = walker
       if (index >= this.quota.people) {
@@ -525,17 +756,34 @@ export class Traffic {
       const gap = Math.hypot(px - walker.x, pz - walker.z)
       const near = Math.abs(py - walker.y) < 2.5 && gap < 3.4
       if (near) {
-        const away = headingFromForward(walker.x - px, walker.z - pz)
-        if (playerSpeed > 5) {
-          // Somebody is coming at them fast. Jump clear.
-          want = away
-          pace = 4.2
-        } else if (Math.abs(wrapAngle(headingFromForward(px - walker.x, pz - walker.z) - walker.heading)) < 1.1) {
+        if (speed <= 5 && Math.abs(wrapAngle(headingFromForward(px - walker.x, pz - walker.z) - walker.heading)) < 1.1) {
           // Meeting on the pavement: stop and look, or step round.
           pace = gap < 1.7 ? 0 : 0.6
           want += 0.5 * walker.side
         }
       }
+      if (speed > 5 && Math.abs(py - walker.y) < 2) {
+        // Somebody is coming at them fast. Work out where they will pass, and jump clear of it.
+        const ux = player.vx / speed
+        const uz = player.vz / speed
+        const ahead = (walker.x - px) * ux + (walker.z - pz) * uz
+        const side = (walker.x - px) * -uz + (walker.z - pz) * ux
+        const room = 1.25 + player.mass * 0.5
+        if (ahead > -2.5 && ahead < 3 + speed * 0.75 && Math.abs(side) < room) {
+          const s = Math.sign(side) || walker.side
+          want = headingFromForward(-uz * s, ux * s)
+          pace = 5.2
+          if (walker.up === 0 && ahead < 2 + speed * 0.45) walker.hop = 3.4
+          // Whatever happens, nobody is touched.
+          if (ahead < 2.6) {
+            const step = Math.min(room - Math.abs(side), 14 * dt)
+            walker.x += -uz * s * step
+            walker.z += ux * s * step
+          }
+        }
+      }
+      walker.up = Math.max(0, walker.up + walker.hop * dt)
+      walker.hop = walker.up > 0 ? walker.hop - 13 * dt : 0
       walker.heading += clamp(wrapAngle(want - walker.heading), -1, 1) * Math.min(1, dt * 5)
       walker.v = damp(walker.v, pace, 5, dt)
       walker.x += Math.sin(walker.heading) * walker.v * dt
@@ -546,7 +794,7 @@ export class Traffic {
       const run = clamp((walker.v - 2) / 2, 0, 1)
       walker.phase += (dt * Math.PI * walker.v) / (0.76 + run * 0.6)
       person.root.visible = true
-      person.root.position.set(walker.x, walker.y, walker.z)
+      person.root.position.set(walker.x, walker.y + walker.up, walker.z)
       person.root.rotation.y = -walker.heading
       this.shade.put(walker.x, walker.y, walker.z, walker.heading, 0.62, 0.62, 0.5)
       person.neutral()

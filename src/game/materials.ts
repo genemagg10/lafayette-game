@@ -16,7 +16,9 @@ import {
 import {
   attribute,
   cameraPosition,
+  cameraProjectionMatrix,
   cameraViewMatrix,
+  color,
   float,
   fract,
   frameGroup,
@@ -25,19 +27,23 @@ import {
   materialColor,
   materialRoughness,
   mix,
+  modelViewMatrix,
   normalLocal,
   normalWorldGeometry,
+  positionGeometry,
   positionLocal,
   positionViewDirection,
   positionView,
   positionWorld,
   screenCoordinate,
+  screenSize,
   smoothstep,
   step,
   texture,
   transformNormalToView,
   uniform,
   uv,
+  varying,
   vec2,
   vec3,
   vec4,
@@ -48,7 +54,8 @@ import { town } from './palette.ts'
 import { ROOM_H, ROOM_W } from './facades.ts'
 import { noiseTexture } from './sky.ts'
 import { canopySway, sunDirShade, swayFromHeight, swayFromTip, windStrength, windTime } from './wind.ts'
-import { sunk } from './sink.ts'
+import { raised, sunk } from './sink.ts'
+import { SHEET } from './paint.ts'
 
 /** A 1×1 stand-in, so a surface is plain until its map lands. White for a colour map, or three plain numbers. */
 function blank(...data: number[]): DataTexture {
@@ -714,6 +721,61 @@ export function flatworkMaterial(): MeshStandardNodeMaterial {
   material.colorNode = materialColor.mul(grain('concrete', xz.mul(0.42))).mul(tone) as never
   const pool = smoothstep(0.5, 0.34, noiseAt(xz.mul(0.021)).r).mul(wetness)
   material.roughnessNode = mix(materialRoughness, float(0.05), pool) as never
+  return material
+}
+
+/**
+ * Paint on the asphalt. Each ribbon knows its own stripes and dashes and works out how much of a pixel
+ * they fill, so a line ten centimetres wide fades with distance where it would flicker. `sheet` holds
+ * the words and arrows.
+ */
+export function roadPaintMaterial(sheet: Texture): MeshStandardNodeMaterial {
+  const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.6, metalness: 0 })
+  material.transparent = true
+  material.depthWrite = false
+  const side = attribute<'vec2'>('side', 'vec2')
+  const run = attribute<'vec2'>('run', 'vec2')
+  const shape = attribute<'vec4'>('shape', 'vec4').mul(255)
+  const kind = attribute<'vec4'>('tint', 'vec4').mul(255)
+  const beside = vec3(side.x, 0, side.y)
+  // Wide enough on screen for the filter below to have something to fade into.
+  const spot = (at: Node<'vec3'>) => {
+    const clip = cameraProjectionMatrix.mul(modelViewMatrix).mul(vec4(at, 1))
+    return clip.xy.div(clip.w.max(0.3))
+  }
+  const pixels = spot(positionGeometry.add(beside.mul(0.25)) as Node<'vec3'>).sub(spot(positionGeometry as Node<'vec3'>)).mul(screenSize).mul(2).length()
+  const spare = float(0.9).div(pixels.max(0.25))
+  material.positionNode = positionGeometry.add(beside.mul(run.x).mul(spare)) as never
+  material.vertexNode = raised() as never
+  material.normalNode = transformNormalToView(vec3(0, 1, 0)) as never
+  const across = varying(run.x.mul(shape.y.div(100).add(spare)))
+  const along = varying(run.y)
+  const [inner, outer, period, dash] = [shape.x.div(100), shape.y.div(100), shape.z.div(10), shape.w.div(10)].map((v) => varying(v))
+  const [tint, mode, cell] = [kind.x, kind.y, kind.z].map((v) => varying(v))
+  // How much of the pixel's width lies between two edges, and how much of its length is dash.
+  const breadth = fwidth(across).max(0.0005)
+  const span = (from: Node<'float'>, to: Node<'float'>) => across.add(breadth.mul(0.5)).min(to).sub(across.sub(breadth.mul(0.5)).max(from)).div(breadth).clamp(0, 1)
+  const length = fwidth(along).max(0.0005)
+  const laid = (at: Node<'float'>) => at.div(period).floor().mul(dash).add(at.sub(at.div(period).floor().mul(period)).min(dash))
+  const dashes = laid(along.add(length.mul(0.5)) as Node<'float'>).sub(laid(along.sub(length.mul(0.5)) as Node<'float'>)).div(length).clamp(0, 1)
+  const right = span(inner, outer)
+  const left = span(outer.negate() as Node<'float'>, inner.negate() as Node<'float'>)
+  const whole = span(outer.negate() as Node<'float'>, outer)
+  const is = (n: number) => step(n - 0.5, mode).mul(step(mode, n + 0.5))
+  const inCell = vec2(across.div(outer).mul(0.5).add(0.5).clamp(0.02, 0.98), along.clamp(0.01, 0.99))
+  const column = cell.sub(cell.div(SHEET.columns).floor().mul(SHEET.columns)).add(0.5).floor()
+  const row = cell.div(SHEET.columns).add(0.001).floor()
+  const drawn = texture(sheet, vec2(column.add(inCell.x).div(SHEET.columns), row.add(inCell.y.oneMinus()).div(SHEET.rows))).a
+  const cover = left.add(right).mul(dashes).mul(is(0)).add(right.add(left.mul(dashes)).mul(is(1))).add(left.add(right).max(whole.mul(dashes)).mul(is(2))).add(drawn.mul(whole).mul(is(3)))
+  // Tyres wear it away in patches, and the stones show through.
+  const xz = vec2(positionWorld.x, positionWorld.z)
+  const wear = noiseAt(xz.mul(0.71)).r.mul(0.55).add(noiseAt(xz.mul(0.09)).g.mul(0.45))
+  const grit = noiseAt(xz.mul(5.3)).g.sub(0.5).mul(smoothstep(24, 6, positionView.length()))
+  const kept = smoothstep(0.16, 0.5, wear.add(grit.mul(0.7))).mul(0.62).add(0.32)
+  const paver = step(1.5, tint)
+  material.opacityNode = cover.mul(mix(kept, float(0.9), paver)).clamp(0, 1) as never
+  const paint = mix(color(town.laneWhite), color(town.laneYellow), step(0.5, tint))
+  material.colorNode = mix(paint.mul(wear.mul(0.24).add(0.84)), color(town.paver).mul(wear.mul(0.5).add(0.72)), paver) as never
   return material
 }
 

@@ -10,6 +10,8 @@ export const town = {
   sidewalk: 0xa9a499,
   laneWhite: 0xd2cec4,
   laneYellow: 0xd9b54a,
+  /** Paved crossings downtown. */
+  paver: 0x9c8272,
   crosswalk: 0xd2cec4,
   dirt: 0xc6a36a,
   paper: [0xe6dccb, 0xddd4c6, 0xe7e0d4, 0xd8cbb8],

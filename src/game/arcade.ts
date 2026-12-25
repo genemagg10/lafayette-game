@@ -1,73 +1,23 @@
-import * as THREE from 'three'
-import type { Car } from './vehicles.ts'
-
 const GEMS_KEY = 'lafayette-days-gems'
 const BADGES_KEY = 'lafayette-days-badges'
 const DIST_KEY = 'lafayette-days-distance'
 
-/** Tire smoke and the floating drift tally. The score is a flourish, not a fail. */
-export class Juice {
-  onStyle: (points: number) => void = () => {}
-  private readonly puffs: { mesh: THREE.Mesh; life: number }[] = []
-  private score = 0
-  private sliding = false
-  private cursor = 0
+/** Something worth a cheer. `amount` is seconds in the air, spins, drift tier, or how hard the pound was. */
+export interface Feat {
+  kind: 'air' | 'spin' | 'drift' | 'pound' | 'smash' | 'borrow' | 'return'
+  amount: number
+}
 
-  constructor(scene: THREE.Scene) {
-    const geo = new THREE.SphereGeometry(0.38, 6, 5)
-    const mat = new THREE.MeshBasicMaterial({ color: 0xf7f4ee, transparent: true, opacity: 0.4, depthWrite: false })
-    for (let i = 0; i < 28; i++) {
-      const mesh = new THREE.Mesh(geo, mat.clone())
-      mesh.visible = false
-      mesh.frustumCulled = false
-      scene.add(mesh)
-      this.puffs.push({ mesh, life: 0 })
-    }
+/** Tells whoever listens about the fun things a player just did. */
+export class Feats {
+  private readonly ears: ((feat: Feat) => void)[] = []
+
+  on(ear: (feat: Feat) => void): void {
+    this.ears.push(ear)
   }
 
-  update(dt: number, car: Car | null): void {
-    const sliding = car != null && car.slide > 0.22 && Math.abs(car.speed) > 6
-    if (sliding && car) {
-      this.sliding = true
-      this.score += car.slide * Math.abs(car.speed) * dt * 2.6
-      if (Math.random() < dt * 18) this.puff(car)
-    } else if (this.sliding) {
-      if (this.score > 20) this.onStyle(Math.round(this.score))
-      this.score = 0
-      this.sliding = false
-    }
-    for (const puff of this.puffs) {
-      if (puff.life <= 0) continue
-      puff.life -= dt
-      const t = Math.max(0, puff.life / 0.7)
-      const mat = puff.mesh.material as THREE.MeshBasicMaterial
-      mat.opacity = 0.42 * t
-      puff.mesh.scale.setScalar(1 + (1 - t) * 1.8)
-      puff.mesh.position.y += dt * 0.6
-      if (puff.life <= 0) puff.mesh.visible = false
-    }
-    const el = document.getElementById('drift')
-    if (el) {
-      const show = this.score > 8
-      el.textContent = show ? String(Math.round(this.score)) : ''
-      el.style.opacity = show ? '1' : '0'
-    }
-  }
-
-  private puff(car: Car): void {
-    const puff = this.puffs[this.cursor % this.puffs.length]
-    this.cursor += 1
-    const side = this.cursor % 2 === 0 ? 0.72 : -0.72
-    const fx = Math.sin(car.heading)
-    const fz = -Math.cos(car.heading)
-    const rx = Math.cos(car.heading)
-    const rz = Math.sin(car.heading)
-    puff.mesh.visible = true
-    puff.mesh.position.set(car.x - fx * 1.45 + rx * side, car.y + 0.28, car.z - fz * 1.45 + rz * side)
-    puff.mesh.scale.setScalar(0.6)
-    puff.life = 0.7
-    const mat = puff.mesh.material as THREE.MeshBasicMaterial
-    mat.opacity = 0.42
+  tell(kind: Feat['kind'], amount = 1): void {
+    for (const ear of this.ears) ear({ kind, amount })
   }
 }
 
@@ -79,6 +29,7 @@ export class Rewards {
   private lastX = Number.NaN
   private lastZ = Number.NaN
   private nextMark = 100
+  private saving = false
 
   constructor() {
     try {
@@ -131,6 +82,25 @@ export class Rewards {
     this.save()
   }
 
+  /** Put gems away without a word. Written down a moment later, however many come at once. */
+  add(gems: number): void {
+    this.gems += gems
+    if (this.saving) return
+    this.saving = true
+    window.setTimeout(() => {
+      this.saving = false
+      this.save()
+    }, 1500)
+  }
+
+  /** False when there are not enough. */
+  spend(gems: number): boolean {
+    if (this.gems < gems) return false
+    this.gems -= gems
+    this.save()
+    return true
+  }
+
   badge(id: string): void {
     if (this.badges.has(id)) return
     this.badges.add(id)
@@ -139,7 +109,7 @@ export class Rewards {
     this.save()
   }
 
-  private pop(text: string): void {
+  pop(text: string): void {
     const host = document.getElementById('pops')
     if (!host) return
     const el = document.createElement('p')

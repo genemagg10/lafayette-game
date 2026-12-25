@@ -7,6 +7,10 @@ export class AudioBus {
   private rotorOsc: OscillatorNode | null = null
   private engineGain: GainNode | null = null
   private engineOsc: OscillatorNode | null = null
+  private growlOsc: OscillatorNode | null = null
+  private muffler: AudioParam | null = null
+  private squeal: { gain: AudioParam; tone: AudioParam } | null = null
+  private road: { gain: AudioParam; tone: AudioParam } | null = null
   private rotorPanner: PannerNode | null = null
   private enginePanner: PannerNode | null = null
   private eraOn = false
@@ -56,16 +60,46 @@ export class AudioBus {
     rotorPanner.connect(master)
     rotor.start()
 
+    // Two notes an octave apart through a filter that opens with the throttle.
     const engine = ctx.createOscillator()
-    engine.type = 'triangle'
-    engine.frequency.value = 80
+    engine.type = 'sawtooth'
+    engine.frequency.value = 60
+    const growl = ctx.createOscillator()
+    growl.type = 'square'
+    growl.frequency.value = 30
+    const muffler = ctx.createBiquadFilter()
+    muffler.type = 'lowpass'
+    muffler.frequency.value = 260
+    muffler.Q.value = 1.1
     const engineGain = ctx.createGain()
     engineGain.gain.value = 0
     const enginePanner = this.panner(ctx)
-    engine.connect(engineGain)
+    engine.connect(muffler)
+    growl.connect(muffler)
+    muffler.connect(engineGain)
+    growl.start()
     engineGain.connect(enginePanner)
     enginePanner.connect(master)
     engine.start()
+
+    const loop = (type: BiquadFilterType, hz: number, q: number) => {
+      const source = ctx.createBufferSource()
+      source.buffer = noise
+      source.loop = true
+      const shape = ctx.createBiquadFilter()
+      shape.type = type
+      shape.frequency.value = hz
+      shape.Q.value = q
+      const gain = ctx.createGain()
+      gain.gain.value = 0
+      source.connect(shape)
+      shape.connect(gain)
+      gain.connect(master)
+      source.start()
+      return { gain: gain.gain, tone: shape.frequency }
+    }
+    this.squeal = loop('bandpass', 1150, 5)
+    this.road = loop('lowpass', 260, 0.4)
 
     this.townFilter = ctx.createBiquadFilter()
     this.townFilter.type = 'lowpass'
@@ -114,6 +148,8 @@ export class AudioBus {
     this.rotorOsc = rotor
     this.engineGain = engineGain
     this.engineOsc = engine
+    this.growlOsc = growl
+    this.muffler = muffler.frequency
     this.rotorPanner = rotorPanner
     this.enginePanner = enginePanner
     this.applyEraBed()
@@ -191,10 +227,119 @@ export class AudioBus {
     this.rotorOsc.frequency.setTargetAtTime(38 + rpm * 8, this.ctx.currentTime, 0.1)
   }
 
-  engine(amount: number, speed: number): void {
-    if (!this.engineGain || !this.engineOsc || !this.ctx) return
-    this.engineGain.gain.setTargetAtTime(Math.max(0, amount) * 0.12, this.ctx.currentTime, 0.08)
-    this.engineOsc.frequency.setTargetAtTime(55 + Math.abs(speed) * 4.5, this.ctx.currentTime, 0.08)
+  /** `revs` runs from 0 to 1 in each gear, `load` is how hard the engine is pushed. */
+  engine(amount: number, revs: number, load: number): void {
+    if (!this.engineGain || !this.engineOsc || !this.growlOsc || !this.muffler || !this.ctx) return
+    const now = this.ctx.currentTime
+    const hz = 44 + revs * 118
+    this.engineGain.gain.setTargetAtTime(Math.max(0, amount) * (0.07 + load * 0.07), now, 0.07)
+    this.engineOsc.frequency.setTargetAtTime(hz, now, 0.04)
+    this.growlOsc.frequency.setTargetAtTime(hz / 2, now, 0.04)
+    this.muffler.setTargetAtTime(170 + revs * 420 + load * 520, now, 0.08)
+  }
+
+  /** Tires: a squeal when they slide on asphalt, a hiss on dirt, and a rumble that rises with speed. */
+  tires(slide: number, paved: boolean, speed: number): void {
+    if (!this.squeal || !this.road || !this.ctx) return
+    const now = this.ctx.currentTime
+    this.squeal.gain.setTargetAtTime(slide * (paved ? 0.16 : 0.07), now, 0.05)
+    this.squeal.tone.setTargetAtTime(paved ? 900 + slide * 380 : 420, now, 0.08)
+    this.road.gain.setTargetAtTime(Math.min(0.14, speed * (paved ? 0.0035 : 0.008)), now, 0.1)
+    this.road.tone.setTargetAtTime(140 + speed * 13, now, 0.1)
+  }
+
+  /** Two things meeting. `power` is in metres per second. */
+  crunch(power: number): void {
+    this.ensure()
+    const k = Math.min(1, power / 16)
+    this.tone(92 - k * 30, 0.16 + k * 0.16, 'sine', 0.1 + k * 0.24)
+    this.burst(0.09 + k * 0.16, 'bandpass', 900 - k * 350, 0.06 + k * 0.2)
+  }
+
+  /** Wheels meeting the ground after a jump. */
+  land(power: number): void {
+    this.ensure()
+    const k = Math.min(1, power / 11)
+    this.tone(78, 0.14 + k * 0.14, 'sine', 0.07 + k * 0.2)
+    this.burst(0.09 + k * 0.05, 'lowpass', 420, 0.05 + k * 0.12)
+  }
+
+  /** The kick at the end of a drift, or as the turbo comes in. */
+  boost(tier: number): void {
+    this.ensure()
+    this.whoosh(0.55 + tier * 0.2)
+    this.slur(150 + tier * 40, 420 + tier * 170, 0.32, 'sawtooth', 0.035 + tier * 0.012)
+  }
+
+  /** A drift reaching the next colour. */
+  sparkUp(tier: number): void {
+    this.tone(520 + tier * 220, 0.09, 'triangle', 0.05)
+  }
+
+  /** A bicycle coasting. */
+  freewheel(): void {
+    this.tone(2600, 0.012, 'square', 0.007)
+  }
+
+  door(): void {
+    this.ensure()
+    this.tone(130, 0.09, 'triangle', 0.12)
+    this.burst(0.07, 'lowpass', 700, 0.1)
+  }
+
+  /** A locked car saying hello, or goodbye. */
+  chirpChirp(): void {
+    this.ensure()
+    this.tone(1480, 0.07, 'square', 0.03)
+    window.setTimeout(() => this.tone(1480, 0.07, 'square', 0.03), 130)
+  }
+
+  /** Something light going flying. */
+  bonk(note: 'cone' | 'bin' | 'box', power: number): void {
+    this.ensure()
+    const k = 0.4 + Math.min(0.6, power / 18)
+    if (note === 'cone') this.slur(340, 190, 0.13, 'triangle', 0.14 * k)
+    else if (note === 'bin') {
+      this.tone(118, 0.2, 'triangle', 0.18 * k)
+      this.burst(0.14, 'bandpass', 520, 0.14 * k)
+    } else this.burst(0.1, 'lowpass', 900, 0.2 * k)
+  }
+
+  /** One note sliding to another. */
+  private slur(from: number, to: number, dur: number, type: OscillatorType, gain: number): void {
+    if (!this.ctx || !this.master) return
+    const t = this.ctx.currentTime
+    const osc = this.ctx.createOscillator()
+    const g = this.ctx.createGain()
+    osc.type = type
+    osc.frequency.setValueAtTime(from, t)
+    osc.frequency.exponentialRampToValueAtTime(to, t + dur)
+    g.gain.setValueAtTime(gain, t)
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur)
+    osc.connect(g)
+    g.connect(this.master)
+    osc.start(t)
+    osc.stop(t + dur + 0.02)
+  }
+
+  private burst(dur: number, type: BiquadFilterType, hz: number, gain: number): void {
+    if (!this.ctx || !this.master) return
+    const t = this.ctx.currentTime
+    const len = Math.floor(this.ctx.sampleRate * dur)
+    const buffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate)
+    const data = buffer.getChannelData(0)
+    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 2
+    const src = this.ctx.createBufferSource()
+    src.buffer = buffer
+    const filter = this.ctx.createBiquadFilter()
+    filter.type = type
+    filter.frequency.value = hz
+    const g = this.ctx.createGain()
+    g.gain.value = gain
+    src.connect(filter)
+    filter.connect(g)
+    g.connect(this.master)
+    src.start(t)
   }
 
   private tone(freq: number, dur: number, type: OscillatorType, gain: number): void {
@@ -235,6 +380,75 @@ export class AudioBus {
       this.tone(392, 0.26, 'sawtooth', 0.045)
       this.tone(294, 0.28, 'triangle', 0.035)
     }, 220)
+  }
+
+  /** One step up a five-note scale for each thing in a row, so a run of them plays a tune. */
+  ding(step = 0): void {
+    this.ensure()
+    const scale = [0, 2, 4, 7, 9]
+    const n = Math.max(0, Math.min(14, step))
+    const note = 587 * 2 ** ((scale[n % 5] + 12 * Math.floor(n / 5)) / 12)
+    this.tone(note, 0.24, 'sine', 0.09)
+    this.tone(note * 2, 0.12, 'triangle', 0.025)
+  }
+
+  /** A burst of filtered noise that slides from one pitch to another. */
+  private hiss(dur: number, from: number, to: number, gain: number, type: BiquadFilterType = 'bandpass'): void {
+    this.ensure()
+    if (!this.ctx || !this.master) return
+    const t = this.ctx.currentTime
+    const len = Math.floor(this.ctx.sampleRate * dur)
+    const buffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate)
+    const data = buffer.getChannelData(0)
+    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 2
+    const src = this.ctx.createBufferSource()
+    src.buffer = buffer
+    const filter = this.ctx.createBiquadFilter()
+    filter.type = type
+    filter.frequency.setValueAtTime(from, t)
+    filter.frequency.exponentialRampToValueAtTime(to, t + dur)
+    const g = this.ctx.createGain()
+    g.gain.value = gain
+    src.connect(filter)
+    filter.connect(g)
+    g.connect(this.master)
+    src.start(t)
+  }
+
+  splash(amount = 1): void {
+    this.hiss(0.25 + 0.35 * amount, 1500, 380, 0.3 * amount)
+    this.tone(150, 0.14, 'sine', 0.08 * amount)
+  }
+
+  /** A float bobbing under for a moment. */
+  plip(): void {
+    this.ensure()
+    this.tone(720, 0.05, 'sine', 0.07)
+    window.setTimeout(() => this.tone(1080, 0.05, 'sine', 0.05), 45)
+  }
+
+  /** One tooth of a fishing reel. */
+  click(): void {
+    this.tone(2300, 0.018, 'square', 0.02)
+  }
+
+  /** A rolled newspaper landing. */
+  paper(): void {
+    this.hiss(0.09, 900, 300, 0.4, 'lowpass')
+    this.tone(120, 0.07, 'sine', 0.09)
+  }
+
+  /** A ball on a goalpost. */
+  clank(): void {
+    this.ensure()
+    this.tone(830, 0.4, 'triangle', 0.09)
+    this.tone(1247, 0.3, 'sine', 0.05)
+  }
+
+  /** A small crowd that is very pleased. */
+  cheer(): void {
+    this.hiss(1.1, 700, 1500, 0.2)
+    this.chime()
   }
 
   /** Rubber-stamp thump for a walking milestone. */
