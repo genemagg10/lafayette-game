@@ -1,22 +1,19 @@
 import * as THREE from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
-import { attribute, float, mix, normalView, positionGeometry, positionView, smoothstep, uniform, vec2, vec3 } from 'three/tsl'
+import { attribute, float, mix, normalView, positionView, smoothstep, texture, uniform, vec3 } from 'three/tsl'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
-import { fineNoise } from './materials.ts'
 
-/** Colours for one person, in the order the model numbers its surfaces. */
+/** Colours for one person. The model's picture has the weave, the folds and the shading; these dye it. */
 export interface Look {
-  skin: number
+  /** Leave it out for the skin the model was painted with. */
+  skin?: number
   hair: number
   shirt: number
   pants: number
-  shoes: number
-  sole?: number
-  socks?: number
-  iris?: number
-  /** False leaves the painted eyebrows off, for somebody who gets modelled ones. */
-  brows?: boolean
+  /** What shows under an open jacket. */
+  inner?: number
 }
 
 const BONES = [
@@ -26,8 +23,15 @@ const BONES = [
 ] as const
 type BoneName = (typeof BONES)[number]
 
-const templates = new Map<string, Promise<THREE.Group>>()
-let shared: MeshStandardNodeMaterial | null = null
+/** A loaded model, and the one material everybody made from it shares. */
+export interface Template {
+  scene: THREE.Group
+  material: MeshStandardNodeMaterial
+  /** Average colour of the bare skin in the picture, linear. */
+  skin: THREE.Color
+}
+
+const templates = new Map<string, Promise<Template>>()
 
 /**
  * 1 while the kids stand in front of the camera to be picked, for a soft light on their faces after
@@ -35,26 +39,38 @@ let shared: MeshStandardNodeMaterial | null = null
  */
 export const castGlow = uniform(0)
 
-/** One material dresses everybody. The colour, and how matte it is, sit on each vertex. */
-function bodyMaterial(): MeshStandardNodeMaterial {
-  if (shared) return shared
-  const mat = new MeshStandardNodeMaterial({ roughness: 0.8, metalness: 0 })
-  const tone = attribute('tone', 'vec4') as unknown as { rgb: ReturnType<typeof vec3>; a: ReturnType<typeof float> }
-  // A trace of weave, read in the rest pose so it stays put while the cloth bends.
-  const weave = fineNoise(vec2(positionGeometry.x.add(positionGeometry.z).mul(2.6), positionGeometry.y.mul(2.6)))
-  const paint = tone.rgb.mul(mix(float(1), weave.mul(0.5).add(0.76), tone.a))
+const tone = attribute('tone', 'vec4') as unknown as { rgb: ReturnType<typeof vec3>; a: ReturnType<typeof float> }
+
+/** One draw for skin, hair and clothes. The dye, and how matte it is, sit on each vertex. */
+function bodyMaterial(map: THREE.Texture, bumps: THREE.Texture | null): MeshStandardNodeMaterial {
+  map.anisotropy = 4
+  const mat = new MeshStandardNodeMaterial({ metalness: 0, side: THREE.DoubleSide, alphaTest: 0.42, normalMap: bumps, envMapIntensity: 0.9 })
+  const texel = texture(map)
+  const paint = texel.rgb.mul(tone.rgb)
   mat.colorNode = paint as never
+  mat.opacityNode = texel.a as never
   const close = smoothstep(float(-9), float(-5), positionView.z)
   mat.emissiveNode = paint.mul(normalView.z.max(0)).mul(close).mul(castGlow).mul(0.3) as never
-  mat.roughnessNode = mix(float(0.52), float(0.92), tone.a) as never
-  shared = mat
+  mat.roughnessNode = mix(float(0.42), float(0.95), tone.a) as never
   return mat
 }
 
-export function loadPerson(base: string, name: string): Promise<THREE.Group> {
+export function loadPerson(base: string, name: string): Promise<Template> {
   let found = templates.get(name)
   if (!found) {
-    found = new GLTFLoader().loadAsync(`${base}assets/people/${name}.glb`).then((gltf) => gltf.scene)
+    const loader = new GLTFLoader()
+    loader.setMeshoptDecoder(MeshoptDecoder)
+    found = loader.loadAsync(`${base}assets/people/${name}.glb`).then(({ scene }) => {
+      let body: THREE.SkinnedMesh | null = null
+      scene.traverse((obj) => {
+        if ((obj as THREE.SkinnedMesh).isSkinnedMesh) body = obj as THREE.SkinnedMesh
+      })
+      if (!body) throw new Error(`${name} has no body`)
+      const { material, userData } = body as THREE.SkinnedMesh
+      const { map, normalMap } = material as THREE.MeshStandardMaterial
+      if (!map) throw new Error(`${name} has no picture`)
+      return { scene, material: bodyMaterial(map, normalMap), skin: new THREE.Color().fromArray((userData.skin as number[] | undefined) ?? [1, 1, 1]) }
+    })
     templates.set(name, found)
   }
   return found
@@ -68,8 +84,8 @@ export class Person {
   readonly hipY: number
   private readonly rest = new THREE.Vector3()
 
-  constructor(template: THREE.Group, look: Look) {
-    this.root = clone(template)
+  constructor(template: Template, look: Look) {
+    this.root = clone(template.scene)
     let mesh: THREE.SkinnedMesh | null = null
     this.root.traverse((obj) => {
       if ((obj as THREE.SkinnedMesh).isSkinnedMesh) mesh = obj as THREE.SkinnedMesh
@@ -78,8 +94,8 @@ export class Person {
     })
     if (!mesh) throw new Error('person has no body')
     this.mesh = mesh
-    this.mesh.geometry = tinted(this.mesh.geometry, look)
-    this.mesh.material = bodyMaterial()
+    this.mesh.geometry = dyed(this.mesh.geometry, look, template.skin)
+    this.mesh.material = template.material
     this.mesh.castShadow = true
     this.mesh.receiveShadow = true
     // The bind-pose sphere is too tight for a jump or a stride.
@@ -148,35 +164,36 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v))
 }
 
-/** Two of the surface numbers painted by `tinted`. */
-export const SKIN = 0
-export const IRIS = 8
+/** Grey the dyeable surfaces sit at in the pictures, so that a dye comes out as the colour it names. */
+const CLOTH = new THREE.Color(0xcccccc).r
+const DENIM = new THREE.Color(0x9e9e9e).r
+const HAIR = new THREE.Color(0x999999).r
 
-/** Paint the numbered surfaces. Positions, weights and bones stay shared between everyone on this model. */
-function tinted(source: THREE.BufferGeometry, look: Look): THREE.BufferGeometry {
+/** Dye the numbered surfaces. Positions, weights and bones stay shared between everyone on this model. */
+function dyed(source: THREE.BufferGeometry, look: Look, skin: THREE.Color): THREE.BufferGeometry {
   const part = source.getAttribute('_part')
-  const palette = [
-    look.skin, look.hair, look.shirt, look.pants, look.shoes, look.sole ?? 0xe4e0d6, look.socks ?? 0xeeece6, 0xe9e4dc, look.iris ?? 0x2f2219,
-  ].map((hex) => new THREE.Color(hex))
-  const matte = [0.35, 0.3, 1, 1, 0.45, 0.7, 1, 0, 0]
-  const lip = palette[0].clone().multiply(new THREE.Color(0xd08a84))
-  const brow = palette[1].clone().multiplyScalar(0.8)
-  const tone = new Float32Array(part.count * 4)
+  const white = new THREE.Color(1, 1, 1)
+  const dye = (hex: number, over: number) => new THREE.Color(hex).multiplyScalar(1 / over)
+  const flesh = look.skin == null ? white : new THREE.Color(look.skin)
+  if (look.skin != null) flesh.setRGB(flesh.r / skin.r, flesh.g / skin.g, flesh.b / skin.b)
+  // skin, hair, shirt, trousers, shoes, eyes and other fixed colours, under the jacket, accent
+  const palette = [flesh, dye(look.hair, HAIR), dye(look.shirt, CLOTH), dye(look.pants, DENIM), white, white, dye(look.inner ?? 0xe9e6de, CLOTH), white]
+  const matte = [0.3, 0.35, 1, 1, 0.5, 0.55, 1, 1]
+  const roots = new THREE.Color(look.hair).multiplyScalar(0.6)
+  const out = new Float32Array(part.count * 4)
   const c = new THREE.Color()
   for (let i = 0; i < part.count; i++) {
     const slot = part.getX(i)
-    c.copy(palette[slot] ?? palette[0])
-    if (slot === SKIN) {
-      c.lerp(lip, (part.getZ(i) / 255) * 0.8)
-      if (look.brows !== false) c.lerp(brow, (part.getW(i) / 255) * 0.8)
-    }
+    c.copy(palette[slot] ?? white)
+    // Scalp under hair takes its colour, so partings do not shine.
+    if (slot === 0) c.lerp(roots, part.getZ(i) / 255)
     c.multiplyScalar(part.getY(i) / 255)
-    tone.set([c.r, c.g, c.b, matte[slot] ?? 1], i * 4)
+    out.set([c.r, c.g, c.b, matte[slot] ?? 1], i * 4)
   }
-  const out = new THREE.BufferGeometry()
-  for (const [name, attr] of Object.entries(source.attributes)) if (name !== '_part') out.setAttribute(name, attr)
-  out.setIndex(source.index)
-  out.setAttribute('tone', new THREE.BufferAttribute(tone, 4))
-  out.boundingSphere = source.boundingSphere
-  return out
+  const geometry = new THREE.BufferGeometry()
+  for (const [name, attr] of Object.entries(source.attributes)) if (name !== '_part') geometry.setAttribute(name, attr)
+  geometry.setIndex(source.index)
+  geometry.setAttribute('tone', new THREE.BufferAttribute(out, 4))
+  geometry.boundingSphere = source.boundingSphere
+  return geometry
 }

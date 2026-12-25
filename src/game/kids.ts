@@ -1,7 +1,5 @@
 import * as THREE from 'three'
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { IRIS, loadPerson, Person, SKIN } from './people.ts'
+import { loadPerson, Person, type Template } from './people.ts'
 import { clothMaterial } from './wind.ts'
 
 export type KidId = 'milo' | 'juniper'
@@ -12,15 +10,11 @@ export interface Kid {
   id: KidId
   name: string
   line: string
-  skin: number
   hair: number
   shirt: number
-  shorts: number
-  shoes: number
-  accent: number
+  pants: number
+  /** The cape, or the loose end of the scarf. */
   cloth: number
-  pack: number
-  hat: boolean
   /** Quicker steps when higher. */
   stride: number
   /** Arm and leg swing. */
@@ -40,15 +34,10 @@ export const KIDS: Record<KidId, Kid> = {
     id: 'milo',
     name: 'Milo',
     line: 'Nine. Bounces when he runs.',
-    skin: 0xf0c2a0,
-    hair: 0x3a2418,
-    shirt: 0xe25b2a,
-    shorts: 0x243656,
-    shoes: 0xf7f1e6,
-    accent: 0xf2c14e,
-    cloth: 0xc4343c,
-    pack: 0x6b3a2a,
-    hat: true,
+    hair: 0x5a3c26,
+    shirt: 0xd9552b,
+    pants: 0x2c3c5a,
+    cloth: 0xb8323a,
     stride: 0.92,
     swing: 1.15,
     bounce: 1.3,
@@ -62,15 +51,10 @@ export const KIDS: Record<KidId, Kid> = {
     id: 'juniper',
     name: 'Juniper',
     line: 'Eleven. Light on the pedals.',
-    skin: 0xc68658,
-    hair: 0x1a1216,
-    shirt: 0x178a86,
-    shorts: 0xf0c43a,
-    shoes: 0xf7f4ee,
-    accent: 0xf0c43a,
-    cloth: 0x7ec8e3,
-    pack: 0x6b3d78,
-    hat: false,
+    hair: 0x2b1b16,
+    shirt: 0x1f7d78,
+    pants: 0x3f5f86,
+    cloth: 0x79bcd6,
     stride: 1.22,
     swing: 0.78,
     bounce: 0.72,
@@ -102,7 +86,6 @@ export interface KidRig {
   body: Person
   cloth: THREE.Bone
   clothTip: THREE.Bone
-  pack: THREE.Object3D
   ring: THREE.Mesh
 }
 
@@ -112,149 +95,82 @@ export async function loadKids(base: string): Promise<Record<KidId, KidRig>> {
   return { milo: buildKid(KIDS.milo, milo), juniper: buildKid(KIDS.juniper, juniper) }
 }
 
-function buildKid(kid: Kid, template: THREE.Group): KidRig {
-  const body = new Person(template, { skin: kid.skin, hair: kid.hair, shirt: kid.shirt, pants: kid.shorts, shoes: kid.shoes, socks: kid.accent, brows: false })
-  const back = body.bone.spine_03
-  const spine = new THREE.Vector3()
-  for (let at: THREE.Object3D | null = back; at && at !== body.root; at = at.parent) spine.add(at.position)
+function buildKid(kid: Kid, template: Template): KidRig {
+  const body = new Person(template, { hair: kid.hair, shirt: kid.shirt, pants: kid.pants })
+  const { spine_03: back, neck_01: neck } = body.bone
+  const { root: cloth, tip: clothTip } = kid.flight === 'wide' ? cape(back, neck, clothMaterial(kid.cloth)) : scarfEnd(back, neck, clothMaterial(kid.cloth))
 
-  const pack = new THREE.Group()
-  const canvas = new THREE.MeshStandardMaterial({ color: kid.pack, roughness: 0.88 })
-  const buckle = new THREE.MeshStandardMaterial({ color: kid.accent, roughness: 0.7 })
-  const bag = new THREE.Mesh(new RoundedBoxGeometry(0.24, 0.29, 0.12, 3, 0.045), canvas)
-  const pocket = new THREE.Mesh(new RoundedBoxGeometry(0.18, 0.13, 0.06, 2, 0.025), canvas)
-  pocket.position.set(0, -0.06, 0.07)
-  const flap = new THREE.Mesh(new RoundedBoxGeometry(0.245, 0.09, 0.13, 2, 0.03), buckle)
-  flap.position.set(0, 0.11, 0.004)
-  pack.add(bag, pocket, flap)
-  pack.position.set(0, 0.93 - spine.y, 0.15)
-  back.add(pack)
-
-  const clothMat = clothMaterial(kid.cloth)
-  const topW = kid.flight === 'wide' ? 0.17 : 0.07
-  const botW = kid.flight === 'wide' ? 0.3 : 0.12
-  const { root: cloth, tip: clothTip } = drape(topW, botW, kid.flight === 'wide' ? 0.76 : 0.82, clothMat)
-  cloth.position.set(kid.flight === 'dart' ? -0.05 : 0, 1.07 - spine.y, 0.1)
-  back.add(cloth)
-
-  body.bone.head.add(new THREE.Mesh(browShape(kid.id, body, template), new THREE.MeshStandardMaterial({ color: kid.hair, roughness: 0.9 })))
-  if (kid.hat) body.bone.head.add(strawHat(kid.accent, kid.cloth))
-  for (const part of [pack, cloth]) part.traverse((obj) => (obj.castShadow = true))
-
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.014, 8, 48), new THREE.MeshBasicMaterial({ color: 0xe7c36a }))
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.007, 8, 64), new THREE.MeshBasicMaterial({ color: 0xe7c36a }))
   ring.rotation.x = Math.PI / 2
-  ring.position.y = 0.01
+  ring.position.y = 0.004
   ring.visible = false
-  return { body, cloth, clothTip, pack, ring }
+  return { body, cloth, clothTip, ring }
 }
 
-const browShapes = new Map<KidId, THREE.BufferGeometry>()
+const { smoothstep } = THREE.MathUtils
+
+/** Tied at the neck, lying over both shoulders, then falling in pleats that open toward the hem. */
+function cape(back: THREE.Object3D, neck: THREE.Object3D, material: THREE.Material): Drape {
+  const drop = 0.68
+  return drape(back, neck.position.clone().add(new THREE.Vector3(0, -0.01, 0.074)), drop, [32, 22], material, 0.2, (u, t) => {
+    const wide = 0.125 + 0.145 * t ** 0.72
+    // No two pleats are the same width.
+    const pleat = Math.cos(u * 11 + Math.sin(u * 4.1) * 1.3) * (0.002 + 0.024 * t)
+    const seat = smoothstep(t, 0, 0.14)
+    const collar = 0.027 - 0.02 * u ** 4
+    return [u * wide, collar * (1 - smoothstep(t, 0, 0.3)) - t * drop, (0.008 - 0.07 * u * u) * (1 - seat) + (0.022 - 0.018 * u * u) * seat + 0.04 * t + pleat]
+  })
+}
+
+/** The loose end of the scarf, thrown back over the top of the school bag. */
+function scarfEnd(back: THREE.Object3D, neck: THREE.Object3D, material: THREE.Material): Drape {
+  const long = 0.5
+  return drape(back, neck.position.clone().add(new THREE.Vector3(0.04, 0.004, 0.03)), long, [6, 24], material, 0.12, (u, t) => {
+    const over = smoothstep(t, 0, 0.36)
+    return [u * (0.02 + 0.018 * smoothstep(t, 0, 0.4)) + 0.01 * t, 0.115 * over - t * long, 0.18 * over + Math.cos(u * 3) * 0.006 + Math.sin(t * 11) * 0.005 * over]
+  })
+}
+
+interface Drape {
+  root: THREE.Bone
+  tip: THREE.Bone
+}
 
 /**
- * Two eyebrows in the space of the head bone. The body has too few corners on the forehead to
- * paint a clean line, so these are thin arcs laid on the skin above each eye.
+ * One length of cloth hung from a bone. The first `held` of it stays put on whatever it lies on,
+ * the rest swings from `root`, and `tip` bends it again half way down. `shape` places the cloth
+ * for `u` from -1 to 1 across and `t` from 0 to 1 down.
  */
-function browShape(id: KidId, body: Person, template: THREE.Group): THREE.BufferGeometry {
-  const known = browShapes.get(id)
-  if (known) return known
-  let part: THREE.BufferAttribute | null = null
-  template.traverse((obj) => (part ??= ((obj as THREE.Mesh).geometry?.getAttribute('_part') as THREE.BufferAttribute) ?? null))
-  const slots = part as unknown as THREE.BufferAttribute
-  const { head } = body.bone
-  body.root.updateMatrixWorld(true)
-  const skin: THREE.Vector3[] = []
-  const irises: Record<'left' | 'right', THREE.Box3> = { left: new THREE.Box3(), right: new THREE.Box3() }
-  for (let i = 0; i < slots.count; i++) {
-    const slot = slots.getX(i)
-    if (slot !== SKIN && slot !== IRIS) continue
-    const at = head.worldToLocal(body.mesh.getVertexPosition(i, new THREE.Vector3()).applyMatrix4(body.mesh.matrixWorld))
-    if (slot === SKIN) skin.push(at)
-    else irises[at.x < 0 ? 'left' : 'right'].expandByPoint(at)
-  }
-  const arcs = Object.values(irises).map((iris) => {
-    const eye = iris.getCenter(new THREE.Vector3())
-    const r = iris.getSize(new THREE.Vector3()).x
-    const points: THREE.Vector3[] = []
-    for (let i = 0; i <= 8; i++) {
-      const t = i / 8
-      const x = eye.x + Math.sign(eye.x) * r * (-1.5 + 3.3 * t)
-      const y = eye.y + r * (1.8 + 0.55 * (1 - ((t - 0.55) / 0.55) ** 2))
-      let sum = 0
-      let z = 0
-      for (const p of skin) {
-        if (p.z > eye.z + r * 3) continue
-        const w = 1 / ((p.x - x) ** 2 + (p.y - y) ** 2 + 1e-7) ** 2
-        sum += w
-        z += p.z * w
-      }
-      points.push(new THREE.Vector3(x, y, z / sum - r * 0.22))
-    }
-    const arc = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 16, r * 0.26, 6)
-    // Thin toward the temple.
-    const at = arc.getAttribute('position') as THREE.BufferAttribute
-    const mid = new THREE.Vector3()
-    const v = new THREE.Vector3()
-    const curve = arc.parameters.path
-    for (let i = 0; i < at.count; i++) {
-      const t = Math.floor(i / 7) / 16
-      curve.getPointAt(t, mid)
-      v.fromBufferAttribute(at, i).sub(mid).multiplyScalar(0.35 + 0.65 * Math.sqrt(Math.max(0, 1 - ((t - 0.35) / 0.65) ** 2)))
-      v.z *= 0.6
-      at.setXYZ(i, mid.x + v.x, mid.y + v.y, mid.z + v.z)
-    }
-    return arc
-  })
-  const both = mergeGeometries(arcs)
-  browShapes.set(id, both)
-  return both
-}
-
-/** Turned on a lathe, with a dipped brim and a ribbon. */
-function strawHat(straw: number, ribbon: number): THREE.Group {
-  const hat = new THREE.Group()
-  const outline: [number, number][] = [
-    [0, 0.112], [0.05, 0.11], [0.082, 0.098], [0.096, 0.07], [0.104, 0.02], [0.112, 0.004], [0.16, -0.006], [0.205, -0.004], [0.212, 0.002], [0.205, 0.004], [0.16, 0.003], [0.108, 0.012],
-  ]
-  const crown = new THREE.Mesh(
-    new THREE.LatheGeometry(outline.map(([x, y]) => new THREE.Vector2(x, y)), 28),
-    new THREE.MeshStandardMaterial({ color: straw, roughness: 0.9, side: THREE.DoubleSide }),
-  )
-  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.107, 0.028, 28, 1, true), new THREE.MeshStandardMaterial({ color: ribbon, roughness: 0.8 }))
-  band.position.y = 0.024
-  hat.add(crown, band)
-  hat.position.set(0, 0.134, -0.012)
-  hat.rotation.x = -0.1
-  hat.traverse((obj) => (obj.castShadow = true))
-  return hat
-}
-
-/** One length of cloth hung from a bone, with a second bone half way down so it can bend. */
-function drape(top: number, bottom: number, length: number, material: THREE.Material): { root: THREE.Bone; tip: THREE.Bone } {
-  const geo = new THREE.PlaneGeometry(1, length, 8, 14)
+function drape(on: THREE.Object3D, at: THREE.Vector3, length: number, [across, down]: [number, number], material: THREE.Material, held: number, shape: (u: number, t: number) => [number, number, number]): Drape {
+  const geo = new THREE.PlaneGeometry(2, 1, across, down)
   const pos = geo.getAttribute('position')
   const bones = new Uint16Array(pos.count * 4)
   const weights = new Float32Array(pos.count * 4)
   for (let i = 0; i < pos.count; i++) {
-    const t = 0.5 - pos.getY(i) / length
-    const u = pos.getX(i) * 2
-    // Cupped across the shoulders, with a soft pleat that opens toward the hem.
-    pos.setXYZ(i, u * (top + (bottom - top) * t ** 0.8), -t * length, 0.03 * (1 - u * u) + (0.03 + Math.cos(u * 9) * 0.016) * t)
-    const low = THREE.MathUtils.smoothstep(t, 0.25, 0.8)
-    bones.set([0, 1, 0, 0], i * 4)
-    weights.set([1 - low, low, 0, 0], i * 4)
+    const t = 0.5 - pos.getY(i)
+    pos.setXYZ(i, ...shape(pos.getX(i), t))
+    const loose = smoothstep(t, 0, held)
+    const low = smoothstep(t, 0.25, 0.8)
+    bones.set([0, 1, 2, 0], i * 4)
+    weights.set([1 - loose, loose * (1 - low), loose * low, 0], i * 4)
   }
   geo.computeVertexNormals()
   geo.setAttribute('skinIndex', new THREE.BufferAttribute(bones, 4))
   geo.setAttribute('skinWeight', new THREE.BufferAttribute(weights, 4))
+  const seam = new THREE.Bone()
   const root = new THREE.Bone()
   const tip = new THREE.Bone()
   tip.position.y = -length / 2
   root.add(tip)
+  seam.add(root)
   const mesh = new THREE.SkinnedMesh(geo, material)
   // The cloth swings well outside the box it was cut from.
   mesh.frustumCulled = false
+  mesh.castShadow = true
   root.add(mesh)
-  root.updateMatrixWorld(true)
-  mesh.bind(new THREE.Skeleton([root, tip]))
+  seam.updateMatrixWorld(true)
+  mesh.bind(new THREE.Skeleton([seam, root, tip]))
+  seam.position.copy(at)
+  on.add(seam)
   return { root, tip }
 }

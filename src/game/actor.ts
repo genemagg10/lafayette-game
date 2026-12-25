@@ -3,6 +3,7 @@ import type { World } from './world.ts'
 import { clamp, damp, dampAngle, forwardFromHeading, headingFromForward, rightFromHeading, wrapAngle } from './math.ts'
 import { KIDS, type Kid, type KidId, type KidRig } from './kids.ts'
 import type { Person } from './people.ts'
+import type { Pedals } from './vehicles.ts'
 import { sampleWind, windTime } from './wind.ts'
 
 export interface FlightInput {
@@ -37,6 +38,7 @@ export class Walker {
   /** Set for the frame a landing completes. */
   landFx: 'soft' | 'pound' | null = null
   private sitting = false
+  private pedals: Pedals | null = null
   private phase = 0
   private settling = false
   private rolling = false
@@ -50,7 +52,6 @@ export class Walker {
   private body!: Person
   private cape!: THREE.Bone
   private capeTip!: THREE.Bone
-  private backpack!: THREE.Object3D
   private squash = 1
   private gait = 0
   private runMix = 0
@@ -92,7 +93,6 @@ export class Walker {
     this.body = rig.body
     this.cape = rig.cloth
     this.capeTip = rig.clothTip
-    this.backpack = rig.pack
   }
 
   /**
@@ -134,7 +134,6 @@ export class Walker {
       this.body.hips(0, Math.abs(Math.sin(this.phase)) * 0.012 * this.kid.bounce)
     }
     b.head.rotation.x -= this.gaze * 0.8
-    this.backpack.visible = true
     this.poseCape(wave ? 0.28 : 0.06 + Math.sin(this.phase * 1.4) * 0.04)
   }
 
@@ -178,8 +177,9 @@ export class Walker {
     this.body.root.scale.set(1, 1, 1)
   }
 
-  sit(on: boolean): void {
+  sit(on: boolean, pedals: Pedals | null = null): void {
     this.sitting = on
+    this.pedals = pedals
     if (on) {
       this.flying = false
       this.settling = false
@@ -494,7 +494,6 @@ export class Walker {
     const body = this.body
     const b = body.bone
     body.neutral()
-    this.backpack.visible = !this.flying && !this.sitting
     this.cape.visible = !this.sitting
     if (this.sitting) {
       body.hips(0, 0)
@@ -507,6 +506,7 @@ export class Walker {
         b[`lowerarm_${side}`].rotation.set(0.55, 0, -out * 0.12)
       }
       b.spine_01.rotation.x = -this.kid.runLean
+      if (this.pedals) this.pedal(this.pedals)
       return
     }
     if (this.flying) {
@@ -531,7 +531,8 @@ export class Walker {
       b.calf_l.rotation.x = -0.25
       b.calf_r.rotation.x = this.kid.flight === 'dart' ? -1.2 : -0.38
       b.foot_l.rotation.x = b.foot_r.rotation.x = -0.6
-      this.poseCape(clamp(0.5 + this.airSpeed / 16, 0.5, 1.25))
+      // Lying level, it trails along the back.
+      this.poseCape(clamp(0.5 + this.airSpeed / 16, 0.5, 1.25) * (1 - 0.8 * level))
       return
     }
     if (!this.onGround) {
@@ -567,6 +568,33 @@ export class Walker {
     this.poseCape(0.08 + this.gait * (0.1 + this.runMix * 0.16))
   }
 
+  /** Bend each leg so its foot stays flat on a turning pedal, and each arm to hold the bars. */
+  private pedal({ y, z, arm, turn, grip }: Pedals): void {
+    const b = this.body.bone
+    b.spine_01.rotation.x -= 0.16
+    const lean = b.spine_01.rotation.x
+    for (const side of ['l', 'r'] as const) {
+      const out = side === 'l' ? -1 : 1
+      const thigh = b[`thigh_${side}`]
+      const at = side === 'r' ? turn : turn + Math.PI
+      // The ankle is above and a little behind the pedal.
+      const leg = bend(b[`calf_${side}`].position, b[`foot_${side}`].position, y + arm * Math.cos(at) + 0.075 - thigh.position.y, z - arm * Math.sin(at) + 0.045 - thigh.position.z, 1)
+      thigh.rotation.set(leg.root, 0, 0)
+      b[`calf_${side}`].rotation.set(leg.joint, 0, 0)
+      b[`foot_${side}`].rotation.set(-leg.root - leg.joint, 0, 0)
+
+      const upper = b[`upperarm_${side}`]
+      const shoulder = (upper.parent as THREE.Object3D).position.clone().add(upper.position).add(b.spine_02.position).add(b.spine_03.position)
+      const up = shoulder.y * Math.cos(lean) - shoulder.z * Math.sin(lean) + b.spine_01.position.y
+      const behind = shoulder.y * Math.sin(lean) + shoulder.z * Math.cos(lean) + b.spine_01.position.z
+      const reach = bend(b[`lowerarm_${side}`].position, b[`hand_${side}`].position, grip.y + 0.03 - up, grip.z + 0.055 - behind, -1)
+      upper.rotation.set(reach.root - lean, 0, out * 0.16)
+      b[`lowerarm_${side}`].rotation.set(reach.joint, 0, 0)
+      // Palms down, fingers over the grips.
+      b[`hand_${side}`].rotation.set(-0.55, out * 1.25, 0)
+    }
+  }
+
   private poseCape(stream: number): void {
     const flutter = Math.sin(this.phase * 8.5) * (0.04 + stream * 0.12)
     const gust = sampleWind(this.x, this.z, windTime.value)
@@ -577,4 +605,18 @@ export class Walker {
     this.capeTip.rotation.x = -stream * 0.42 + Math.sin(this.phase * 11 + 0.7) * (0.06 + stream * 0.18) + back * 0.4
     this.capeTip.rotation.z = Math.sin(this.phase * 7 + 0.4) * stream * 0.08 + side * 0.45
   }
+}
+
+/**
+ * Turn a limb of two bones about x so that its end lands `y` up and `z` back from its root. Knees
+ * point forward with `way` at 1, elbows point back with it at -1.
+ */
+function bend(first: THREE.Vector3, second: THREE.Vector3, y: number, z: number, way: 1 | -1): { root: number; joint: number } {
+  const [a, b] = [first.length(), second.length()]
+  const far = Math.min(Math.hypot(y, z), (a + b) * 0.995)
+  const corner = (p: number, q: number, opposite: number) => Math.acos(clamp((p * p + q * q - opposite * opposite) / (2 * p * q), -1, 1))
+  const ahead = ({ y, z }: { y: number; z: number }) => Math.atan2(-z, -y)
+  // Neither bone hangs quite straight at rest.
+  const root = ahead({ y, z }) + way * corner(a, far, b) - ahead(first)
+  return { root, joint: -way * (Math.PI - corner(a, b, far)) - ahead(second) + ahead(first) }
 }
