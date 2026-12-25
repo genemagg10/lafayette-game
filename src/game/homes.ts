@@ -434,12 +434,10 @@ export class Homes {
         if (len > 6.5 && hash01(home.seed + 60) > 0.62) {
           const side = w > 4 ? (hash01(home.seed + 61) > 0.5 ? 0.26 : -0.26) * w : 0
           const t = 3.6 / len
-          cars.push({
-            x: ax + (bx - ax) * t + (-(bz - az) / len) * side,
-            z: az + (bz - az) * t + ((bx - ax) / len) * side,
-            heading: Math.atan2(bx - ax, -(bz - az)) + (hash01(home.seed + 62) > 0.4 ? Math.PI : 0),
-            seed: home.seed,
-          })
+          const x = ax + (bx - ax) * t + (-(bz - az) / len) * side
+          const z = az + (bz - az) * t + ((bx - ax) / len) * side
+          const heading = Math.atan2(bx - ax, -(bz - az)) + (hash01(home.seed + 62) > 0.4 ? Math.PI : 0)
+          if (!this.onTrail(x, z)) cars.push({ x, z, heading, seed: home.seed })
         }
       }
       if (home.style === Style.Shed) continue

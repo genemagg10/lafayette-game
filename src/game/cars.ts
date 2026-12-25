@@ -77,9 +77,8 @@ export function loadCars(base: string): Promise<Record<CarKind, CarModel>> {
 }
 
 /** One car as ordinary meshes, for the ones you can drive. */
-export function singleCar(model: CarModel, color: number): { body: THREE.Mesh; wheel: () => THREE.Mesh; paint: THREE.BufferAttribute[] } {
+export function singleCar(model: CarModel, c: THREE.Color): { body: THREE.Mesh; wheel: () => THREE.Mesh; paint: THREE.BufferAttribute[] } {
   const paint: THREE.BufferAttribute[] = []
-  const c = new THREE.Color(color)
   const dressed = (source: THREE.BufferGeometry) => {
     const geo = source.clone()
     const count = geo.getAttribute('position').count

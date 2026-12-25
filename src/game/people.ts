@@ -145,6 +145,33 @@ export class Person {
     this.hips(0, -amount * (0.02 + run * 0.015) * (1 - Math.cos(phase * 2)) + run * amount * 0.03)
   }
 
+  /**
+   * A wave, `share` of the way up from the pose already laid on, `time` seconds in. The upper arm comes
+   * up a little forward of the side, the elbow folds the forearm upright, and the upper arm rolls to swing it.
+   */
+  wave(share: number, time: number, style: keyof typeof WAVES = 'small'): void {
+    if (share <= 0) return
+    const b = this.bone
+    const { smoothstep } = THREE.MathUtils
+    const { side, raise, open, fold, swing, beat } = WAVES[style]
+    const out = side === 'l' ? -1 : 1
+    const up = smoothstep(share, 0, 1)
+    // The elbow starts first on the way up and finishes last on the way down.
+    const bent = smoothstep(share, 0, 0.8)
+    const rock = Math.sin(time * beat) * up
+    const palm = Math.PI / 2 - open
+    const toward = (name: `${'upperarm' | 'lowerarm' | 'hand'}_${'l' | 'r'}`, part: number, pose: THREE.Quaternion) => b[name].quaternion.slerp(pose, part)
+    // Elbow and wrist only hinge and roll. All the sideways movement comes from the shoulder.
+    toward(`upperarm_${side}`, up, turned(raise, -out * open).multiply(turned(0, -out * rock * swing)))
+    toward(`lowerarm_${side}`, bent, turned(fold, -out * palm * 0.4))
+    // The hand trails the forearm a little.
+    toward(`hand_${side}`, up, turned(0, -out * palm * 0.6).multiply(turned(Math.sin(time * beat - 0.9) * up * swing * 0.45, 0)))
+    b[`clavicle_${side}`].rotation.z = out * raise * 0.09 * up
+    b.spine_02.rotation.z -= out * 0.04 * up
+    b.head.rotation.y *= 1 - up
+    b.head.rotation.z += out * 0.07 * up
+  }
+
   /** Weight shifting from foot to foot, and breath. */
   idle(time: number): void {
     const b = this.bone
@@ -158,6 +185,17 @@ export class Person {
     b.upperarm_r.rotation.set(0.03 - shift * 0.02, 0, 0.03)
     b.lowerarm_l.rotation.x = b.lowerarm_r.rotation.x = 0.16
   }
+}
+
+/** `raise` lifts the elbow, `open` is how far it points to the side rather than ahead, `beat` is in radians a second. */
+const WAVES = {
+  big: { side: 'r', raise: 1.12, open: 1.1, fold: 1.88, swing: 0.36, beat: 10.5 },
+  small: { side: 'l', raise: 0.8, open: 0.95, fold: 2.1, swing: 0.3, beat: 9 },
+} as const
+
+/** Lifted by `x`, then turned about the upright by `y`. */
+function turned(x: number, y: number): THREE.Quaternion {
+  return new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, 0, 'YXZ'))
 }
 
 function clamp(v: number, lo: number, hi: number): number {

@@ -19,11 +19,12 @@ Open [http://127.0.0.1:4731/](http://127.0.0.1:4731/). The baked map is already 
 | --- | --- |
 | WASD or arrows | Walk, pedal, drive, or pitch the helicopter |
 | Mouse | Look. Click the view to capture the pointer. Wheel zooms. |
-| Shift | Run on foot, or boost while flying |
-| Space | Jump, handbrake drift, climb in the helicopter, or climb while flying. Double-tap to take off. |
+| Shift | Run on foot. Keep holding for turbo, on foot and in or on everything else. |
+| Space | Jump, drift a car, hop the bike (hold longer to go higher), or climb in the air. Hold it on foot to take off. |
 | F | Take off on foot. In the air, settle toward a landing. |
 | Ctrl | Descend in the helicopter, or dive while flying |
-| E | Enter or leave a nearby bike, car, wagon, or helicopter. Beside another ride, E swaps seats without a camera cut. Also steps through a memory door, or winds the town clock |
+| G | Things to do |
+| E | Do what the prompt says: start a game, cast, throw, kick. Otherwise enter or leave a nearby bike, car, wagon, or helicopter, or borrow any parked or stopped car. At speed it pulls up first. Beside another ride, E swaps seats without a camera cut. Also steps through a memory door, or winds the town clock |
 | H | Bike bell or car horn |
 | C | Chase, first-person, or cinematic camera |
 | V | At a viewpoint, keep the view. Press again to step back into the ramble. |
@@ -37,21 +38,34 @@ The title flyover asks you to pick a rambler. Milo is nine, in a straw hat, a st
 
 On foot, double-tap Space or press F and you lift off. You hover, then W glides and Shift boosts, with the view widening and the wind coming up as you go faster. A and D bank, and a hard turn at speed barrel-rolls. Space climbs, Ctrl dives, and a pull-up trades the dive for a swoop. Meeting the ground gently is a soft landing. Diving into it is a ground pound. The cape stays out the whole time. Buildings and the hills stay solid, and you can set down on a roof.
 
-The bike stays nimble on dirt. The car drifts if you turn hard or hold Space once you’re moving: the tires smoke, a tally floats, and a bump gives the speed back instead of stopping the ramble. Sheds and kiosks squish out of the way. The helicopter hovers when you let go of the sticks. Land it before you hop out. The chase camera eases back and widens as you go faster, and the screen picks up speed lines when you boost, drift, or fly.
+Everything you ride has weight. Bodies lean on their springs, curbs knock the wheels up, and a crest taken fast enough is a jump. Turbo builds for about three seconds while you hold it: some 45 km/h on foot, 65 on the bike, 150 in a car, and 270 in the air.
+
+The bike runs free downhill and works uphill. Hold and let go of Space to hop, and steer as you leave the ground for a 360. A car slides while you hold Space in a bend. Sparks go blue, orange, then pink, and letting go turns the slide into a boost. Bumped cars slide, blink and chirp, cones and carts fly, and people hop clear, so nobody is ever hurt. The helicopter tips into every change of speed, and lands on roofs. Let it touch down before you hop out.
+
+Any parked car can be borrowed. The town gave Milo and Juniper the Key to the City, and it turns out to start every car in Lafayette. The neighbor waves you off, each kind of car drives its own way, and when you leave one it chirps twice and drives itself home.
 
 Kitchens around downtown have food to deliver. Walk, ride, or drive onto the turning paper bag outside one and it names a real address across town. A gold line on both maps shows the way along the streets, and an on-time bag earns more gems, with a little extra for a run of them. A late one still pays, and an order you wander away from goes to someone else.
 
-Gold columns stand on places you haven’t found. A teal column near the plaza starts a short treasure hunt for the next column. A coral column at the reservoir is a surfboard to take to the library, and another downtown is a book for the same desk. Tour, on the right, is optional: it points at the next place and pays a couple of gems when you arrive. None of these can be failed. The corner map is a circle and pulls back while you’re in the air. Distance and gems sit at the top left, the place name at the top right.
+**Things to do** (the star at the top, or G) lists six games set in real places, how far away each one is, and your stars:
+
+- **Paper Route**, Bickerstaff Road. Twelve houses, sixteen papers. Throw from a moving bike just before each gold column and aim for the mat.
+- **Pier Fishing**, on the reservoir's real T-shaped pier. Cast, wait for the float to go under, then hold to reel and let go when it runs. The lake's trout, bass, catfish and sunfish bite by season and hour, and everything goes back.
+- **Long Shot**, on the Stanley school field. A ball, a goal, and the longest shot you dare. A bike or a car can score too.
+- **Old Railway Sprint**, by bike on the Lafayette-Moraga Trail, **Happy Valley Sweep** by car, and **Rings over Downtown** in the air. Each is timed through gates, and your best run comes back as a ghost to race.
+
+*Show me the way* draws the route on the maps and strings gems along the streets, so the trip pays as well. Finishing anything earns at least one star, and nothing takes a star or a gem away. Gems buy new colors for Milo's cape and Juniper's scarf at the bottom of the list. Bests stay in this browser. The code is in `src/game/fun`; add a game by writing a `Pastime` (`types.ts`) and listing it in `fun.ts`. The gates, the prize ball, the paper stand and the pier's furniture are invented; the places are not. None of it exists in 1955.
+
+Tour, on the right, is optional: it points at the next place and pays a couple of gems when you arrive. None of these can be failed. The corner map is a circle and pulls back while you’re in the air. Distance and gems sit at the top left, the place name at the top right.
 
 Esc opens the town clock. Today is the town as it stands. 1955 is Mt. Diablo Boulevard before the freeway bypass: Highway 24 still runs along that street (the bypass comes about 1957–59 and is rebuilt about 1969–70), the Park Theater is the bright spot, and BART is not in the valley yet. A wagon and a cream coupe replace the modern car. The helicopter and on-foot flight stay in every year. The other years on the clock — the 1860s settlement, the orchard town with the electric railway (passengers 1913–41), and the 1970s — are listed from the history pack and locked, because those towns are not rebuilt to walk yet. A brass clock also stands on the downtown sidewalk; press E there. The year dissolves and the street rebuilds around you. Discovery cards in 1955 show the sourced year and what the same place is today. A line marked placeholder is an invented look. The orchard rows, wagon, and cream coupe are those stand-ins.
 
 ### Gamepad
 
-Left stick moves or steers. Right stick looks. A jumps, drifts, or climbs. Double-tap A to take off on foot. B is the bell or horn. X enters or exits. Y opens the map. RB changes the camera. RT is throttle, sprint, or a flight boost. LT brakes, descends, or dives.
+Left stick moves or steers. Right stick looks. A jumps, drifts, or climbs. Double-tap A to take off on foot. B is the bell or horn. X enters or exits. Y opens the map. RB changes the camera. RT is throttle, sprint, or a flight boost. LT brakes, descends, or dives. LB, or pressing the left stick, is turbo.
 
 ### Touch
 
-On a phone or iPad the stick appears wherever your left thumb lands, the right side of the screen looks, and two fingers zoom. The buttons change with what you are doing: jump and fly on foot, gas and brake pedals in a car. The game can be added to the home screen and then runs without browser bars. Double-tap Jump or tap Fly to take off. At a viewpoint, Photo keeps the view. At a memory door the Ride button reads Enter, and inside the memory it reads Back.
+On a phone or iPad the stick appears wherever your left thumb lands, the right side of the screen looks, and two fingers zoom. The buttons change with what you are doing: jump and fly on foot, gas and brake pedals in a car. Turbo stays on after one tap, until you brake or tap it again. The game can be added to the home screen and then runs without browser bars. Double-tap Jump or tap Fly to take off. At a viewpoint, Photo keeps the view. At a memory door the Ride button reads Enter, and inside the memory it reads Back.
 
 ## What’s on the map
 
@@ -70,7 +84,7 @@ Streets, names, building footprints, businesses, trails, elevation, and landmark
 - Trail ribbons keep the surveyed centerline. Footways, paths, and tracks are drawn at least 2.65 m wide, and steps at least 2.05 m, so a bike fits a path the map recorded as narrower. The line on the ground is still the real path.
 - The heightfield is still about 13 m cells, now filled from the USGS 3DEP 1 m DEM (tiles x57y420 and x58y420, with the 2021 Alameda tile where it has data). Each cell is a 5-point median of that 1 m surface, and a cell that still jumps more than 8 m from its neighbors is blended toward that neighborhood. Reservoir water cells keep the surveyed surface.
 - The file has an edge. Inside a band about 64 m wide the hills ease you back along your walk, ride, or flight, and a line 12 m in keeps you on the heightfield. The note you get is that the real hills continue. There is no fail state for wandering, and flight is left intact.
-- Cars keep to the right lane, follow at a distance, stop at red lights, and brake for you. People on the paths step around you. Nothing in traffic is allowed to hit you. Cars are solid, parked or moving, so yours stops against them.
+- Cars keep to the right lane, follow at a distance, stop at red lights, and brake for you. People on the paths step around you. Nothing in traffic is allowed to hit you. Cars are solid, parked or moving. Hit one hard and it slides, then finds its place again.
 - The paired halves of Mt. Diablo Boulevard, which the map stores as two lines, are drawn as one divided road with a planted median, and each half carries traffic one way.
 - The reservoir’s surface sits at the height where the elevation data puts its shoreline (134.7 m), which is below the level in the map data.
 - Downtown’s landmarks stand on their map outlines: the Park Theater on Golden Gate Way, Plaza Park and the old row behind it (the Wayside Inn, the Geils Building, the Pioneer Store), Postino in the Garrett Building, the Clocktower building, La Fiesta Square, the library and community hall, and the Town Hall Theatre. Earlier builds put the theater and the plaza where a street-address lookup had guessed; both were moved after checking the outlines against photographs. Their size, height and roofs were then matched to the 2018 laser scan, which moved La Fiesta Square’s lookout tower to its Lafayette Circle corner and brought most of the others down by 1 to 5 m. Materials, colors, windows and signs were read from photographs by eye, and the films on the theater’s marquee and posters are made up. Shops inside La Fiesta Square and the Clocktower are the real tenants, but which door is whose is approximate.
