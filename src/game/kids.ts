@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
-import { loadPerson, Person } from './people.ts'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { IRIS, loadPerson, Person, SKIN } from './people.ts'
 import { clothMaterial } from './wind.ts'
 
 export type KidId = 'milo' | 'juniper'
@@ -112,7 +113,7 @@ export async function loadKids(base: string): Promise<Record<KidId, KidRig>> {
 }
 
 function buildKid(kid: Kid, template: THREE.Group): KidRig {
-  const body = new Person(template, { skin: kid.skin, hair: kid.hair, shirt: kid.shirt, pants: kid.shorts, shoes: kid.shoes, socks: kid.accent })
+  const body = new Person(template, { skin: kid.skin, hair: kid.hair, shirt: kid.shirt, pants: kid.shorts, shoes: kid.shoes, socks: kid.accent, brows: false })
   const back = body.bone.spine_03
   const spine = new THREE.Vector3()
   for (let at: THREE.Object3D | null = back; at && at !== body.root; at = at.parent) spine.add(at.position)
@@ -133,18 +134,79 @@ function buildKid(kid: Kid, template: THREE.Group): KidRig {
   const topW = kid.flight === 'wide' ? 0.17 : 0.07
   const botW = kid.flight === 'wide' ? 0.3 : 0.12
   const { root: cloth, tip: clothTip } = drape(topW, botW, kid.flight === 'wide' ? 0.76 : 0.82, clothMat)
-  cloth.position.set(kid.flight === 'dart' ? -0.1 : 0, 1.07 - spine.y, kid.flight === 'dart' ? -0.06 : 0.1)
-  if (kid.flight === 'dart') cloth.rotation.z = 0.3
+  cloth.position.set(kid.flight === 'dart' ? -0.05 : 0, 1.07 - spine.y, 0.1)
   back.add(cloth)
 
+  body.bone.head.add(new THREE.Mesh(browShape(kid.id, body, template), new THREE.MeshStandardMaterial({ color: kid.hair, roughness: 0.9 })))
   if (kid.hat) body.bone.head.add(strawHat(kid.accent, kid.cloth))
   for (const part of [pack, cloth]) part.traverse((obj) => (obj.castShadow = true))
 
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.035, 8, 24), new THREE.MeshBasicMaterial({ color: 0xe7c36a }))
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.014, 8, 48), new THREE.MeshBasicMaterial({ color: 0xe7c36a }))
   ring.rotation.x = Math.PI / 2
-  ring.position.y = 0.04
+  ring.position.y = 0.01
   ring.visible = false
   return { body, cloth, clothTip, pack, ring }
+}
+
+const browShapes = new Map<KidId, THREE.BufferGeometry>()
+
+/**
+ * Two eyebrows in the space of the head bone. The body has too few corners on the forehead to
+ * paint a clean line, so these are thin arcs laid on the skin above each eye.
+ */
+function browShape(id: KidId, body: Person, template: THREE.Group): THREE.BufferGeometry {
+  const known = browShapes.get(id)
+  if (known) return known
+  let part: THREE.BufferAttribute | null = null
+  template.traverse((obj) => (part ??= ((obj as THREE.Mesh).geometry?.getAttribute('_part') as THREE.BufferAttribute) ?? null))
+  const slots = part as unknown as THREE.BufferAttribute
+  const { head } = body.bone
+  body.root.updateMatrixWorld(true)
+  const skin: THREE.Vector3[] = []
+  const irises: Record<'left' | 'right', THREE.Box3> = { left: new THREE.Box3(), right: new THREE.Box3() }
+  for (let i = 0; i < slots.count; i++) {
+    const slot = slots.getX(i)
+    if (slot !== SKIN && slot !== IRIS) continue
+    const at = head.worldToLocal(body.mesh.getVertexPosition(i, new THREE.Vector3()).applyMatrix4(body.mesh.matrixWorld))
+    if (slot === SKIN) skin.push(at)
+    else irises[at.x < 0 ? 'left' : 'right'].expandByPoint(at)
+  }
+  const arcs = Object.values(irises).map((iris) => {
+    const eye = iris.getCenter(new THREE.Vector3())
+    const r = iris.getSize(new THREE.Vector3()).x
+    const points: THREE.Vector3[] = []
+    for (let i = 0; i <= 8; i++) {
+      const t = i / 8
+      const x = eye.x + Math.sign(eye.x) * r * (-1.5 + 3.3 * t)
+      const y = eye.y + r * (1.8 + 0.55 * (1 - ((t - 0.55) / 0.55) ** 2))
+      let sum = 0
+      let z = 0
+      for (const p of skin) {
+        if (p.z > eye.z + r * 3) continue
+        const w = 1 / ((p.x - x) ** 2 + (p.y - y) ** 2 + 1e-7) ** 2
+        sum += w
+        z += p.z * w
+      }
+      points.push(new THREE.Vector3(x, y, z / sum - r * 0.22))
+    }
+    const arc = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 16, r * 0.26, 6)
+    // Thin toward the temple.
+    const at = arc.getAttribute('position') as THREE.BufferAttribute
+    const mid = new THREE.Vector3()
+    const v = new THREE.Vector3()
+    const curve = arc.parameters.path
+    for (let i = 0; i < at.count; i++) {
+      const t = Math.floor(i / 7) / 16
+      curve.getPointAt(t, mid)
+      v.fromBufferAttribute(at, i).sub(mid).multiplyScalar(0.35 + 0.65 * Math.sqrt(Math.max(0, 1 - ((t - 0.35) / 0.65) ** 2)))
+      v.z *= 0.6
+      at.setXYZ(i, mid.x + v.x, mid.y + v.y, mid.z + v.z)
+    }
+    return arc
+  })
+  const both = mergeGeometries(arcs)
+  browShapes.set(id, both)
+  return both
 }
 
 /** Turned on a lathe, with a dipped brim and a ribbon. */
@@ -160,8 +222,8 @@ function strawHat(straw: number, ribbon: number): THREE.Group {
   const band = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.107, 0.028, 28, 1, true), new THREE.MeshStandardMaterial({ color: ribbon, roughness: 0.8 }))
   band.position.y = 0.024
   hat.add(crown, band)
-  hat.position.set(0, 0.155, -0.012)
-  hat.rotation.x = 0.08
+  hat.position.set(0, 0.134, -0.012)
+  hat.rotation.x = -0.1
   hat.traverse((obj) => (obj.castShadow = true))
   return hat
 }

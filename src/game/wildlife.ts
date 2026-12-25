@@ -16,7 +16,7 @@ export class Wildlife {
   private honkAt = 0
   onHonk: (() => void) | null = null
 
-  constructor(scene: THREE.Scene) {
+  constructor(scene: THREE.Object3D) {
     this.flock.name = 'geese'
     this.flock.visible = false
     const bodyMat = new THREE.MeshStandardMaterial({ color: 0x2a2420, roughness: 0.7 })

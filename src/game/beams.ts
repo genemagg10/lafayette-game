@@ -197,11 +197,14 @@ function close(world: World, x: number, y: number, z: number, pin: Pin): boolean
   return Math.abs(y - world.surface(pin.x, pin.z, null)) < 5
 }
 
+/** One node for every column, so they also share a shader. */
+const beamFade = uv().y.oneMinus().pow(2.4).mul(0.42)
+
 /** A ring on the ground under a soft column of light that fades out as it rises. */
 export function makeBeam(color: number, height: number): THREE.Group {
   const group = new THREE.Group()
   const light = new MeshBasicNodeMaterial({ color, transparent: true, depthWrite: false, side: THREE.DoubleSide })
-  light.opacityNode = uv().y.oneMinus().pow(2.4).mul(0.42)
+  light.opacityNode = beamFade
   const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, height, 28, 1, true), light)
   shaft.position.y = height * 0.5
   const ring = new THREE.Mesh(

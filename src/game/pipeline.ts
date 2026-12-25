@@ -10,6 +10,8 @@ import {
   type Camera,
   type DirectionalLight,
   type LightShadow,
+  type Object3D,
+  type PassNode,
   type RenderTarget,
 } from 'three/webgpu'
 import {
@@ -77,6 +79,8 @@ export class Picture {
   economy = false
   /** Frames that actually presented. Compile hitches before the first one do not count. */
   presented = 0
+  /** Run the game without drawing it. */
+  held = false
   /** Stop the frame loop. The backend is not safe to render. */
   terminal = false
   gpuLine = ''
@@ -103,6 +107,8 @@ export class Picture {
   private csm: CSMShadowNode | null = null
   /** Everything the current post chain holds on the GPU. */
   private chain: { dispose: () => void }[] = []
+  /** Where the town is drawn, before the post chain. */
+  private canvasPass: PassNode | null = null
   /** When the device was lost, in the last few minutes. */
   private losses: number[] = []
   /** Frames in a row that threw. */
@@ -174,7 +180,21 @@ export class Picture {
     return backend.isWebGPUBackend === true
   }
 
+  /**
+   * Three files shaders by how deeply the draw is nested in other draws. The town is drawn from
+   * inside the post chain, but `compileAsync` always files as if it were not, so everything it
+   * prepared was thrown away and built again on first sight. File the town under one name.
+   */
+  private fileTownTogether(): void {
+    type Get = (target: unknown, mrt?: unknown, depth?: unknown) => unknown
+    const contexts = (this.renderer as unknown as { _renderContexts?: { get: Get } | null })._renderContexts
+    if (!contexts) return
+    const get = contexts.get.bind(contexts)
+    contexts.get = (target, mrt, depth) => get(target, mrt, target && target === this.canvasPass?.renderTarget ? 'town' : depth)
+  }
+
   private finishInit(forceWebGL: boolean): void {
+    this.fileTownTogether()
     this.webgpu = this.backendIsWebGPU() && !forceWebGL
     if (this.webgpu) this.sawDevice = true
     this.armDeviceWatch()
@@ -495,6 +515,7 @@ export class Picture {
     const old = this.chain
     const scenePass = pass(this.scene, this.camera)
     this.chain = [scenePass]
+    this.canvasPass = scenePass
     const color = scenePass.getTextureNode('output')
     let picture: unknown = color.rgb
 
@@ -589,7 +610,56 @@ export class Picture {
     return this.webgpu && this.quality !== 'low' && !this.economy
   }
 
+  /**
+   * Compile and upload what is in `what` without holding the page, so the frame it first shows up
+   * in costs no more than the next one. It need not be in the scene yet. With `seen` only what
+   * the camera has in view right now is prepared.
+   */
+  async warm(what: Object3D, seen = false, onShare?: (share: number) => void): Promise<void> {
+    if (this.busy || !this.canvasPass) return
+    const { renderer } = this
+    const target = this.canvasPass.renderTarget
+    // The pass does this itself on its first frame, and shaders are cached under it.
+    target.samples = renderer.samples
+    target.texture.type = renderer.getOutputBufferType()
+    const culled: Object3D[] = []
+    const hidden: Object3D[] = []
+    const dark: Object3D[] = []
+    if (!seen) {
+      // Shaders are written for the lights that are on, so one inside something hidden has to stay off.
+      const visit = (obj: Object3D, shown: boolean) => {
+        const on = shown && obj.visible
+        if ((obj as { isLight?: boolean }).isLight) {
+          if (!on && obj.visible) dark.push(obj)
+        } else {
+          if (obj.frustumCulled) culled.push(obj)
+          if (!obj.visible) hidden.push(obj)
+        }
+        for (const child of obj.children) visit(child, on)
+      }
+      visit(what, true)
+    }
+    for (const obj of culled) obj.frustumCulled = false
+    for (const obj of hidden) obj.visible = true
+    for (const obj of dark) obj.visible = false
+    const before = renderer.getRenderTarget()
+    renderer.setRenderTarget(target)
+    // The list of work is drawn up before this first gives way, so everything can go straight back.
+    const done = renderer.compileAsync(what, this.camera, this.scene, (event: { loaded: number; total: number }) => onShare?.(event.loaded / event.total))
+    renderer.setRenderTarget(before)
+    for (const obj of culled) obj.frustumCulled = true
+    for (const obj of hidden) obj.visible = false
+    for (const obj of dark) obj.visible = true
+    try {
+      await done
+    } catch (err) {
+      // Whatever is missing gets compiled when it is first drawn.
+      console.warn(err)
+    }
+  }
+
   render(): void {
+    if (this.held) return
     if (this.terminal || this.failed) return
     if (this.pendingFallback && !this.swapping) void this.recover()
     if (this.swapping) return

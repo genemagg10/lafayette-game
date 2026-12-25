@@ -26,6 +26,7 @@ import {
   normalWorldGeometry,
   positionLocal,
   positionViewDirection,
+  positionView,
   positionWorld,
   screenCoordinate,
   smoothstep,
@@ -83,14 +84,21 @@ export const surfaceMean = {
   soil: uniform(new Vector3(1, 1, 1)),
 } satisfies Record<SurfaceName, unknown>
 
+/** Falls off with distance. From the air the repeats of a map line up into stripes across the town. */
+const nearby = smoothstep(float(35), float(130), positionView.length()).mul(-0.9).add(1)
+
 /**
  * The map's grain with its own average colour divided out. The average is a number we ship, not
  * the 1×1 mip: Safari reads the smallest mips of a compressed texture as black, and dividing by
  * that turned every street and wall white. The ceiling keeps any other surprise from doing it.
  */
 function grain(name: SurfaceName, at: unknown, strength = 1) {
-  const rich = surface[name].sample(at as never).rgb.div(surfaceMean[name]).min(vec3(4, 4, 4))
-  return strength === 1 ? rich : mix(vec3(1, 1, 1), rich, float(strength))
+  return mix(vec3(1, 1, 1), broadGrain(name, at), nearby.mul(strength))
+}
+
+/** The same at any distance, for a map stretched wide enough to hide its repeats. */
+function broadGrain(name: SurfaceName, at: unknown) {
+  return surface[name].sample(at as never).rgb.div(surfaceMean[name]).min(vec3(4, 4, 4))
 }
 
 const noiseAt = (at: unknown) => texture(noiseTexture()).sample(at as never)
@@ -473,7 +481,7 @@ export function hillMaterial(): MeshStandardNodeMaterial {
   const turned = turn(xz)
   const macro = macroNoise(xz, turned)
   // Two scales of the same photo, so the near ground has blades and the far hill has no grid.
-  const layered = (name: SurfaceName) => mix(grain(name, xz.mul(0.31)), grain(name, turned.mul(0.047)), float(0.45))
+  const layered = (name: SurfaceName) => mix(grain(name, xz.mul(0.31)), broadGrain(name, turned.mul(0.047)), float(0.45))
   const straw = STRAW.mul(layered('dryGrass'))
   const green = GREEN.mul(layered('grass'))
   // Dry ridges, green swales. Winter pushes the whole hill green.

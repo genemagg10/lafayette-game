@@ -2,6 +2,7 @@ import type { Front } from './facades.ts'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { Heightfield } from './height.ts'
+import { Instances } from './instances.ts'
 import { hash01 } from './math.ts'
 
 /**
@@ -86,7 +87,7 @@ export function clusterCanopy(radius = 1): THREE.BufferGeometry {
 }
 
 /** Show the light crown once the nearest tree of an instanced wood is this far off. */
-export function crownDetail(mesh: THREE.InstancedMesh, eye: THREE.Vector3, reach = 130): void {
+export function crownDetail(mesh: Instances, eye: THREE.Vector3, reach = 130): void {
   const parts = mesh.geometry.userData.crown as { full: number; far: number } | undefined
   if (!parts) return
   if (!mesh.boundingSphere) mesh.computeBoundingSphere()
@@ -478,10 +479,8 @@ export function plantBoulevard(
   trunkGeo.setAttribute('fade', trunkFade)
   canopyGeo.setAttribute('fade', canopyFade)
   assignPhase(canopyGeo, count, 11)
-  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, count)
-  const canopy = new THREE.InstancedMesh(canopyGeo, canopyMat, count)
-  canopy.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3)
-  trunks.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3)
+  const trunks = new Instances(trunkGeo, trunkMat, count)
+  const canopy = new Instances(canopyGeo, canopyMat, count)
   const dummy = new THREE.Object3D()
   const color = new THREE.Color()
   const bark = new THREE.Color()

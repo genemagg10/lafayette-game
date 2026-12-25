@@ -55,6 +55,8 @@ export class Walker {
   private gait = 0
   private runMix = 0
   private clock = 0
+  /** Angle up to the eyes as seen by the camera on the select screen. */
+  private gaze = 0
   private readonly rigs: Record<KidId, KidRig>
 
   constructor(rigs: Record<KidId, KidRig>, id: KidId = 'milo') {
@@ -97,18 +99,19 @@ export class Walker {
    * Place the portrait in front of the camera so it sits inside a screen card.
    * ndcX/ndcY are the point on the card the body should occupy.
    */
-  stand(camera: THREE.PerspectiveCamera, ndcX: number, ndcY: number, dist: number): void {
+  stand(camera: THREE.PerspectiveCamera, ndcX: number, ndcY: number, dist: number, scale: number): void {
     const ndc = new THREE.Vector3(ndcX, ndcY, 0.5)
     ndc.unproject(camera)
     const dir = ndc.sub(camera.position).normalize()
     this.group.position.copy(camera.position).addScaledVector(dir, dist)
     this.group.quaternion.copy(camera.quaternion)
     this.group.rotateY(Math.PI)
-    const fov = (camera.fov * Math.PI) / 180
-    const viewH = 2 * dist * Math.tan(fov / 2)
-    const scale = Math.min(2.9, Math.max(1.2, (viewH * 0.6) / 1.4))
     this.group.scale.setScalar(scale)
     this.group.visible = true
+    // Where the eyes are, above or below the middle of the picture, so they can look back at you.
+    const eyes = new THREE.Vector3(0, 1.3, 0).multiplyScalar(scale).applyQuaternion(this.group.quaternion).add(this.group.position)
+    camera.worldToLocal(eyes)
+    this.gaze = Math.atan2(eyes.y, -eyes.z)
   }
 
   /** Idle sway, and a wave while the card is hovered. */
@@ -130,6 +133,7 @@ export class Walker {
       b.head.rotation.set(0, 0, out * (big ? 0.12 : 0.07))
       this.body.hips(0, Math.abs(Math.sin(this.phase)) * 0.012 * this.kid.bounce)
     }
+    b.head.rotation.x -= this.gaze * 0.8
     this.backpack.visible = true
     this.poseCape(wave ? 0.28 : 0.06 + Math.sin(this.phase * 1.4) * 0.04)
   }

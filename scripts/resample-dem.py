@@ -84,6 +84,7 @@ def main() -> None:
     max_elev = float(land.max())
     header = bytearray(blob[:44])
     struct.pack_into("<2f", header, 28, min_elev, max_elev)
+    struct.pack_into("<I", header, 40, 0)  # Raw survey again: ease-terrain.py has to run after this.
     out_h = np.clip(np.round(new * 10), -32768, 32767).astype("<i2")
     TERRAIN.write_bytes(bytes(header) + out_h.tobytes() + flags.tobytes())
     delta = (new - heights)[~water_mask]

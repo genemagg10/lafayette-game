@@ -1,4 +1,4 @@
-import { BufferAttribute, CylinderGeometry, Group, Mesh, MeshStandardMaterial, PlaneGeometry, type Scene } from 'three'
+import { BufferAttribute, CylinderGeometry, Group, Mesh, MeshStandardMaterial, PlaneGeometry, type Object3D } from 'three'
 import { DoubleSide, MeshStandardNodeMaterial } from 'three/webgpu'
 import type { Heightfield } from './height.ts'
 import { swayFromTip } from './wind.ts'
@@ -18,7 +18,7 @@ function cloth(color: number): Mesh {
 }
 
 /** A few cloth flags along the boulevard and the reservoir, on the same wind as the grass. */
-export function addBanners(scene: Scene, height: Heightfield): void {
+export function addBanners(scene: Object3D, height: Heightfield): void {
   const spots: { x: number; z: number; yaw: number; color: number }[] = [
     { x: 430, z: -470, yaw: 0.4, color: 0xf2d36b },
     { x: 560, z: -455, yaw: 1.2, color: 0xe25b2a },

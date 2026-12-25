@@ -201,6 +201,17 @@ Computers start on Vivid and phones on Balanced. If the frame rate drops, the ga
 
 The sun follows the real Lafayette solar position. One wind bends the grass, the crowns, the boulevard flags, and Milo’s cape or Juniper’s scarf together. Summer hills go gold, winter hills go green, and spring adds flowers. Mt. Diablo is a DEM massif on the east sky, hazed with the distance. At dusk a V of geese crosses, the street lamps come on, and cars switch on their headlamps. The season button in the Daybook cycles summer, winter, and spring.
 
+### Loading
+
+The title screen is plain HTML over `public/poster.webp`, a picture of the flyover’s first view, so it is there before the game’s code is. Behind it the game builds the ground and the one tile the boulevard starts on, draws a frame, and fades the picture away. Play can be pressed at any time. If the street is not up yet, it opens as soon as it is.
+
+Everything else is built while the game runs: the tiles close by, then scenery such as the hills and the meadow, then the tiles beyond. `src/game/slices.ts` cuts that work into pieces of a few milliseconds a frame. A finished piece has its shaders compiled and its buffers uploaded before it goes into the scene, so nothing stutters when it appears. Two rules keep that cheap:
+
+- Repeated things use `Instances` (`src/game/instances.ts`), not `THREE.InstancedMesh`, which writes a new shader for every mesh.
+- Lights stay on, at zero if need be. Every shader is written for the lights that are on, so switching one off or on rebuilds them all.
+
+If the flyover’s first view changes, take a new picture for `poster.webp` (1280 × 720).
+
 Terrain is one heightfield. Buildings and trees stream by tile. Cars, crowds, trees, lamps, and grass are instanced, and cars and crowns carry a lighter model for the distance.
 
 ### Models
@@ -212,4 +223,4 @@ python3 -m venv .venv && .venv/bin/pip install bpy numpy pillow
 .venv/bin/python scripts/blender/cars.py public/assets/cars
 ```
 
-`cars.py` builds four modern cars and a 1950s one, each with a body, a wheel, and a far model. `people.py` builds the kids and the townspeople from the CC0 MakeHuman body; its header says how to run it. `scripts/settle-water.py` sets the reservoir to the shoreline in the elevation data, and runs after `resample-dem.py`.
+`cars.py` builds four modern cars and a 1950s one, each with a body, a wheel, and a far model. `people.py` builds the kids and the townspeople from the CC0 MakeHuman body; its header says how to run it. `scripts/settle-water.py` sets the reservoir to the shoreline in the elevation data, and runs after `resample-dem.py`. `scripts/ease-terrain.py` runs last, and takes survey spikes and stray mounds out of the ground, so the game does not have to at every start.

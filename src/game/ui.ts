@@ -294,10 +294,25 @@ export class Hud {
     if (el) el.hidden = message == null
   }
 
-  showTitle(): void {
-    const title = document.getElementById('title')
-    if (title) title.hidden = false
-    this.hideCast()
+  /** How far along the town is, from 0 to 1. `null` once it is up. */
+  building(share: number | null): void {
+    document.body.classList.toggle('building', share != null)
+    if (share != null) document.body.style.setProperty('--built', share.toFixed(3))
+  }
+
+  /** Play was pressed early. Say so on the button that was pressed. */
+  waiting(): void {
+    const go = document.getElementById('cast-go') as HTMLButtonElement | null
+    if (!go) return
+    go.disabled = true
+    go.textContent = 'Opening the street…'
+  }
+
+  /** Fade the still picture away from in front of the live one. */
+  unveil(): void {
+    const poster = document.getElementById('poster')
+    poster?.classList.add('gone')
+    poster?.addEventListener('transitionend', () => poster.remove())
   }
 
   openPicker(): void {
@@ -311,6 +326,8 @@ export class Hud {
     const hud = document.getElementById('hud')
     if (title) title.hidden = true
     if (hud) hud.hidden = false
+    const go = document.getElementById('cast-go') as HTMLButtonElement | null
+    if (go) go.disabled = false
     this.hideCast()
   }
 
