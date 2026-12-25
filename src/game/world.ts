@@ -1028,16 +1028,23 @@ export class World {
       kind: sprite.userData.label as string,
     }))
     ranked.sort((a, b) => a.dist - b.dist)
+    // From the street a name is for what is close by. From the air it is how you find your way.
+    const aloft = THREE.MathUtils.smoothstep(camera.position.y - this.height.sample(camX, camZ), 20, 70)
     const shown = { poi: 0, street: 0, pin: 0, place: 0 }
     const cap = { poi: 12, street: 7, pin: 16, place: 4 }
     for (const item of ranked) {
       const kind = item.kind === 'poi' || item.kind === 'street' || item.kind === 'pin' || item.kind === 'place' ? item.kind : 'poi'
-      const far = kind === 'place' ? 1400 : kind === 'street' ? 520 : kind === 'pin' ? 280 : 260
+      const far = kind === 'place' ? 280 + aloft * 1600 : kind === 'street' ? 520 : kind === 'pin' ? 280 : 260
       const near = kind === 'place' ? 28 : kind === 'pin' ? 18 : 8
       let visible = this.labelled && item.dist > near && item.dist < far
       if (visible && shown[kind] >= cap[kind]) visible = false
       if (visible) shown[kind] += 1
       item.sprite.visible = visible
+      // Far names grow, so they stay large enough to read.
+      if (visible && kind === 'place' && !item.sprite.userData.base) {
+        const k = THREE.MathUtils.clamp(item.dist / 330, 0.45, 5)
+        item.sprite.scale.set(42 * k, 9.2 * k, 1)
+      }
       const base = item.sprite.userData.base as number | undefined
       if (base && visible) {
         const pop = item.kind === 'place' || item.sprite.userData.landmark ? THREE.MathUtils.smoothstep(item.dist, 90, 22) : THREE.MathUtils.smoothstep(item.dist, 40, 18)
