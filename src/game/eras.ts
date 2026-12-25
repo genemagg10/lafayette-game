@@ -65,7 +65,7 @@ export const ERAS: EraSpec[] = [
     endYear: 1956,
     grade: 0.45,
     rides: ['wagon', 'vintage'],
-    note: 'Highway 24 still runs along Mt. Diablo Boulevard. The globe lamps, wagon, coupe, and orchard rows are a stand-in look.',
+    note: 'Highway 24 still runs along Mt. Diablo Boulevard. The wagon, coupe, and orchard rows are a stand-in look.',
     arrival:
       'The year is 1955. Highway 24 still runs along Mt. Diablo Boulevard. The bypass through town comes about 1957–59 and is rebuilt about 1969–70. The Park Theater has been open since August 21, 1941. The reservoir is already here; it opens to the public on June 13, 1966. The city incorporates in July 1968, and BART opens May 21, 1973. The electric railway stopped carrying passengers in 1941. [Placeholder] Globe lamps, a wagon, a cream coupe, and a few orchard rows are a stand-in look.',
     todayLine: 'Today this is a city street, with Highway 24 and Lafayette Station a short walk north.',
@@ -115,8 +115,8 @@ export interface ThenNow {
 
 const FALLBACK: Record<string, ThenNow> = {
   theater: {
-    then: 'The Park Theater opened August 21, 1941, with a neon marquee on the boulevard. In 1955 the highway still runs along this street. [Placeholder] The extra glow is a stand-in for the real marquee.',
-    now: 'Today the theater is closed, with a reopening aimed at early 2027. The card’s spot is an approximate geocode.',
+    then: 'The Park Theater opened August 21, 1941, with a neon marquee on Golden Gate Way. In 1955 the highway still runs through town, a block away.',
+    now: 'Today the theater is closed, with a reopening aimed at early 2027.',
   },
 }
 

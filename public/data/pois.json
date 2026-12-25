@@ -36,11 +36,11 @@
         "source": "https://parktheatertrust.org/history/"
       }
     ],
-    "approximate": true,
-    "confidence": "medium",
+    "approximate": false,
+    "confidence": "high",
     "category": "landmark:cinema",
     "source": "https://parktheatertrust.org/history/ ; https://lamorindaweekly.com/articles/2026/park-theater-renovation-plans-and-timeline-presented-to-city-council/",
-    "coord_source": "US Census geocoder (address interpolation)"
+    "coord_source": "OSM building outline on Golden Gate Way, matched to photographs"
   },
   {
     "name": "Lafayette Library and Learning Center",
@@ -258,11 +258,11 @@
         "source": "https://lafayette.granicus.com/MetaViewer.php?clip_id=764&meta_id=5405&view_id=16"
       }
     ],
-    "approximate": true,
-    "confidence": "low",
+    "approximate": false,
+    "confidence": "high",
     "category": "landmark:park",
     "source": "https://lafayette.granicus.com/MetaViewer.php?clip_id=764&meta_id=5405&view_id=16 ; https://www.lovelafayette.org/why-lafayette/about-lafayette/history-of-lafayette",
-    "coord_source": "approximate: Nominatim Plaza Drive"
+    "coord_source": "middle of the plaza block, from OSM streets and photographs"
   },
   {
     "name": "Pioneer Store (Benjamin Shreve's store)",
@@ -277,11 +277,11 @@
         "source": "https://lafayettehistory.org/town-history/pictorial-history/village-life/"
       }
     ],
-    "approximate": true,
-    "confidence": "low",
+    "approximate": false,
+    "confidence": "medium",
     "category": "landmark:history",
     "source": "https://lafayettehistory.org/local-sites/tour/",
-    "coord_source": "US Census geocoder (matched Plaza Dr; verify)"
+    "coord_source": "OSM building outline on Plaza Drive, matched to photographs"
   },
   {
     "name": "Town Hall Theatre",

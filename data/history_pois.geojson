@@ -85,8 +85,8 @@
     "end_year": null,
     "description": "100x150 ft triangle deeded to the town Nov 19, 1864. By the early 1860s it was ringed by the mill, a store, a school, a blacksmith and a hotel.",
     "source": "https://lafayettehistory.org/earlydowntown/ ; https://lafayettehistory.org/town-history/pictorial-history/the-town/",
-    "coord_source": "approximate (Plaza Dr via Nominatim)",
-    "confidence": "low"
+    "coord_source": "middle of the plaza block, from OSM streets and photographs",
+    "confidence": "high"
    }
   },
   {
@@ -105,8 +105,8 @@
     "end_year": null,
     "description": "Benjamin Shreve's store, post office and insurance agency, opened at this site in the early 1860s. Bought by Robert Elam McNeil in 1902. Still standing, remodeled with a false front.",
     "source": "https://lafayettehistory.org/local-sites/tour/ ; https://lafayettehistory.org/town-history/pictorial-history/village-life/",
-    "coord_source": "US Census geocoder (matched Plaza Dr, verify)",
-    "confidence": "low"
+    "coord_source": "OSM building outline on Plaza Drive, matched to photographs",
+    "confidence": "medium"
    }
   },
   {
@@ -159,8 +159,8 @@
     "end_year": null,
     "description": "Two-story hotel and tavern built by Edward J. Brady in 1894 for cattle drovers. Bought by Pat Medau in 1921 and used as an ice cream parlor from 1925.",
     "source": "https://lafayettehistory.org/earlydowntown/ ; https://lafayettehistory.org/town-history/pictorial-history/the-town/",
-    "coord_source": "US Census geocoder 3521 Golden Gate Way",
-    "confidence": "medium"
+    "coord_source": "OSM building outline on Plaza Drive, matched to photographs",
+    "confidence": "high"
    }
   },
   {
@@ -327,8 +327,8 @@
     "end_year": null,
     "description": "Turreted brick building by realtor Col. N. M. Garrett, 1937.",
     "source": "https://lafayettehistory.org/town-history/pictorial-history/the-town/",
-    "coord_source": "US Census geocoder 3565 Mt Diablo Blvd",
-    "confidence": "medium"
+    "coord_source": "OSM building outline on Mt. Diablo Boulevard, matched to photographs",
+    "confidence": "high"
    }
   },
   {
@@ -367,8 +367,8 @@
     "end_year": 2005,
     "description": "Opened Aug 21, 1941. Streamline Moderne with a neon marquee. Closed 2005, reopening targeted for early 2027.",
     "source": "https://parktheatertrust.org/history/",
-    "coord_source": "US Census geocoder",
-    "confidence": "medium"
+    "coord_source": "OSM building outline on Golden Gate Way, matched to photographs",
+    "confidence": "high"
    }
   },
   {

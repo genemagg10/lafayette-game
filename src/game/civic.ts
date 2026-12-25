@@ -67,6 +67,7 @@ function hall(site: Site, wing: Wing): Frame {
       g.window(0.1, long - 0.1, y + 0.1, y + band, 0, 0.44, dark, { cols: Math.max(2, Math.round(long / 1.6)), upstairs: false, floor: y - 1 })
     }
     f.hip('seam', k, w - k, -deep + k, -k, y + band, wing.rise * 0.75, roof, { over: over * 0.8, trim: teak, eave: 0.22 })
+    site.block(f.plot(k, w - k, -deep + k, -k), f.y + y + band + wing.rise * 0.75)
   }
   return f
 }
@@ -131,5 +132,6 @@ export function townHall(site: Site): void {
     for (let i = 0; i < 6; i++) g.window(2 + i * 4, 3.3 + i * 4, 1.4, 3.9, 0, 0.1 + i * 0.17, white, { cols: 2, rows: 4, sill: true })
   }
   site.block(f.plot(0, w, deep, 0), f.y + 8)
+  site.block(f.plot(w / 2 - 1.5, w / 2 + 1.5, deep, 0), f.y + 9.8)
 }
 

@@ -326,7 +326,7 @@ export function medianShrub(spot: { x: number; z: number }, i: number, height: H
 }
 
 /** Every shrub, hedge and vine in a tile, from the light version of a tree's crown. */
-export function plantBushes(group: THREE.Group, bushes: Bush[], material: THREE.Material): void {
+export function plantBushes(group: THREE.Group, bushes: Bush[], material: THREE.Material, shadow: boolean): void {
   if (!bushes.length) return
   const geo = clusterCanopy(1)
   const { full, far } = geo.userData.crown as { full: number; far: number }
@@ -356,7 +356,7 @@ export function plantBushes(group: THREE.Group, bushes: Bush[], material: THREE.
     mesh.setColorAt(i, color)
   })
   mesh.receiveShadow = true
-  mesh.castShadow = true
+  mesh.castShadow = shadow
   mesh.userData.unique = true
   group.add(mesh)
 }

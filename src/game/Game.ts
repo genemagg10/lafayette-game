@@ -39,6 +39,7 @@ import { RoadGraph } from './route.ts'
 import { Instances } from './instances.ts'
 import { finish, frameDone, lendScheduler, rest } from './slices.ts'
 import { createTownClock } from './period.ts'
+import { START } from './start.ts'
 import { StreetAtlas } from './streets.ts'
 import type { CamKind, CamMode, Meta, RideKind, Road, WaterFile } from './types.ts'
 
@@ -387,14 +388,13 @@ export class Game {
       this.world = new World(this.scene, meta, height, roads, tileset, textures, base)
       this.world.setQuality(this.quality)
       this.world.setStorefronts(storefronts)
-      const { spawn } = meta
-      this.world.fetchAround(spawn.x, spawn.z, NEIGHBOURS)
+      this.world.fetchAround(START.x, START.z, NEIGHBOURS)
       await pictureReady
       if (this.picture.terminal) return
       await finish(this.world.raise(water))
       this.scene.add(buildFreeway(BART_MEDIAN, (x, z) => height.sample(x, z)))
       this.hud.building(0.45)
-      await this.world.preload(spawn.x, spawn.z, 0)
+      await this.world.preload(START.x, START.z, 0)
       this.world.dressStreets()
       this.hud.building(0.55)
       this.sunBucket = this.lightBucket()
@@ -408,24 +408,21 @@ export class Game {
       this.scene.add(this.milo.group, this.juniper.group)
       this.hud.setKid(this.kidId)
       await rest()
-      const stand = this.sidewalk()
-      this.walker.place(stand.x, this.world.surface(stand.x, stand.z, null), stand.z, stand.heading)
-      this.cam.snap(stand.heading)
+      this.walker.place(START.x, this.world.surface(START.x, START.z, null), START.z, START.heading)
+      this.cam.snap(START.heading)
       this.bike = new Bike()
       this.car = new Car()
       this.vintage = new Car({ name: 'vintage car', eraRide: 'vintage' })
       this.wagon = new Wagon()
       this.heli = new Helicopter()
-      this.bike.place(stand.bikeX, stand.bikeZ, stand.heading, this.world)
-      this.car.place(meta.vehicles.car.x, meta.vehicles.car.z, meta.vehicles.car.h, this.world)
-      const vintageAt = this.world.blockers.resolve(meta.vehicles.car.x + 11, meta.vehicles.car.z + 6, 1.2)
-      this.vintage.place(vintageAt.x, vintageAt.z, meta.vehicles.car.h, this.world)
-      const wagonAt = this.world.blockers.resolve(stand.x - 12, stand.z + 8, 1.2)
-      this.wagon.place(wagonAt.x, wagonAt.z, stand.heading, this.world)
+      this.bike.place(START.bike.x, START.bike.z, START.heading, this.world)
+      this.car.place(START.car.x, START.car.z, START.car.h, this.world)
+      this.vintage.place(START.vintage.x, START.vintage.z, START.vintage.h, this.world)
+      this.wagon.place(START.wagon.x, START.wagon.z, START.car.h, this.world)
       this.heli.place(meta.vehicles.heli.x, meta.vehicles.heli.z, meta.vehicles.heli.h, this.world)
       this.scene.add(this.bike.group, this.car.group, this.vintage.group, this.wagon.group, this.heli.group)
       await rest()
-      const clockAt = this.world.blockers.resolve(stand.clockX, stand.clockZ, 0.45)
+      const clockAt = this.world.blockers.resolve(START.clock.x, START.clock.z, 0.45)
       const clockY = this.world.surface(clockAt.x, clockAt.z, null)
       this.clock.set(clockAt.x, clockY, clockAt.z)
       this.townClock = createTownClock()
@@ -449,7 +446,7 @@ export class Game {
         this.world,
         spotAt('library', 818, -436),
         spotAt('reservoir', -813, 845),
-        spotAt('plaza', 536, -428),
+        spotAt('plaza', 584, -428),
       )
       this.deliveries = new Deliveries(
         this.scene,
@@ -478,11 +475,11 @@ export class Game {
       this.applyEra(loadEra(), false)
       this.walker.group.visible = false
       this.input.allowLock = false
-      this.focus.set(stand.x, 160, stand.z)
+      this.focus.set(START.x, 160, START.z)
       this.furnish(textures, height, water)
       this.hud.building(0.65)
       // The flyover sees the next blocks too. Somebody already waiting to play does not need them yet.
-      await this.world.preload(spawn.x, spawn.z, NEIGHBOURS, () => this.eager)
+      await this.world.preload(START.x, START.z, NEIGHBOURS, () => this.eager)
       await this.raiseCurtain()
       // Finer maps and models. The town is already playable, so nothing waits for them.
       void streamSurfaces(this.picture.renderer, base)
@@ -594,21 +591,6 @@ export class Game {
       z += body.p[i * 2 + 1]
     }
     return { x: x / n, z: z / n }
-  }
-
-  private sidewalk(): { x: number; z: number; heading: number; bikeX: number; bikeZ: number; clockX: number; clockZ: number } {
-    // East of the Park Theater, in the boulevard, looking west at the storefronts.
-    const x = 452
-    const z = -426
-    return {
-      x,
-      z,
-      heading: this.world.streetHeading(x, z, -Math.PI / 2),
-      bikeX: x + 5,
-      bikeZ: z + 2,
-      clockX: x - 10,
-      clockZ: z - 8,
-    }
   }
 
   private picking = false

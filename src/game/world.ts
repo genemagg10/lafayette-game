@@ -1574,6 +1574,9 @@ export class World {
     const shops = new MeshBuilder()
     const paper = new MeshBuilder()
     const skins = makeSkins()
+    // Window frames and sills by the thousand, too fine to be worth a shadow of their own.
+    const joinery = new MeshBuilder()
+    const facing = { ...skins, trim: joinery }
     const roofs = new MeshBuilder()
     const bartWalls = new MeshBuilder()
     const bartShops = new MeshBuilder()
@@ -1596,7 +1599,7 @@ export class World {
       bush: (x, y, z, wide, tall, tint) => bushes.push({ x, y, z, wide, tall, tint }),
       pave: (x1, z1, x2, z2) => {
         const len = Math.hypot(x2 - x1, z2 - z1)
-        this.apron(pavers, { x1, z1, x2, z2, nx: -(z2 - z1) / len, nz: (x2 - x1) / len }, 9)
+        this.apron(pavers, { x1, z1, x2, z2, nx: -(z2 - z1) / len, nz: (x2 - x1) / len }, 12)
       },
     }
     const bart = this.bartAt()
@@ -1689,7 +1692,7 @@ export class World {
         flowers: dressed?.flowers,
         eaves: hipped || skirted,
       }
-      const lay = dressFacade(skins, poly, yTop, style, ground, (x, z) => this.nearestRoad(x, z, 40))
+      const lay = dressFacade(facing, poly, yTop, style, ground, (x, z) => this.nearestRoad(x, z, 40))
       for (const front of lay) {
         fronts.push(front)
         if (boulevard) this.apron(pavers, front)
@@ -1731,6 +1734,7 @@ export class World {
     this.addMesh(group, shops, this.storeMat, true)
     this.addMesh(group, paper, this.paperMat, true)
     this.addMesh(group, roofs, this.roofMat, true)
+    this.addMesh(group, joinery, this.skinMats.trim, false, true)
     for (const name of SKINS) this.addMesh(group, skins[name], this.skinMats[name], name !== 'glass' && name !== 'neon', name !== 'glass')
     const station = new THREE.Group()
     station.name = 'bart-era'
@@ -1745,12 +1749,14 @@ export class World {
     yield
     yield* this.addRoads(group, data.transportation ?? [], rich, { trees: blvdTrees, pavers, median })
     if (inDowntown(left + side / 2, near + side / 2)) blvdTrees.push(...this.shadeTrees(left, near, side, fronts))
-    for (const spot of median) bushes.push(medianShrub(spot, bushes.length, this.height))
-    plantBushes(group, bushes, this.canopyMat)
-    const planted = plantBoulevard(group, blvdTrees, this.height, this.trunkMat, this.canopyMat)
-    if (planted) {
-      for (const tree of planted.planted) {
-        this.noteTree(group, tree.x, tree.z, tree.y, tree.trunkR, tree.canopyR, tree.canopyY, tree.index, planted.trunkFade, planted.canopyFade)
+    plantBushes(group, bushes, this.canopyMat, true)
+    plantBushes(group, median.map((spot, i) => medianShrub(spot, i, this.height)), this.canopyMat, false)
+    // A quarter of the tile at a time, so the trees behind you and the ones far off cost little.
+    for (const quarter of [0, 1, 2, 3]) {
+      const trees = blvdTrees.filter((t) => (t.x > left + side / 2 ? 1 : 0) + (t.z > near + side / 2 ? 2 : 0) === quarter)
+      const planted = plantBoulevard(group, trees, this.height, this.trunkMat, this.canopyMat)
+      for (const tree of planted?.planted ?? []) {
+        this.noteTree(group, tree.x, tree.z, tree.y, tree.trunkR, tree.canopyR, tree.canopyY, tree.index, planted!.trunkFade, planted!.canopyFade)
       }
     }
     yield
@@ -1926,7 +1932,7 @@ export class World {
     for (let j = 0; j * step < side; j++) {
       for (let i = 0; i * step < side; i++) {
         const salt = i * 131 + j * 17 + Math.round(left)
-        if (hash01(salt) > 0.62) continue
+        if (hash01(salt) > 0.45) continue
         const x = left + (i + 0.15 + hash01(salt + 5) * 0.7) * step
         const z = near + (j + 0.15 + hash01(salt + 9) * 0.7) * step
         if (!inDowntown(x, z) || openView(x, z) || this.onFreeway(x, z)) continue
@@ -1966,9 +1972,14 @@ export class World {
       const z = front.z1 + ((front.z2 - front.z1) * s) / steps + front.nz * d
       return [x, this.height.sample(x, z) + 0.045, z] as const
     }
+    const rows = Math.max(1, Math.ceil(deep / 4))
     for (let i = 0; i < steps; i++) {
-      out.tri(...at(i, 0), ...at(i, deep), ...at(i + 1, 0), WHITE)
-      out.tri(...at(i, deep), ...at(i + 1, deep), ...at(i + 1, 0), WHITE)
+      for (let j = 0; j < rows; j++) {
+        const near = (deep * j) / rows
+        const far = (deep * (j + 1)) / rows
+        out.tri(...at(i, near), ...at(i, far), ...at(i + 1, near), WHITE)
+        out.tri(...at(i, far), ...at(i + 1, far), ...at(i + 1, near), WHITE)
+      }
     }
   }
 

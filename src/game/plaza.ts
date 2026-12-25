@@ -59,7 +59,7 @@ export function plazaPark(site: Site): void {
     [585.5, -434.6, 'plane'],
     [594, -437, 'plane'],
     [565.4, -418.6, 'gum'],
-    [603.2, -426.6, 'plane'],
+    [576, -434, 'plane'],
   ] as const) site.tree(x, z, kind)
 }
 

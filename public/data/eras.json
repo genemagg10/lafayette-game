@@ -8,8 +8,8 @@
   "locked": ["settlement", "orchard", "seventies"],
   "thenNow": {
     "theater": {
-      "then": "The Park Theater opened August 21, 1941, with a neon marquee on Mt. Diablo Boulevard. In 1955 this street is still the highway. The freeway bypass through town is about two years off. [Placeholder] The brighter marquee is a stand-in for the Streamline Moderne front.",
-      "now": "Today the theater is closed. A reopening is aimed at early 2027. This spot is an approximate geocode."
+      "then": "The Park Theater opened August 21, 1941, with a neon marquee on Golden Gate Way. In 1955 the boulevard a block away is still the highway. The freeway bypass through town is about two years off.",
+      "now": "Today the theater is closed. A reopening is aimed at early 2027."
     },
     "plaza": {
       "then": "Elam Brown deeded this triangle to the town on November 19, 1864. By the 1940s the plaza was ringed by the Park Theater, the Wayside Inn, the Pioneer Store, and a gas station. [Placeholder] The fountain you see is today’s plaza, not a 1955 survey.",

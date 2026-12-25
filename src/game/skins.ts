@@ -327,7 +327,7 @@ export class Lettering {
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
     const material = new MeshStandardNodeMaterial({ map, roughness: 0.6, metalness: 0, alphaTest: 0.45 })
-    material.emissiveNode = texture(map, uv()).rgb.mul(vertexColor().r).mul(gradeNight.mul(0.42).add(0.08)) as never
+    material.emissiveNode = texture(map, uv()).rgb.mul(vertexColor().r).mul(gradeNight.mul(0.32).add(0.08)) as never
     const mesh = new THREE.Mesh(geo, material)
     mesh.name = 'shop-signs'
     mesh.receiveShadow = true

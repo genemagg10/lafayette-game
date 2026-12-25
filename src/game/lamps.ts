@@ -113,10 +113,9 @@ export class StreetLamps {
     this.posts = new THREE.InstancedMesh(acornGeometry(), new THREE.MeshStandardMaterial({ color: 0x191c1c, roughness: 0.5, metalness: 0.3 }), CAPACITY)
     const globe = new THREE.LatheGeometry([[0.1, 0], [0.18, 0.1], [0.215, 0.24], [0.19, 0.4], [0.13, 0.52]].map(([x, y]) => new THREE.Vector2(x, y + POST)), 10)
     this.globes = new THREE.InstancedMesh(globe, glowMat, CAPACITY)
-    const cloth = new THREE.PlaneGeometry(0.56, 1.14)
-    cloth.rotateY(Math.PI / 2)
-    cloth.translate(0, 2.41, 0.36)
-    this.cloths = new THREE.InstancedMesh(cloth, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, side: THREE.DoubleSide, map: bannerTexture() }), CAPACITY)
+    // Two faces back to back, so the name reads from both sides.
+    const cloth = mergeGeometries([1, -1].map((side) => new THREE.PlaneGeometry(0.56, 1.14).rotateY((side * Math.PI) / 2).translate(side * 0.006, 2.41, 0.36)))
+    this.cloths = new THREE.InstancedMesh(cloth, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, map: bannerTexture() }), CAPACITY)
     const lens = new THREE.BoxGeometry(0.2, 0.03, 0.5)
     lens.translate(0, HEIGHT + 0.165, -ARM)
     this.lenses = new THREE.InstancedMesh(lens, glowMat, CAPACITY)
