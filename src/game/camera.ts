@@ -8,8 +8,8 @@ const RIG: Record<CamKind, { dist: number; look: number; fov: number }> = {
   foot: { dist: 4.7, look: 1.42, fov: 60 },
   bike: { dist: 5.1, look: 1.35, fov: 64 },
   car: { dist: 7.4, look: 1.5, fov: 60 },
-  heli: { dist: 11.5, look: 1.6, fov: 66 },
-  fly: { dist: 8.6, look: 1.3, fov: 62 },
+  heli: { dist: 9.8, look: 1.6, fov: 66 },
+  fly: { dist: 5.4, look: 1.3, fov: 62 },
 }
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)')
@@ -136,7 +136,9 @@ export class ChaseCamera {
     const rig = RIG[kind]
     const cine = this.mode === 'cine'
     const first = this.mode === 'first'
-    const pull = 1 + this.elastic * 0.5
+    // Speed shows in the wider view. Backing off as well soon leaves a flying kid too small to see.
+    const aloft = kind === 'fly' || kind === 'heli'
+    const pull = 1 + this.elastic * (aloft ? 0.12 : 0.28)
     const dist = this.dist * (rig.dist / 7) * pull * (cine ? 1.45 : 1)
     const dx = -Math.sin(this.yaw) * Math.cos(this.pitch) * dist
     // Orbit the shoulders, not the feet. Aiming at the shoulders from an arm that
@@ -163,7 +165,7 @@ export class ChaseCamera {
     if (ty < floor) ty = floor
 
     // Going faster must not leave the ride behind.
-    const lambda = cine ? 2.1 : 8.5 + pace * 0.16
+    const lambda = cine ? 2.1 : 8.5 + pace * (aloft ? 0.6 : 0.3)
     if (!this.ready) {
       this.pos.set(tx, ty, tz)
       this.ready = true
@@ -195,7 +197,7 @@ export class ChaseCamera {
       const up = this.rise * Math.cos(this.yaw - heading) * 4 - Math.sin(this.pitch - 0.17) * 3
       camera.lookAt(x + Math.sin(this.yaw) * 4, y + up, z - Math.cos(this.yaw) * 4)
     } else camera.lookAt(target.x, target.y + rig.look, target.z)
-    const widen = this.elastic * (kind === 'fly' || kind === 'heli' ? 22 : 16)
+    const widen = this.elastic * (aloft ? 18 : 16)
     this.widen *= Math.exp(-2.6 * dt)
     const fov = Math.min(104, cine ? 42 : first ? 74 + widen * 0.6 + this.widen : rig.fov + widen + this.widen)
     camera.fov = damp(camera.fov, fov, kind === 'fly' ? 8 : 6, dt)
