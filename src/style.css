@@ -491,7 +491,7 @@ body:has(#cast.is-pause:not([hidden])) #hud { display: none; }
 #brake { background: var(--stop); }
 #brake:active { background: #a92a1e; color: #fff; }
 /* Fills as the turbo builds. */
-#turbo { background: linear-gradient(90deg, var(--poppy) var(--full, 0%), var(--glass) var(--full, 0%)); }
+#turbo { text-shadow: 0 0 3px rgba(8, 20, 16, 0.7); background: linear-gradient(90deg, var(--poppy) var(--full, 0%), var(--glass) var(--full, 0%)); }
 #turbo.on { box-shadow: inset 0 0 0 3px #fff, 0 0 0 4px var(--poppy); }
 .spring { animation: spring 0.38s var(--ease); }
 @keyframes spring {

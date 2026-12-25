@@ -28,12 +28,12 @@ Open [http://127.0.0.1:4731/](http://127.0.0.1:4731/). The baked map is already 
 | C | Chase, first-person, or cinematic camera |
 | V | At a viewpoint, keep the view. Press again to step back into the ramble. |
 | M | Street map. It fills in as you roam. Click a street you know, or a place you’ve found, then Travel. Pause lists the same places |
-| F3 | Daybook: light, time, weather, places |
+| F3 | Settings: time of day, weather, hills, picture, places |
 | Enter | Start from the title, or leave the pause menu |
 | Esc | Pause, swap between Milo and Juniper, and wind the town clock |
 | P | Hide the HUD |
 
-The title flyover asks you to pick a rambler. Milo is nine, in a straw hat, a striped T-shirt and a red cape, and he bounces when he runs. Juniper is eleven, in a teal jacket and a sky-blue scarf with a school bag on her back, and she is lighter on her feet. Hover either of them and they wave. The choice stays in this browser, and Esc opens it again from the boulevard.
+Play asks who is exploring today. Milo is nine, in a straw hat, a striped T-shirt and a red cape, and he bounces when he runs. Juniper is eleven, in a teal jacket and a sky-blue scarf with a school bag on her back, and she is lighter on her feet. Hover either of them and they wave. The choice stays in this browser, and Esc opens it again from the boulevard.
 
 On foot, double-tap Space or press F and you lift off. You hover, then W glides and Shift boosts, with the view widening and the wind coming up as you go faster. A and D bank, and a hard turn at speed barrel-rolls. Space climbs, Ctrl dives, and a pull-up trades the dive for a swoop. Meeting the ground gently is a soft landing. Diving into it is a ground pound. The cape stays out the whole time. Buildings and the hills stay solid, and you can set down on a roof.
 
@@ -174,7 +174,7 @@ Until the iPhone scans arrive, `public/splats/lion.spz` stands on the plaza lawn
 
 `anchor` is the place id the game already knows: `plaza`, `theater`, `library`, `cross`, `bart`, `reservoir`, or the slug of a researched landmark inside the heightfield. `position` is meters from that anchor, x east, y up, z south. `rotation` is degrees. `yaw` turns the glowing door. `fitHeight` is how tall the scan stands on the street; `memoryFitHeight` is how tall it stands after you step through. Optional `lat` and `lon` override the anchor point when the scan was taken a few meters off the pin.
 
-5. Reload. The door appears at the landmark. Walk close and the scan fades in. Press E to step into it, and E again at the door behind you to come back. The Daybook (F3) has a Plaza button that stands you in front of the sample door.
+5. Reload. The door appears at the landmark. Walk close and the scan fades in. Press E to step into it, and E again at the door behind you to come back. Settings (F3) has a Plaza button that stands you in front of the sample door.
 
 Replace the lion record when the real plaza scan is ready, or leave the lion and add the new landmark beside it. Only the nearest capture within `stream` meters is loaded.
 
@@ -216,9 +216,9 @@ Every tier ends in the same colour grade, worked out in display space so the lig
 | Reservoir | Mirrors the hills on a computer | Rippled sky | Rippled sky |
 | Grass reach | 62 m | 42 m | 26 m |
 
-Computers start on Vivid and phones on Balanced. If the frame rate drops, the game gives up sharpness first, then shadows and bloom, then a tier, and takes them back when the picture has been smooth for a while. A phone in low-power mode draws 30 frames a second whatever the game does, so it is left alone. The Daybook (F3) is three controls: Light, Time, and Weather, plus a list of places. The fps line and the WebGPU adapter dump stay behind `?debug`. `?gpu=webgl` starts on WebGL, `?gpu=lose` drops the device twice so recovery can be checked, and `?gpu=info` prints the adapter line.
+Computers start on Sharpest and phones on Balanced. If the frame rate drops, the game gives up sharpness first, then shadows and bloom, then a tier, and takes them back when the picture has been smooth for a while. A phone in low-power mode draws 30 frames a second whatever the game does, so it is left alone. Settings (F3) has the time of day, the weather, the hills and the picture, plus a list of places. The fps line and the WebGPU adapter dump stay behind `?debug`. `?gpu=webgl` starts on WebGL, `?gpu=lose` drops the device twice so recovery can be checked, and `?gpu=info` prints the adapter line.
 
-The sun follows the real Lafayette solar position. One wind bends the grass, the crowns, the boulevard flags, and Milo’s cape or Juniper’s scarf together. Summer hills go gold, winter hills go green, and spring adds flowers. The skyline is the real one, from Mt. Diablo to the bay, and fades with the distance. At dusk a V of geese crosses, the street lamps come on, and cars switch on their headlamps. The season button in the Daybook cycles summer, winter, and spring.
+The sun follows the real Lafayette solar position. One wind bends the grass, the crowns, the boulevard flags, and Milo’s cape or Juniper’s scarf together. Summer hills go gold, winter hills go green, and spring adds flowers. The skyline is the real one, from Mt. Diablo to the bay, and fades with the distance. At dusk a V of geese crosses, the street lamps come on, and cars switch on their headlamps. Settings has a button for each season. The colors, lettering and pieces of the interface are described in [docs/interface.md](docs/interface.md).
 
 ### Loading
 
