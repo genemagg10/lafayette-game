@@ -1,4 +1,4 @@
-import { BoxGeometry, BufferAttribute, BufferGeometry, Color, Group, Matrix4, Mesh, PlaneGeometry, type Material } from 'three'
+import { BoxGeometry, BufferAttribute, BufferGeometry, Color, ExtrudeGeometry, Group, Matrix4, Mesh, PlaneGeometry, Shape, type Material } from 'three'
 import { clusterCanopy } from './downtown.ts'
 import { F_BUILDING, type Heightfield } from './height.ts'
 import { Cover, Skin, Style, openingsOf, pick, readHome, type Home as Plan, type HomeRow, type Opening } from './homeplan.ts'
@@ -6,6 +6,7 @@ import { Instances } from './instances.ts'
 import { concreteMaterial, fenceMaterial, glassMaterial, houseRoofMaterial, houseWallMaterial, paintMaterial, solidCanopyMaterial } from './materials.ts'
 import { BACK, FRONT, LEFT, RIGHT, Tag, facesOf, off, place, roofAt, solidsOf, topAt, type Face } from './massing.ts'
 import { hash01 } from './math.ts'
+import { Plates, type Doors } from './numbers.ts'
 import type { Work } from './slices.ts'
 import { cut, shell, type Plane, type Poly } from './solid.ts'
 
@@ -30,6 +31,8 @@ export interface RoadSpot {
 
 interface Home extends Plan {
   holes: Opening[] | null
+  /** On the street, as the county has it. */
+  number: string
 }
 
 /** Side of a square of town whose walls and roofs are drawn together. */
@@ -43,6 +46,11 @@ const HEDGE = [0xffffff, 0xd2dcc0, 0xf0e2a8, 0xbccaa8]
 /** Sits on y = 0 and spans one metre each way. */
 const box = new BoxGeometry(1, 1, 1).translate(0, 0.5, 0)
 const pane = new PlaneGeometry(1, 1).translate(0, 0.5, 0)
+/** A letterbox with a round top, half a metre long and 1 m wide and high before scaling. */
+const letterbox = new Shape().moveTo(-0.5, 0).lineTo(0.5, 0).lineTo(0.5, 0.56).absarc(0, 0.56, 0.5, 0, Math.PI, false).lineTo(-0.5, 0)
+const mailbox = new ExtrudeGeometry(letterbox, { depth: 1, bevelEnabled: false, curveSegments: 5 }).translate(0, 0, -0.5).rotateY(Math.PI / 2)
+const PLAQUE = new Color(0x0a6b4b)
+const DARK = new Color(0x23272a)
 /** The light crown of a street tree, brought down to the ground. */
 const shrub = (() => {
   const geo = clusterCanopy(1)
@@ -236,7 +244,7 @@ export class Homes {
 
   /** Reads a house and stands it on the hill. */
   private settle(row: HomeRow): Home {
-    const home: Home = { ...readHome(row), holes: null }
+    const home: Home = { ...readHome(row), holes: null, number: '' }
     // Cut into the hill at the back and stand on a footing at the front, about two parts to one.
     let lo = Infinity
     let hi = -Infinity
@@ -569,6 +577,7 @@ export class Homes {
     const slab = new Pile()
     const hedge = new Pile()
     const boards = new Pile()
+    const mail = new Pile()
     const frame = new Frame()
     for (const home of this.grid.get(key) ?? []) {
       this.trimRoofs(home, trim)
@@ -581,7 +590,7 @@ export class Homes {
         this.trimOpening(home, hole, frame, paint, slab)
       }
       yield
-      this.pave(home, holes, slab, paint)
+      this.pave(home, holes, slab, paint, mail)
       this.plant(home, holes, hedge)
       const stain = pick(FENCE, hash01(home.seed + 301))
       for (const [ax, az, bx, bz] of this.fence(home)) {
@@ -601,6 +610,9 @@ export class Homes {
     slab.into(group, box, this.slabMat, false)
     boards.into(group, box, this.fenceMat, true)
     hedge.into(group, shrub, this.hedgeMat, false)
+    mail.into(group, mailbox, this.paintMat, true)
+    yield
+    this.number(key, group)
     this.yards.set(key, { group })
     this.finished.push(group)
   }
@@ -774,7 +786,7 @@ export class Homes {
   }
 
   /** The driveway, laid over the ground in short slabs, a walk to the door, and a letterbox. */
-  private pave(home: Home, holes: Opening[], slab: Pile, paint: Pile): void {
+  private pave(home: Home, holes: Opening[], slab: Pile, paint: Pile, mail: Pile): void {
     const m = new Matrix4()
     const strip = (ax: number, az: number, bx: number, bz: number, w: number, from: number | null) => {
       const len = Math.hypot(bx - ax, bz - az)
@@ -782,7 +794,7 @@ export class Homes {
       const n = Math.max(1, Math.round(len / 2.4))
       const [dx, dz] = [(bx - ax) / len, (bz - az) / len]
       const level = (d: number, side: number): number => {
-        const g = this.height.sample(ax + dx * d - dz * side, az + dz * d + dx * side) + 0.09
+        const g = this.height.sample(ax + dx * d - dz * side, az + dz * d + dx * side) + 0.05
         // Ramp from the floor to the ground over the first few metres.
         return from === null || d > 6 ? g : g + (Math.max(from, g) - g) * (1 - d / 6)
       }
@@ -791,7 +803,8 @@ export class Homes {
         const d1 = (len * (i + 1)) / n + 0.02
         const [p, q, r, s] = [level(d0, -w / 2), level(d0, w / 2), level(d1, -w / 2), level(d1, w / 2)]
         const mid = (d0 + d1) / 2
-        const thick = from !== null && i < 3 ? 1.2 : 0.3
+        // The ground gives way to whatever lies in it, so a deep slab would show its sides.
+        const thick = from !== null && i < 3 ? 1.2 : 0.07
         m.set(
           dz * w, 0, dx * (d1 - d0), ax + dx * mid,
           (p + r - q - s) / 2, thick, (r + s - p - q) / 2, (p + q + r + s) / 4 - thick,
@@ -815,13 +828,70 @@ export class Homes {
       for (let d = 1; clear && d < len; d += 1.5) clear = !this.touches(sx + ((ex - sx) * d) / len, sz + ((ez - sz) * d) / len, 0.4)
       if (clear) strip(sx, sz, ex, ez, 1.2, null)
     }
-    if (!drive || Math.hypot(drive.bx - drive.ax, drive.bz - drive.az) < 7.5) return
+    const post = this.letterbox(home)
+    if (!post) return
+    paint.add(post.put(0, 0, 0, 0.1, 1.05, 0.1), 0x5a4636)
+    mail.add(post.put(0, 1.02, 0, 0.5, 0.26, 0.21), pick([0x1f2224, 0xe8e4da, 0x24443f, 0x8d9290], hash01(home.seed + 41)))
+    paint.add(post.put(-0.1, 1.12, 0.12, 0.03, 0.2, 0.015), 0xb3231f)
+    paint.add(post.put(-0.04, 1.27, 0.12, 0.13, 0.06, 0.015), 0xb3231f)
+  }
+
+  /** Where the letterbox stands: by the mouth of a long drive, its door to the street. */
+  private letterbox(home: Home): Frame | null {
+    const drive = this.driveway(home)
+    if (!drive) return null
     const len = Math.hypot(drive.bx - drive.ax, drive.bz - drive.az)
+    if (len < 7.5) return null
     const [nx, nz] = [-(drive.bz - drive.az) / len, (drive.bx - drive.ax) / len]
     const [px, pz] = [drive.bx + nx * (drive.w / 2 + 0.6) - nz * 1.9, drive.bz + nz * (drive.w / 2 + 0.6) + nx * 1.9]
-    const post = new Frame().at(px, this.height.sample(px, pz), pz, Math.atan2(nx, nz))
-    paint.add(post.put(0, 0, 0, 0.1, 1.05, 0.1), 0x5a4636)
-    paint.add(post.put(0, 1.02, 0, 0.5, 0.24, 0.22), pick([0x1f2224, 0xe8e4da, 0x24443f], hash01(home.seed + 41)))
+    return new Frame().at(px, this.height.sample(px, pz), pz, Math.atan2(nx, nz))
+  }
+
+  /** Give every house its number. The county's points lie within a few metres of the house they belong to. */
+  address(doors: Doors[]): void {
+    const nearest = new Map<Home, number>()
+    for (const { at } of doors) {
+      for (let i = 0; i < at.length; i += 3) {
+        const [x, z] = [at[i + 1], at[i + 2]]
+        let own: Home | null = null
+        let far = 28
+        for (const home of this.within(x - far, z - far, x + far, z + far)) {
+          const d = home.style === Style.Shed ? Infinity : Math.hypot(home.x - x, home.z - z)
+          if (d < far) [own, far] = [home, d]
+        }
+        if (!own || far >= (nearest.get(own) ?? Infinity)) continue
+        nearest.set(own, far)
+        own.number = String(at[i])
+      }
+    }
+    // Yards that were laid out before the numbers came.
+    for (const [key, { group }] of this.yards) {
+      if (!group) continue
+      const extra = new Group()
+      extra.name = 'yards'
+      this.number(key, extra)
+      group.add(extra)
+    }
+  }
+
+  /** The numbers of one square of town, on the letterbox and by the garage or the front door. */
+  private number(key: string, group: Group): void {
+    const plates = new Plates()
+    const frame = new Frame()
+    for (const home of this.grid.get(key) ?? []) {
+      if (!home.number) continue
+      const post = this.letterbox(home)
+      if (post) for (const side of [1, -1]) plates.add(home.number, post.put(0, 0.86, side * 0.056, 1, 1, 1, side < 0 ? Math.PI : 0), 0.19, PLAQUE)
+      const holes = this.openings(home)
+      const hole = holes.find((item) => item.kind === 'garage') ?? holes.find((item) => item.kind === 'door')
+      if (!hole) continue
+      const u = hole.u + hole.w / 2 + (hole.kind === 'garage' ? 0.42 : 0.45)
+      if (u + 0.35 > hole.face.len / 2) continue
+      this.onFace(frame, home, hole.face)
+      plates.add(home.number, frame.put(u, hole.y + 1.55, 0.06, 1, 1, 1), 0.2, DARK)
+    }
+    const mesh = plates.mesh()
+    if (mesh) group.add(mesh)
   }
 
   /** Shrubs along the front and side walls, clear of the doors. */

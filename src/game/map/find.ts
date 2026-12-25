@@ -1,5 +1,5 @@
 import { shorten } from '../streetname.ts'
-import type { Doors } from './names.ts'
+import type { Doors } from '../numbers.ts'
 import type { Spot } from './spots.ts'
 
 const LONG: Record<string, string> = {

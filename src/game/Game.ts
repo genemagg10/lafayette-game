@@ -54,6 +54,8 @@ import { Tour } from './tour.ts'
 import { going, type Find, type Going, type Lead } from './trip.ts'
 import { feet, mph } from './units.ts'
 import { Colors } from './fun/colors.ts'
+import type { FixturesFile } from './fixtures.ts'
+import { loadDoors } from './numbers.ts'
 import { Fun } from './fun/fun.ts'
 import type { Who } from './fun/types.ts'
 import { finish, frameDone, lendScheduler, rest, type Work } from './slices.ts'
@@ -435,7 +437,13 @@ export class Game {
       this.walker.group.visible = false
       this.input.allowLock = false
       this.focus.set(START.x, 160, START.z)
-      this.furnish(height, water)
+      this.furnish(height)
+      void this.getJSON<FixturesFile>(`${base}data/fixtures.json`)
+        .then((file) => this.world.chore(this.world.equip(file)))
+        .catch((err) => console.warn('poles and docks unavailable', err))
+      void loadDoors(base)
+        .then((doors) => this.world.homes.address(doors))
+        .catch((err) => console.warn('house numbers unavailable', err))
       this.world.chore(this.weave(roads))
       this.world.later((stage) => this.openFun(stage, roads))
       this.hud.building(0.65)
@@ -461,9 +469,9 @@ export class Game {
   }
 
   /** Scenery that can turn up after the streets. The world builds it between frames, in this order. */
-  private furnish(height: Heightfield, water: WaterFile): void {
+  private furnish(height: Heightfield): void {
     const { world } = this
-    world.furnish(water)
+    world.furnish()
     world.later((stage) => {
       addBanners(stage, height)
     })

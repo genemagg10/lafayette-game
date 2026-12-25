@@ -22,7 +22,7 @@ export interface PostsFile {
   stops: number[][]
   /** x, z, the way the first street runs, both streets. */
   corners: number[][]
-  /** x, z, which way it leans over the road, 1 for a downtown lantern. */
+  /** x, z, which way it leans over the road, 1 for a downtown lantern, 2 for an arm on a wooden pole. */
   lamps: number[][]
   /** x, z, away from the road. */
   seats: number[][]
@@ -337,7 +337,7 @@ export class Posts {
   private readonly cells = new Map<string, { x: number; z: number; y: number; r: number }[]>()
 
   constructor(file: PostsFile, height: Heightfield) {
-    this.lamps = file.lamps.map(([x, z, h, lantern]) => ({ x, z, heading: (h * Math.PI) / 180, acorn: lantern === 1 }))
+    this.lamps = file.lamps.map(([x, z, h, kind]) => ({ x, z, heading: (h * Math.PI) / 180, acorn: kind === 1, hung: kind === 2 }))
     this.stops = file.stops.map(([x, z, h]) => {
       const [dx, dz] = bearing(h)
       return { x, z, dx, dz }
@@ -347,7 +347,7 @@ export class Posts {
       this.signals.push({ x: bx, z: bz, dx, dz, start: (hash01(junction * 13 + 5) + second * 0.5) % 1 })
       this.stand(x, z, height, 0.17)
     }
-    for (const lamp of this.lamps) this.stand(lamp.x, lamp.z, height, lamp.acorn ? 0.13 : 0.11)
+    for (const lamp of this.lamps) if (!lamp.hung) this.stand(lamp.x, lamp.z, height, lamp.acorn ? 0.13 : 0.11)
     for (const [i, [x, z, h, , lanes]] of file.signals.entries()) {
       if (lanes < 2 || file.signals.slice(0, i).some((s) => s[0] === x && s[1] === z)) continue
       this.lamps.push({ x, z, heading: ((h - 90) * Math.PI) / 180, mast: true })
