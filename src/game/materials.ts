@@ -37,6 +37,7 @@ import {
   uv,
   vec2,
   vec3,
+  vec4,
   vertexColor,
 } from 'three/tsl'
 import { hash01 } from './math.ts'
@@ -420,14 +421,14 @@ export function lawnMaterial(): MeshStandardNodeMaterial {
 export function facadeMaterial(roughness = 0.9, map: SurfaceName = 'plaster', scale = 1): MeshStandardNodeMaterial {
   const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness, metalness: 0, vertexColors: true })
   const at = uv().mul(scale)
-  const streak = noiseAt(vec2(uv().x.mul(0.9), uv().y.mul(0.06))).g
+  const streak = noiseAt(vec2(uv().x.mul(0.21), uv().y.mul(0.06))).g
   // Small repeats, such as bricks, shimmer in bands once a course is finer than a pixel.
   const fine = scale > 1.5 ? smoothstep(16, 55, positionView.length()).oneMinus() : 1
-  material.colorNode = grain(map, at, fine).mul(streak.mul(0.2).add(0.9)) as never
+  material.colorNode = grain(map, at, fine).mul(streak.mul(0.12).add(0.94)) as never
   return material
 }
 
-/** Metres along a wall, whichever way it faces, and metres up. Houses are stretched boxes with no UV of their own. */
+/** Metres along a wall, whichever way it faces, and metres up. Houses have no UV of their own. */
 const wallMetres = () => vec2(positionWorld.x.mul(normalWorldGeometry.z).sub(positionWorld.z.mul(normalWorldGeometry.x)), positionWorld.y)
 
 /** Fine lines are only drawn where a pixel can hold them. */
@@ -439,23 +440,84 @@ const closeUp = (metres: number) => smoothstep(float(metres * 0.45), float(metre
  */
 const lawnBounce = () => mix(vec3(1.36, 1.06, 0.72), vec3(1, 1, 1), smoothstep(float(-0.05), float(0.3), normalWorldGeometry.dot(sunDirShade)))
 
-/** House wall, trowelled. The copy's tint is the paint. */
-export function stuccoMaterial(): MeshStandardNodeMaterial {
-  const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0 })
+/** Colour as painted, and in the last byte which cladding or roofing it is painted on. */
+const paint = () => attribute('paint', 'vec4') as unknown as ReturnType<typeof vec4>
+const paintTint = () => paint().rgb.pow(vec3(2.2, 2.2, 2.2))
+/** 1 for the numbered finish, 0 for every other. */
+const finish = (k: number) => {
+  const id = paint().a.mul(255)
+  return step(k - 0.5, id).mul(step(id, k + 0.5))
+}
+
+/**
+ * Every house wall in town: stucco, lapped boards, board and batten, shakes, brick, stone,
+ * footing and plain painted trim, in the order of `Skin` in homeplan.ts. One material, so a street is one draw.
+ */
+export function houseWallMaterial(): MeshStandardNodeMaterial {
+  const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.88, metalness: 0 })
   const at = wallMetres()
-  const stain = noiseAt(vec2(at.x.mul(0.21), at.y.mul(0.05))).g
-  material.colorNode = grain('plaster', at.mul(0.34), 0.7).mul(stain.mul(0.2).add(0.88)).mul(lawnBounce()) as never
+  const fine = closeUp(70)
+  const mid = closeUp(38)
+  const stain = noiseAt(vec2(at.x.mul(0.19), at.y.mul(0.055))).g.mul(0.18).add(0.89)
+  // Stucco is the photographed plaster. The others are drawn.
+  const plaster = grain('plaster', at.mul(0.34), 0.7)
+  const lap = fract(at.y.div(0.18))
+  const boards = smoothstep(0.8, 0.96, lap).mul(0.42).add(lap.mul(0.07)).mul(fine).oneMinus()
+  const strip = fract(at.x.div(0.41))
+  const batten = smoothstep(0.02, 0.05, strip).mul(smoothstep(0.13, 0.16, strip).oneMinus()).mul(0.12)
+    .sub(smoothstep(0.15, 0.17, strip).mul(smoothstep(0.17, 0.24, strip).oneMinus()).mul(0.5)).mul(fine).add(0.98)
+  // Shakes: courses with ragged widths and tones.
+  const row = at.y.div(0.17)
+  const shake = at.x.div(0.16).add(fract(row.floor().mul(0.618)).mul(7))
+  const tone = noiseAt(vec2(shake.floor().mul(0.171), row.floor().mul(0.293))).r.sub(0.5)
+  const shakes = tone.mul(0.6).sub(smoothstep(0.82, 0.98, fract(row)).mul(0.42)).sub(smoothstep(0.9, 0.98, fract(shake)).mul(0.25)).mul(fine).add(1)
+  const course = at.y.div(0.076)
+  const brick = at.x.div(0.215).add(step(1, course.floor().mod(2)).mul(0.5))
+  const fired = noiseAt(vec2(brick.floor().mul(0.137), course.floor().mul(0.219))).r.sub(0.5).mul(0.75)
+  const joint = smoothstep(0.86, 0.9, fract(course)).max(smoothstep(0.945, 0.96, fract(brick)))
+  const bricks = mix(vec3(1, 1, 1).mul(fired.mul(mid).add(1)), vec3(1.75, 1.95, 2.1), joint.mul(mid).mul(0.6).add(mid.oneMinus().mul(0.1)))
+  // Stone in beds of uneven height, each with its own colour.
+  const pair = fract(at.y.div(0.36))
+  const bed = at.y.div(0.36).floor().mul(2).add(mix(pair.div(0.36), pair.sub(0.36).div(0.64).add(1), step(0.36, pair)))
+  const slab = at.x.div(fract(bed.floor().mul(0.734)).mul(0.22).add(0.26)).add(fract(bed.floor().mul(0.618)).mul(5))
+  const rock = noiseAt(vec2(slab.floor().mul(0.191), bed.floor().mul(0.273)))
+  const seam = smoothstep(0.84, 0.95, fract(bed)).max(smoothstep(0.9, 0.97, fract(slab)))
+  const stones = vec3(rock.r.mul(0.34), rock.r.mul(0.28), rock.r.mul(0.16)).sub(0.13).mul(1.6).add(1).sub(seam.mul(0.5)).mul(mid).add(mid.oneMinus())
+  const worn = noiseAt(at.mul(0.23)).r.mul(0.3).add(0.82)
+  const look = plaster.mul(finish(0)).add(vec3(1, 1, 1).mul(boards.mul(finish(1)).add(batten.mul(finish(2))).add(shakes.mul(finish(3))).add(worn.mul(finish(6))).add(finish(7)))).add(bricks.mul(finish(4))).add(stones.mul(finish(5)))
+  material.colorNode = paintTint().mul(look).mul(stain).mul(lawnBounce()) as never
   return material
 }
 
-/** House wall in lapped boards, 18 cm to a course. */
-export function sidingMaterial(): MeshStandardNodeMaterial {
-  const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.8, metalness: 0 })
-  const at = wallMetres()
-  const lap = fract(at.y.div(0.18))
-  const shadow = smoothstep(0.8, 0.96, lap).mul(0.42).add(lap.mul(0.07)).mul(closeUp(70))
-  const stain = noiseAt(vec2(at.x.mul(0.17), at.y.mul(0.06))).g
-  material.colorNode = lawnBounce().mul(shadow.oneMinus()).mul(stain.mul(0.16).add(0.9)) as never
+/**
+ * Every house roof: composition shingle, barrel tile, gravel on tar, and standing seam metal, in
+ * the order of `Cover`. A course is a step in height, so it runs level round every hip and valley.
+ */
+export function houseRoofMaterial(): MeshStandardNodeMaterial {
+  const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0, side: DoubleSide })
+  const n = normalWorldGeometry
+  const flat = vec2(positionWorld.x, positionWorld.z)
+  const lean = vec2(n.x, n.z).length().max(0.05)
+  const along = flat.dot(vec2(n.z, n.x.negate()).div(lean))
+  // Metres up the slope, whatever its pitch.
+  const up = positionWorld.y.div(lean)
+  const near = closeUp(60)
+  const patchy = noiseAt(flat.mul(0.09)).g.mul(0.3).add(0.84)
+  const rise = up.div(0.145)
+  const course = rise.floor()
+  const tab = along.div(0.3).add(fract(course.mul(0.618)).mul(3)).floor()
+  const mottle = noiseAt(vec2(tab.mul(0.173), course.mul(0.291))).r.sub(0.5).mul(0.55)
+  const shingle = mottle.sub(smoothstep(0.78, 1, fract(rise)).mul(0.3)).mul(near).add(1)
+  const pan = fract(along.div(0.24)).sub(0.5).abs().mul(2)
+  const tileRow = up.div(0.38)
+  const fired = noiseAt(vec2(along.div(0.24).floor().mul(0.137), tileRow.floor().mul(0.213))).r.sub(0.5).mul(0.5)
+  const tile = fired.sub(smoothstep(0.45, 1, pan).mul(0.5)).sub(smoothstep(0.84, 1, fract(tileRow)).mul(0.35)).mul(closeUp(85)).add(1.06)
+  const speck = noiseAt(flat.mul(1.7)).r.sub(0.5).mul(0.3).mul(near).add(noiseAt(flat.mul(0.045)).r.mul(0.34)).add(0.83)
+  const rib = fract(along.div(0.42))
+  const seams = smoothstep(0.93, 0.96, rib).mul(0.35).sub(smoothstep(0.02, 0.09, rib).oneMinus().mul(0.3)).mul(closeUp(90)).add(1)
+  const look = shingle.mul(patchy).mul(finish(0)).add(tile.mul(patchy).mul(finish(1))).add(speck.mul(finish(2))).add(seams.mul(finish(3)))
+  material.colorNode = paintTint().mul(look) as never
+  material.roughnessNode = float(0.95).sub(finish(3).mul(0.5)).sub(finish(1).mul(0.12)) as never
   return material
 }
 
@@ -466,23 +528,6 @@ export function fenceMaterial(): MeshStandardNodeMaterial {
   const tone = noiseAt(vec2(board.floor().mul(0.137), 0.4)).r.sub(0.5).mul(0.6)
   const gap = smoothstep(0.86, 0.97, fract(board)).mul(0.5)
   material.colorNode = vec3(1, 1, 1).mul(tone.sub(gap).mul(closeUp(55)).add(0.92)) as never
-  return material
-}
-
-/** Composition shingles. A course is a step in height, so it runs level round every hip and valley. */
-export function shingleMaterial(): MeshStandardNodeMaterial {
-  const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0, side: DoubleSide })
-  const rise = positionWorld.y.div(0.055)
-  const course = rise.floor()
-  const flat = vec2(positionWorld.x, positionWorld.z)
-  const n = normalWorldGeometry
-  const along = flat.dot(vec2(n.z, n.x.negate()).div(vec2(n.x, n.z).length().max(0.05)))
-  const tab = along.div(0.3).add(fract(course.mul(0.618)).mul(3)).floor()
-  const mottle = noiseAt(vec2(tab.mul(0.173), course.mul(0.291))).r.sub(0.5).mul(0.55)
-  const edge = smoothstep(0.78, 1, fract(rise)).mul(0.3)
-  const near = closeUp(60)
-  const patchy = noiseAt(flat.mul(0.09)).g.mul(0.3).add(0.84)
-  material.colorNode = vec3(1, 1, 1).mul(mottle.sub(edge).mul(near).add(1)).mul(patchy) as never
   return material
 }
 

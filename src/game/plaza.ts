@@ -186,22 +186,11 @@ function sign(site: Site): void {
 const CLAP = 0xd9d3c2
 
 /** A false front: the flat board face a frontier shop put up to look taller than its roof. */
-function falseFront(f: Frame, s0: number, s1: number, top: number, color: THREE.Color, trim: THREE.Color, stepped = true): void {
-  const mid = (s0 + s1) / 2
-  const q = (s1 - s0) * 0.26
-  const shape: [number, number][] = stepped
-    ? [[s0, 3.1], [s1, 3.1], [s1, top - 1], [mid + q, top - 1], [mid + q, top], [mid - q, top], [mid - q, top - 1], [s0, top - 1]]
-    : [[s0, 3.1], [s1, 3.1], [s1, top - 0.5], [s0, top - 0.5]]
-  f.slab('siding', shape, -0.25, 0.02, color)
-  const lid = (a: number, b: number, y: number) => {
-    f.box('trim', a - 0.1, b + 0.1, y - 0.06, y + 0.14, -0.3, 0.26, trim)
-    f.box('trim', a, b, y - 0.3, y - 0.2, 0, 0.1, trim, 'b')
-  }
-  if (stepped) {
-    lid(mid - q, mid + q, top)
-    lid(s0, mid - q, top - 1)
-    lid(mid + q, s1, top - 1)
-  } else lid(s0, s1, top - 0.5)
+function falseFront(f: Frame, s0: number, s1: number, top: number, color: THREE.Color, trim: THREE.Color): void {
+  const y = top - 0.5
+  f.slab('siding', [[s0, 3.1], [s1, 3.1], [s1, y], [s0, y]], -0.25, 0.02, color)
+  f.box('trim', s0 - 0.1, s1 + 0.1, y - 0.06, y + 0.14, -0.3, 0.26, trim)
+  f.box('trim', s0, s1, y - 0.3, y - 0.2, 0, 0.1, trim, 'b')
 }
 
 /** Plaza Way's old row, from Golden Gate Way west: the Wayside Inn, the Geils Building, the Pioneer Store. */
@@ -239,75 +228,112 @@ function porch(f: Frame, s0: number, s1: number, y: number, reach: number, posts
   }
 }
 
-/** Two storeys of brown shingle with white sash and shutters, 1894. */
+/** Two storeys of brown shingle with white sash and shutters, 1894: a broad front under its own roof, and a low wing behind. */
 function wayside(site: Site): void {
-  const { f, w } = frontage(site, 625.8, -404.4, 613, -402.9)
-  const deep = -29
+  const { f } = frontage(site, 625.8, -404.4, 613, -402.9)
+  const [a, b] = [-0.1, 11.6]
+  const mid = (a + b) / 2
   const brown = hex(0x7c5f47)
   const white = hex(0xeee7d6)
   const green = hex(0x33473a)
-  f.box('shingle', 0, w, -1.6, 5.9, deep, 0, brown, 'utf')
-  f.wall('shingle', rect(0, w, -1.6, 5.9), [], 0, brown, 0)
-  f.gable('shingle', 0, w, deep, 0, 5.9, 3.9, hex(0x5b5148), { wall: 'shingle', wallColor: brown, trim: white, over: 0.55 })
-  f.box('trim', -0.06, 0.1, -0.6, 5.9, -0.1, 0.08, white, 'ub')
-  f.box('trim', w - 0.1, w + 0.06, -0.6, 5.9, -0.1, 0.08, white, 'ub')
-  shopWindows(f, 0.8, w - 0.8, 4, white, 0.42)
-  porch(f, 0, w, 2.85, 2.1, 4, white, hex(0x5b5148))
+  const slate = hex(0x5b5148)
+  f.box('shingle', a, b, -1.6, 5.6, -6.1, -0.3, brown, 'utf')
+  f.wall('shingle', rect(a, b, -1.6, 5.6), [], -0.3, brown, 0)
+  f.gable('shingle', a, b, -6.1, -0.3, 5.6, 1.5, slate, { axis: 's', wall: 'shingle', wallColor: brown, trim: white, over: 0.4 })
+  f.box('shingle', a, b, -2.6, 2.8, -18.6, -6.1, brown, 'utf')
+  f.gable('shingle', a, b, -18.6, -6.1, 2.8, 1.85, slate, { wall: 'shingle', wallColor: brown, trim: white, over: 0.35 })
+  const g = f.at(0, -0.3)
+  for (const s of [a, b - 0.16]) g.box('trim', s, s + 0.16, -0.6, 5.5, -0.1, 0.08, white, 'ub')
+  g.box('trim', a, b, 2.95, 3.15, 0, 0.1, white, 'b')
+  shopWindows(g, a + 0.7, b - 0.7, 4, white, 0.42)
   for (let i = 0; i < 4; i++) {
-    const s = 1.15 + i * 3
-    f.window(s, s + 1.15, 4, 5.5, 0, 0.13 + i * 0.19, white, { cols: 2, rows: 2, sill: true, floor: 3.3 })
-    f.box('trim', s - 0.5, s - 0.12, 3.95, 5.55, 0, 0.07, green, 'b')
-    f.box('trim', s + 1.27, s + 1.65, 3.95, 5.55, 0, 0.07, green, 'b')
+    const s = a + 0.9 + i * 2.9
+    g.window(s, s + 1.1, 3.65, 5.1, 0, 0.13 + i * 0.19, white, { cols: 2, rows: 2, sill: true, floor: 3 })
+    for (const at of [s - 0.46, s + 1.2]) g.box('trim', at, at + 0.36, 3.6, 5.15, 0, 0.07, green, 'b')
   }
-  f.window(w / 2 - 0.5, w / 2 + 0.5, 7, 8.3, 0, 0.77, white, { cols: 2, rows: 2, sill: true, floor: 6.4 })
-  write(site, f, w / 2 - 2, w / 2 + 2, 6.05, 6.55, 0.04, words('WAYSIDE INN · 1894', { paper: '#33473a', ink: '#f0e2bd', font: SERIF, rim: '#d9b871', size: 0.6 }))
+  write(site, g, mid - 1.9, mid + 1.9, 2.72, 3.16, 0.14, words('WAYSIDE INN · 1894', { paper: '#33473a', ink: '#f0e2bd', font: SERIF, rim: '#d9b871', size: 0.6 }))
   for (const s of [-1, 1]) {
-    const g = s < 0 ? f.at(0, deep, -Math.PI / 2) : f.at(w, 0, Math.PI / 2)
-    for (let i = 0; i < 6; i++) {
-      g.window(2 + i * 4.4, 3.1 + i * 4.4, 1, 2.5, 0, 0.2 + i * 0.13, white, { cols: 2, rows: 2, sill: true })
-      g.window(2 + i * 4.4, 3.1 + i * 4.4, 4, 5.4, 0, 0.3 + i * 0.13, white, { cols: 2, rows: 2, sill: true, floor: 3.3 })
-    }
+    const h = s < 0 ? f.at(a, -18.6, -Math.PI / 2) : f.at(b, -0.3, Math.PI / 2)
+    const [low, high] = s < 0 ? [1.4, 14.4] : [6.9, 2.4]
+    for (let i = 0; i < 3; i++) h.window(low + i * 3.8, low + 1.1 + i * 3.8, 0.9, 2.3, 0, 0.2 + i * 0.13, white, { cols: 2, rows: 2, sill: true })
+    h.window(high, high + 1.1, 3.7, 5.1, 0, 0.3, white, { cols: 2, rows: 2, sill: true, floor: 3 })
   }
-  site.block(f.plot(0, w, deep, 0), f.y + 8)
+  umbrellas(site, f, [[1.6, 2.6], [5.7, 2.9], [9.4, 2.6]])
+  site.block(f.plot(a, b, -6.1, -0.3), f.y + 6.4)
+  site.block(f.plot(a, b, -18.6, -6.1), f.y + 3.7)
 }
 
-/** The Geils Building, a tavern from the 1880s. */
+/** Market umbrellas over the tables along Plaza Way. */
+function umbrellas(site: Site, f: Frame, spots: [number, number][]): void {
+  const canvas = hex(0xe9e0cb)
+  const wood = hex(TIMBER)
+  for (const [s, d] of spots) {
+    const [x, , z] = f.world([s, 0, d])
+    const y = site.ground(x, z) - f.y + 0.05
+    f.round('trim', s, d, y, y + 0.74, 0.05, 0.04, wood, 6)
+    f.round('trim', s, d, y + 0.74, y + 0.78, 0.45, 0.45, hex(0xd9cfba), 10)
+    f.round('trim', s, d, y + 0.78, y + 2.5, 0.03, 0.025, wood, 5)
+    f.round('cloth', s, d, y + 2.25, y + 2.85, 1.45, 0.04, canvas, 8)
+    for (const k of [-0.8, 0.8]) f.box('trim', s + k - 0.2, s + k + 0.2, y + 0.4, y + 0.46, d - 0.2, d + 0.2, wood)
+  }
+}
+
+/** The Geils Building, a tavern from the 1880s: one flat-topped storey behind a plain board front. */
 function geils(site: Site): void {
-  const { f, w } = frontage(site, 611, -402.1, 600.4, -400.9)
-  const deep = -23.6
+  const frame = frontage(site, 611, -402.1, 600.4, -400.9)
+  const f = frame.f.at(-0.9, 1.1)
+  const w = 10.2
   const wall = hex(0xb9b7a2)
   const white = hex(0xefe9da)
-  f.box('siding', 0, w, -1.6, 4.6, deep, -0.2, wall, 'ut')
-  f.gable('shingle', 0, w, deep, -0.75, 4.6, 2.6, hex(0x6a6258), { wall: 'siding', wallColor: wall, trim: white, over: 0.35 })
+  f.mass('siding', 0, w, -13.2, -0.25, 4.2, wall, { cap: hex(0xb9b7a2, 0.85) })
+  f.box('siding', 0, w, -2, 3.3, -16, -13.2, wall, '')
+  f.box('siding', 1.8, w, -2, 2.6, -22, -16, wall, '')
   f.wall('siding', rect(0, w, -1.6, 3.1), [], 0, wall, 0)
-  falseFront(f, 0, w, 7.8, wall, white)
+  falseFront(f, 0, w, 5.1, wall, white)
   shopWindows(f, 0.6, w - 0.6, 3, white, 0.63)
-  porch(f, 0, w, 2.85, 2.1, 3, white, hex(0x6a6258))
-  for (const s of [w / 2 - 1.9, w / 2 + 0.7]) f.window(s, s + 1.2, 4.2, 5.7, 0.02, 0.4, white, { cols: 2, rows: 2, sill: true, floor: 3.3 })
-  write(site, f, w / 2 - 2.5, w / 2 + 2.5, 6.25, 6.95, 0.04, words('GEILS BUILDING', { ink: '#2c3428', font: SERIF, size: 0.74 }), 0.3)
-  site.block(f.plot(0, w, deep, 0), f.y + 6)
+  f.awning(0.3, w - 0.3, 3.05, 0.55, 1.1, 0.02, hex(0x4d5a49))
+  write(site, f, w / 2 - 2.5, w / 2 + 2.5, 3.45, 4.12, 0.04, words('GEILS BUILDING', { ink: '#2c3428', font: SERIF, size: 0.74 }), 0.3)
+  site.block(f.plot(0, w, -13.2, 0), f.y + 4.2)
+  site.block(f.plot(0, w, -22, -13.2), f.y + 2.8)
 }
 
-/** The Pioneer Store and its neighbours, a run of false fronts behind one long porch. */
+/** The Pioneer Store and its neighbours: a tall board front, a gabled shop, and two low flat ones. */
 function pioneer(site: Site): void {
   const { f, w } = frontage(site, 598, -400.6, 568.2, -397)
-  const deep = -24
   const white = hex(0xefe9da)
-  const fronts: [number, number, number, number, boolean][] = [
-    [0, 10.4, 7, 0xc9a883, false],
-    [10.4, 19.6, 7.6, 0xf0ead9, true],
-    [19.6, w, 6.6, 0x7d8b8f, false],
+  const slate = hex(0x6a6258)
+  const shops: [number, number, number, number][] = [
+    [-1, 5.6, 6.95, 0xc9a883],
+    [5.6, 12.6, 4.35, 0xf0ead9],
+    [12.6, 23, 4.8, 0x7d8b8f],
+    [23, w + 0.6, 3.95, 0xb8a88c],
   ]
-  f.mass('siding', 0, w, deep, -0.25, 4.9, hex(CLAP), { cap: hex(CLAP, 0.8) })
-  for (const [a, b, top, color, stepped] of fronts) {
-    f.wall('siding', rect(a, b, -1.6, 3.1), [], 0, hex(color), 0)
-    falseFront(f, a, b, top, hex(color), white, stepped)
-    f.box('trim', a, a + 0.14, -0.4, top - 1, 0, 0.1, white, 'ub')
-    shopWindows(f, a + 0.5, b - 0.4, 3, a < 1 ? hex(0x3a3029) : white, 0.2 + a * 0.03)
+  // Behind the first two, a pitched roof each; behind the rest, one flat roof.
+  for (const [k, [a, b, top, color]] of shops.entries()) {
+    const wall = hex(color)
+    if (k < 2) {
+      const eave = 4.35
+      f.box('siding', a, b, -1.6, eave, -17, 0, wall, 'utf')
+      f.gable('shingle', a, b, -17, k ? 0 : -0.25, eave, 1.85, slate, { trim: white, over: k ? 0.3 : 0, wall: 'siding', wallColor: wall })
+      f.wall('siding', rect(a, b, -1.6, k ? eave : 3.1), [], 0, wall, 0)
+      site.block(f.plot(a, b, -17, 0), f.y + 5.4)
+    } else {
+      f.mass('siding', a, b, -26, -0.25, 3.45, wall, { cap: hex(color, 0.8) })
+      f.wall('siding', rect(a, b, -1.6, 3.1), [], 0, wall, 0)
+      site.block(f.plot(a, b, -26, 0), f.y + 3.5)
+    }
+    if (k !== 1) falseFront(f, a, b, top, wall, white)
+    f.box('trim', a, a + 0.14, -0.4, (k === 1 ? 4.3 : top) - 0.5, 0, 0.1, white, 'ub')
+    shopWindows(f, a + 0.5, b - 0.4, k < 2 ? 2 : 3, k ? white : hex(0x3a3029), 0.2 + a * 0.03)
   }
-  porch(f, 0, w, 2.85, 2.3, 9, hex(0xe6dcc6), hex(0x6a6258))
-  write(site, f, 11.7, 18.3, 5.1, 6, 0.04, words('PIONEER STORE', { ink: '#6b2620', font: SERIF, size: 0.78 }), 0.4)
-  write(site, f, 1.7, 8.7, 4.6, 5.5, 0.04, words('SIDEBOARD', { ink: '#33291f', font: SERIF, size: 0.78 }), 0.5)
-  write(site, f, 21.4, 28.4, 4.4, 5.2, 0.04, words('PLAZA WAY', { ink: '#f1ead8', font: SERIF, size: 0.74 }), 0.4)
-  site.block([565.3, -394.1, 568, -397, 598, -400.6, 600.8, -376.5, 568, -372.5], f.y + 5.2)
+  // A cross roof runs along the back of the block.
+  f.box('siding', 3.4, 21.6, 3, 4.6, -18.4, -13.6, hex(CLAP), 'ub')
+  f.gable('shingle', 3.4, 21.6, -18.4, -13.6, 4.6, 1.55, slate, { axis: 's', trim: white, over: 0.35, wall: 'siding', wallColor: hex(CLAP) })
+  porch(f, -1, 12.6, 2.75, 2.5, 5, hex(0xe6dcc6), slate)
+  porch(f, 23, w + 0.4, 2.8, 1.9, 3, hex(0xe6dcc6), slate)
+  f.window(8.5, 9.7, 4.6, 5.5, 0.02, 0.44, white, { cols: 2, rows: 1, floor: 3.3 })
+  write(site, f, 0, 4.6, 4.2, 5.2, 0.04, words('SIDEBOARD', { ink: '#33291f', font: SERIF, size: 0.72 }), 0.5)
+  write(site, f, 6.4, 11.8, 3.62, 4.3, 0.04, words('PIONEER STORE', { ink: '#6b2620', font: SERIF, size: 0.76 }), 0.4)
+  write(site, f, 14.6, 21, 3.3, 4, 0.04, words('PLAZA WAY', { ink: '#f1ead8', font: SERIF, size: 0.74 }), 0.4)
+  umbrellas(site, f, [[14.4, 2.6], [18, 2.8], [21.4, 2.5]])
 }
