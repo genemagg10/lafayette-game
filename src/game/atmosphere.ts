@@ -25,6 +25,8 @@ export class Atmosphere {
   night = 0
   morning = 0
   shadows = true
+  /** How dark the sun's shadows are. 0 when they are switched off, and once the sun is down. */
+  shadowDepth = 0.94
   private readonly scene: THREE.Scene
   readonly sunDir = new THREE.Vector3(0.2, 0.8, -0.3)
   private nextSwap = 90
@@ -64,7 +66,6 @@ export class Atmosphere {
     this.sun.shadow.bias = -0.0004
     this.sun.shadow.normalBias = 0.06
     this.sun.shadow.radius = 2.2
-    this.sun.shadow.intensity = 0.94
     scene.add(this.sun, this.sun.target)
     this.moon = new THREE.DirectionalLight(0xb9c7e6, 0)
     scene.add(this.moon, this.moon.target)
@@ -209,7 +210,7 @@ export class Atmosphere {
     this.hemi.groundColor.set(0x8a7a5c)
     this.hemi.intensity = 0.2 + day * (0.42 + this.overcast * 0.7) + golden * 0.32
     bounceTint.value.set(0xb89a68)
-    this.sun.castShadow = this.shadows && day > 0.02
+    this.shadowDepth = this.shadows ? 0.94 * THREE.MathUtils.smoothstep(day, 0.02, 0.14) : 0
 
     this.sky.mesh.position.copy(focus)
     this.sky.uSun.value.copy(this.sunDir)

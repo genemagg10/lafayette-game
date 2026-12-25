@@ -9,6 +9,7 @@ import {
   SRGBColorSpace,
   type Texture,
   Vector2,
+  Vector3,
 } from 'three/webgpu'
 import {
   attribute,
@@ -43,9 +44,9 @@ import { ROOM_H, ROOM_W } from './facades.ts'
 import { noiseTexture } from './sky.ts'
 import { canopySway, sunDirShade, swayFromHeight, swayFromTip, windStrength, windTime } from './wind.ts'
 
-/** A 1×1 stand-in. Dividing it by its own average is 1, so a surface is plain until its map lands. */
+/** A white 1×1 stand-in, so a surface is plain until its map lands. */
 function blank(): DataTexture {
-  const tex = new DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1)
+  const tex = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
   tex.colorSpace = SRGBColorSpace
   tex.wrapS = RepeatWrapping
   tex.wrapT = RepeatWrapping
@@ -70,10 +71,25 @@ export const surface = {
 
 export type SurfaceName = keyof typeof surface
 
-/** The map's grain with its own average colour divided out. The 1×1 mip is that average. */
+/** The average colour of the map in each surface. White until it lands, like the stand-in. */
+export const surfaceMean = {
+  asphalt: uniform(new Vector3(1, 1, 1)),
+  concrete: uniform(new Vector3(1, 1, 1)),
+  plaster: uniform(new Vector3(1, 1, 1)),
+  brick: uniform(new Vector3(1, 1, 1)),
+  wood: uniform(new Vector3(1, 1, 1)),
+  grass: uniform(new Vector3(1, 1, 1)),
+  dryGrass: uniform(new Vector3(1, 1, 1)),
+  soil: uniform(new Vector3(1, 1, 1)),
+} satisfies Record<SurfaceName, unknown>
+
+/**
+ * The map's grain with its own average colour divided out. The average is a number we ship, not
+ * the 1×1 mip: Safari reads the smallest mips of a compressed texture as black, and dividing by
+ * that turned every street and wall white. The ceiling keeps any other surprise from doing it.
+ */
 function grain(name: SurfaceName, at: unknown, strength = 1) {
-  const node = surface[name]
-  const rich = node.sample(at as never).rgb.div(node.sample(at as never).level(float(12)).rgb.max(0.02))
+  const rich = surface[name].sample(at as never).rgb.div(surfaceMean[name]).min(vec3(4, 4, 4))
   return strength === 1 ? rich : mix(vec3(1, 1, 1), rich, float(strength))
 }
 

@@ -9,7 +9,8 @@ import {
   WebGPURenderer,
   type Camera,
   type DirectionalLight,
-  type Texture,
+  type LightShadow,
+  type RenderTarget,
 } from 'three/webgpu'
 import {
   Fn,
@@ -23,6 +24,7 @@ import {
   mix,
   mul,
   normalize,
+  convertToTexture,
   pow,
   renderOutput,
   screenUV,
@@ -43,7 +45,7 @@ import type { Sky } from './sky.ts'
 
 export type Quality = 'low' | 'medium' | 'high'
 
-const LOST = /createBuffer|too large|out of memory|device lost|depthTexture|backend is initialized|getSupportedExtensions/i
+const LOST = /createBuffer|too large|out of memory|device lost|backend is initialized|getSupportedExtensions/i
 
 type GpuNavigator = {
   requestAdapter?: () => Promise<unknown>
@@ -71,7 +73,7 @@ export class Picture {
   quality: Quality
   webgpu = false
   bloomOn = true
-  /** First adapt step: shadows and bloom off, pixel ratio 0.75. Geometry stays. */
+  /** First adapt step: shadows, bloom and the depth passes off. Geometry stays. */
   economy = false
   /** Frames that actually presented. Compile hitches before the first one do not count. */
   presented = 0
@@ -82,7 +84,7 @@ export class Picture {
   onRecovered: (() => void) | null = null
   onTerminal: (() => void) | null = null
 
-  private env: { texture: Texture; dispose: () => void } | null = null
+  private env: RenderTarget | null = null
   private pmrem: PMREMGenerator | null = null
   private failed = false
   private pendingFallback = false
@@ -99,6 +101,12 @@ export class Picture {
   private armFrame = 0
   private bloomNode: { strength: { value: number }; radius: { value: number } } | null = null
   private csm: CSMShadowNode | null = null
+  /** Everything the current post chain holds on the GPU. */
+  private chain: { dispose: () => void }[] = []
+  /** When the device was lost, in the last few minutes. */
+  private losses: number[] = []
+  /** Frames in a row that threw. */
+  private stumbles = 0
 
   private canvas: HTMLCanvasElement
   private readonly scene: Scene
@@ -137,8 +145,15 @@ export class Picture {
     renderer.outputColorSpace = SRGBColorSpace
     renderer.toneMapping = ACESFilmicToneMapping
     renderer.toneMappingExposure = 1
-    renderer.shadowMap.enabled = this.quality !== 'low'
+    renderer.shadowMap.enabled = true
     renderer.shadowMap.type = PCFShadowMap
+    // WebGPU loss is watched on the device itself. A lost WebGL context only reports here, and
+    // from then on the renderer draws nothing without saying so.
+    const lost = renderer.onDeviceLost as (info: { api: string }) => void
+    renderer.onDeviceLost = (info: { api: string }) => {
+      lost.call(renderer, info)
+      if (info.api === 'WebGL' && renderer === this.renderer && !this.disposing) this.pendingFallback = true
+    }
     return renderer
   }
 
@@ -207,19 +222,33 @@ export class Picture {
   }
 
   private applyShadowBudget(): void {
-    const low = this.quality === 'low' || this.economy
-    const vivid = this.quality === 'high' && this.webgpu && !this.isMobile() && !this.economy
-    if (!vivid) this.clearCascades()
-    const size = low ? 256 : this.quality === 'high' ? 2048 : 1024
-    this.sun.shadow.mapSize.set(size, size)
-    this.renderer.shadowMap.enabled = !low
-    this.renderer.shadowMap.type = PCFShadowMap
-    if (vivid && !this.csm) {
+    // Cascades for the life of the renderer, or not at all: changing over rebuilds every shader in town.
+    if (this.webgpu && !this.isMobile() && !this.csm) {
       try {
         this.cascades()
       } catch (err) {
         console.warn(err)
       }
+    }
+    const size = this.quality === 'high' ? 2048 : 1024
+    for (const shadow of this.shadows()) shadow.mapSize.set(size, size)
+  }
+
+  /** The sun's shadow, and one per cascade once those exist. */
+  private shadows(): LightShadow[] {
+    const cascades = this.csm?.lights as unknown as { shadow: LightShadow }[] | undefined
+    return [this.sun.shadow, ...(cascades ?? []).map((light) => light.shadow)]
+  }
+
+  /**
+   * How dark the sun's shadows are. At 0 they are not drawn either. `castShadow` and
+   * `shadowMap.enabled` have to stay as they are once the town has been drawn: three frees the
+   * shadow map when they go off, and shaders it still has cached throw as soon as they come back.
+   */
+  setShadows(depth: number): void {
+    for (const shadow of this.shadows()) {
+      shadow.intensity = depth
+      shadow.autoUpdate = depth > 0
     }
   }
 
@@ -277,7 +306,9 @@ export class Picture {
   private disposeRenderer(): void {
     this.watchGen += 1
     this.disposing = true
-    this.clearCascades()
+    this.clearShadows()
+    for (const part of this.chain) part.dispose()
+    this.chain = []
     try {
       this.env?.dispose()
     } catch (err) {
@@ -334,40 +365,50 @@ export class Picture {
   }
 
   /**
-   * The device that owned the first canvas is gone.
-   * Try WebGPU once more on a new canvas when an adapter still exists.
-   * Otherwise ask for a reload and stop. Never call getContext on the old canvas.
+   * The device that owned the canvas is gone, most often because graphics memory ran out.
+   * Build a new one on a new canvas, WebGPU again if that is what we had and WebGL otherwise, and
+   * give a busy machine a few seconds before giving up. Never call getContext on the old canvas.
    */
   private async recover(): Promise<void> {
     if (this.swapping || this.terminal || !this.sky) return
-    if (!this.webgpu) {
-      this.failTerminal()
-      return
-    }
     this.swapping = true
     this.pendingFallback = false
-    let adapterOk = false
-    try {
-      const gpu = (navigator as Navigator & { gpu?: GpuNavigator }).gpu
-      adapterOk = (await gpu?.requestAdapter?.()) != null
-    } catch {
-      adapterOk = false
-    }
-    if (!adapterOk) {
-      this.disposeRenderer()
+    const wasGpu = this.webgpu
+    const now = performance.now()
+    this.losses = [...this.losses.filter((at) => now - at < 180_000), now]
+    if (this.losses.length > 4) {
       this.failTerminal()
       return
     }
-    const again = await this.swapRenderer(false)
-    if (again) return
-    const webgl = await this.swapRenderer(true)
-    if (!webgl) this.failTerminal()
+    for (const wait of [0, 600, 1500, 3000]) {
+      if (wait) await new Promise((resolve) => setTimeout(resolve, wait))
+      const adapter = wasGpu && this.losses.length < 3 && (await this.hasAdapter())
+      if (adapter && (await this.swapRenderer(false))) return
+      if (await this.swapRenderer(true)) return
+    }
+    this.failTerminal()
   }
 
-  /** Drop cascaded shadows without writing null. A null shadow node is compiled into the shader as the identifier `null`. */
-  private clearCascades(): void {
+  private async hasAdapter(): Promise<boolean> {
+    try {
+      return (await (navigator as Navigator & { gpu?: GpuNavigator }).gpu?.requestAdapter?.()) != null
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * Let go of the sun's shadow maps. Only safe with the renderer on its way out, because compiled
+   * shaders keep reading them. The property is deleted because a null shadow node is compiled
+   * into the shader as the identifier `null`.
+   */
+  private clearShadows(): void {
+    this.sun.dispose()
     const shadow = this.sun.shadow as { shadowNode?: CSMShadowNode }
     delete shadow.shadowNode
+    // Each cascade owns a depth map, which disposing of the parent leaves behind.
+    const cascades = (this.csm as unknown as { _shadowNodes: { dispose: () => void }[] } | null)?._shadowNodes
+    for (const node of cascades ?? []) node.dispose()
     this.csm = null
   }
 
@@ -385,13 +426,15 @@ export class Picture {
     const probe = new Scene()
     const shell = sky.mesh.clone()
     shell.scale.setScalar(0.01)
+    // The dome follows the camera around town. The probe looks out from the origin.
+    shell.position.set(0, 0, 0)
     probe.add(shell)
     sky.uDisc.value = 0
-    const next = this.pmrem.fromScene(probe, 0.04, 0.1, 80)
+    // Always into the same target. Compiled materials hold on to its texture, and swapping in
+    // another one left them all sampling a texture that had been freed.
+    this.env = this.pmrem.fromScene(probe, 0.04, 0.1, 80, this.env ? { renderTarget: this.env } : {})
     sky.uDisc.value = 1
-    this.env?.dispose()
-    this.env = next
-    this.scene.environment = next.texture
+    this.scene.environment = this.env.texture
   }
 
   setQuality(quality: Quality): void {
@@ -411,10 +454,9 @@ export class Picture {
   /** Recompose only when fog or night shafts actually have a term. */
   syncShafts(fog: number, gain: number): void {
     const on = fog > 0.005 || gain > 0.005
-    if (on === this.marchOn) return
+    if (on === this.marchOn || this.busy) return
     this.marchOn = on
-    if (this.busy) return
-    this.compose()
+    if (this.readsDepth) this.compose()
   }
 
   syncBloom(golden: number): void {
@@ -450,18 +492,21 @@ export class Picture {
    */
   private compose(): void {
     const asNode = (value: unknown) => value as never
+    const old = this.chain
     const scenePass = pass(this.scene, this.camera)
+    this.chain = [scenePass]
     const color = scenePass.getTextureNode('output')
     let picture: unknown = color.rgb
 
     // The WebGL backend often has no depth attachment on the post pass.
     // Sampling it throws "reading 'depthTexture'".
-    const depth = this.webgpu && this.quality !== 'low' && !this.economy ? scenePass.getTextureNode('depth') : null
+    const depth = this.readsDepth ? scenePass.getTextureNode('depth') : null
     if (depth) {
       const aoNode = new GTAONode(depth, null as never, this.camera)
       aoNode.resolutionScale = 0.5
       aoNode.samples.value = this.quality === 'high' ? 16 : 8
       aoNode.radius.value = 0.9
+      this.chain.push(aoNode)
       const occlusion = aoNode.getTextureNode() as unknown as { r: { mul: (v: unknown) => { add: (v: unknown) => unknown } } }
       picture = mul(asNode(picture), asNode(occlusion.r.mul(0.7).add(0.3)))
     }
@@ -501,6 +546,7 @@ export class Picture {
       const glow = bloom(color, 0.16, 0.5, 1.05)
       glow.setResolutionScale(this.quality === 'high' ? 0.5 : 0.35)
       this.bloomNode = glow
+      this.chain.push(glow)
       picture = add(asNode(picture), asNode((glow as unknown as { rgb: unknown }).rgb))
     }
 
@@ -527,8 +573,20 @@ export class Picture {
       return vec4(c.clamp(0, 1), 1)
     })()
     this.pipeline.outputColorTransform = false
-    this.pipeline.outputNode = (this.quality === 'low' ? graded : fxaa(asNode(graded))) as never
+    if (this.quality === 'low') this.pipeline.outputNode = graded as never
+    else {
+      const flat = convertToTexture(asNode(graded)) as unknown as { renderTarget: RenderTarget }
+      this.chain.push(flat.renderTarget)
+      this.pipeline.outputNode = fxaa(asNode(flat)) as never
+    }
     this.pipeline.needsUpdate = true
+    // Nothing frees these on its own. A full-size chain is some 40 MB, and an evening of weather
+    // and pace changes used to pile up enough of them to lose the device.
+    for (const part of old) part.dispose()
+  }
+
+  private get readsDepth(): boolean {
+    return this.webgpu && this.quality !== 'low' && !this.economy
   }
 
   render(): void {
@@ -539,38 +597,21 @@ export class Picture {
     try {
       this.pipeline.render()
       this.presented += 1
+      this.stumbles = 0
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
-      if (LOST.test(message)) {
-        console.warn(message)
-        if (this.webgpu) this.pendingFallback = true
-        else this.failTerminal()
-        return
-      }
-      console.warn(err)
-      if (this.csm) {
-        this.clearCascades()
-        this.compose()
-        try {
-          this.pipeline.render()
-          this.presented += 1
-          return
-        } catch (again) {
-          console.warn(again)
-        }
-      }
-      if (this.quality !== 'low') {
-        this.quality = 'low'
-        this.compose()
-        try {
-          this.pipeline.render()
-          this.presented += 1
-          return
-        } catch (again) {
-          console.warn(again)
-        }
-      }
-      this.failTerminal()
+      this.stumble(err)
     }
+  }
+
+  /**
+   * A frame that throws is skipped and the game carries on. If it keeps happening, give up every
+   * extra pass, then the renderer itself.
+   */
+  private stumble(err: unknown): void {
+    this.stumbles += 1
+    if (this.stumbles === 1) console.warn(err)
+    if (LOST.test(err instanceof Error ? err.message : String(err))) this.pendingFallback = true
+    else if (this.stumbles === 8 && this.quality !== 'low') this.setQuality('low')
+    else if (this.stumbles === 40) this.pendingFallback = true
   }
 }

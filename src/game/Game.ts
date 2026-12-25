@@ -335,15 +335,19 @@ export class Game {
       this.picture.onCanvas = (next) => this.input.retarget(next)
       this.picture.onRecovered = () => {
         this.portals?.releaseGpu()
-        this.resize()
-        this.syncWater()
+        // Running out of graphics memory is the usual reason, so come back asking for less.
+        this.chosen = this.quality === 'high' ? 'medium' : 'low'
+        this.pace = 0
+        this.picture.setEconomy(false)
+        this.applyQuality(this.chosen)
         const n = Number(document.body.dataset.recover || 0) + 1
         document.body.dataset.recover = String(n)
       }
       this.picture.onTerminal = () => {
         this.halted = true
+        document.exitPointerLock?.()
         this.hud.loading(null)
-        this.hud.holdToast('The picture needs a reload', () => location.reload())
+        this.hud.holdToast('The graphics stopped. Tap here to start again.', () => location.reload())
       }
       const pictureReady = this.picture.init(this.atmo.sky)
       // The kids are on the first screen after the title, so they come down with the map.
@@ -674,6 +678,7 @@ export class Game {
     if (this.mode === 'title') this.focus.copy(this.camera.position)
     else this.focus.set(pos.x, pos.y + 1.5, pos.z)
     this.atmo.update(dt, !playing, this.focus, this.world, this.picture.renderer)
+    this.picture.setShadows(this.atmo.shadowDepth)
     if (!this.picture.busy) this.picture.syncShafts(valleyFog.value, shaftGain.value)
     const bucket = this.lightBucket()
     if (bucket !== this.sunBucket) {
