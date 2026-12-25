@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { MeshBuilder } from './geom.ts'
+import type { Skins } from './kit.ts'
 import { hash01 } from './math.ts'
 
 /** A wall that looks onto a street. Shop signs hang on these. */
@@ -14,6 +15,8 @@ export interface Front {
   base: number
   signY: number
   taken: [number, number][]
+  /** There is wall above the shop for a hanging sign. */
+  up: boolean
 }
 
 export interface FacadeStyle {
@@ -22,14 +25,27 @@ export interface FacadeStyle {
   /** 0 means no shop at street level. */
   awning: number
   salt: number
+  trim?: number
+  /** A second awning colour, for stripes. */
+  stripe?: number
+  /** Boxes of red flowers under the upstairs windows. */
+  flowers?: boolean
+  /** The roof leans out over the top of the walls, so they need no cornice. */
+  eaves?: boolean
 }
 
 /** Rooms behind the glass are this wide and tall. The glass shader reads the same numbers. */
 export const ROOM_W = 4.2
 export const ROOM_H = 3.3
 
+/** The shop sign band: how high its middle is, and how tall it is. */
+const SIGN_AT = 3.15
+const BAND = 0.76
+
 const FRAMES = [0x26282a, 0x2f2a25, 0x3d3a36, 0xd9d4c8]
-const CLOTH = [0x7a2f2a, 0x2f4d42, 0x2c3f5c, 0x8a6a34, 0x4a4742, 0x6d3a24]
+
+const BLOOM = new THREE.Color(0xc22b33)
+const LEAF = new THREE.Color(0x4d6a33)
 
 class Wall {
   private readonly out: MeshBuilder
@@ -66,13 +82,13 @@ class Wall {
   }
 
   /** A box standing `d` proud of the wall. The back is never seen, so it is not built. */
-  box(a: number, b: number, y0: number, y1: number, d: number, color: THREE.Color, from = 0): void {
+  box(a: number, b: number, y0: number, y1: number, d: number, color: THREE.Color, from = 0, to = this.out): void {
     const u = (v: number) => v / 3.2
-    this.quad(this.out, [[a, y0, d], [b, y0, d], [b, y1, d], [a, y1, d]], [0, 0, 1], color, [[u(a), u(y0)], [u(b), u(y0)], [u(b), u(y1)], [u(a), u(y1)]])
-    this.quad(this.out, [[a, y1, d], [b, y1, d], [b, y1, from], [a, y1, from]], [0, 1, 0], color, [[u(a), 0], [u(b), 0], [u(b), u(d)], [u(a), u(d)]])
-    this.quad(this.out, [[a, y0, from], [b, y0, from], [b, y0, d], [a, y0, d]], [0, -1, 0], color, [[u(a), 0], [u(b), 0], [u(b), u(d)], [u(a), u(d)]])
-    this.quad(this.out, [[a, y0, from], [a, y0, d], [a, y1, d], [a, y1, from]], [-1, 0, 0], color, [[0, u(y0)], [u(d), u(y0)], [u(d), u(y1)], [0, u(y1)]])
-    this.quad(this.out, [[b, y0, d], [b, y0, from], [b, y1, from], [b, y1, d]], [1, 0, 0], color, [[0, u(y0)], [u(d), u(y0)], [u(d), u(y1)], [0, u(y1)]])
+    this.quad(to, [[a, y0, d], [b, y0, d], [b, y1, d], [a, y1, d]], [0, 0, 1], color, [[u(a), u(y0)], [u(b), u(y0)], [u(b), u(y1)], [u(a), u(y1)]])
+    this.quad(to, [[a, y1, d], [b, y1, d], [b, y1, from], [a, y1, from]], [0, 1, 0], color, [[u(a), 0], [u(b), 0], [u(b), u(d)], [u(a), u(d)]])
+    this.quad(to, [[a, y0, from], [b, y0, from], [b, y0, d], [a, y0, d]], [0, -1, 0], color, [[u(a), 0], [u(b), 0], [u(b), u(d)], [u(a), u(d)]])
+    this.quad(to, [[a, y0, from], [a, y0, d], [a, y1, d], [a, y1, from]], [-1, 0, 0], color, [[0, u(y0)], [u(d), u(y0)], [u(d), u(y1)], [0, u(y1)]])
+    this.quad(to, [[b, y0, d], [b, y0, from], [b, y1, from], [b, y1, d]], [1, 0, 0], color, [[0, u(y0)], [u(d), u(y0)], [u(d), u(y1)], [0, u(y1)]])
   }
 
   /** Glass. UV is metres along the wall and above the floor; colour carries (seed, kind, unused) for the shader. */
@@ -112,23 +128,23 @@ function winding(poly: number[]): number {
  * which is how the backs of these blocks look and keeps the triangle count down.
  */
 export function dressFacade(
-  trim: MeshBuilder,
-  glass: MeshBuilder,
-  cloth: MeshBuilder,
+  skins: Pick<Skins, 'trim' | 'glass' | 'cloth'>,
   poly: number[],
   yTop: number,
   style: FacadeStyle,
   ground: (x: number, z: number) => number,
   road: (x: number, z: number) => { x: number; z: number } | null,
 ): Front[] {
+  const { trim, glass, cloth } = skins
   const n = poly.length / 2
   const flip = winding(poly) > 0 ? 1 : -1
   const fronts: Front[] = []
   const wallColor = new THREE.Color(style.wall)
   const baseColor = new THREE.Color(style.base).multiplyScalar(0.92)
   const frame = new THREE.Color(FRAMES[Math.floor(hash01(style.salt + 21) * FRAMES.length) % FRAMES.length])
-  const trimColor = wallColor.clone().lerp(new THREE.Color(0xf3eee2), 0.55)
-  const awningColor = new THREE.Color(hash01(style.salt + 4) > 0.45 ? CLOTH[Math.floor(hash01(style.salt + 8) * CLOTH.length) % CLOTH.length] : style.awning)
+  const trimColor = style.trim == null ? wallColor.clone().lerp(new THREE.Color(0xf3eee2), 0.55) : new THREE.Color(style.trim)
+  const awningColor = new THREE.Color(style.awning)
+  const stripe = style.stripe == null ? null : new THREE.Color(style.stripe)
   for (let i = 0; i < n; i++) {
     let x1 = poly[i * 2]
     let z1 = poly[i * 2 + 1]
@@ -154,15 +170,17 @@ export function dressFacade(
     const salt = style.salt + i * 37
     const shop = street && style.awning !== 0
     // Cap and cornice run right round the roof line.
-    wall.box(-0.12, len + 0.12, yTop - 0.16, yTop + 0.06, 0.2, trimColor)
-    if (street) wall.box(-0.06, len + 0.06, yTop - 0.52, yTop - 0.4, 0.1, trimColor)
+    if (!style.eaves) {
+      wall.box(-0.12, len + 0.12, yTop - 0.16, yTop + 0.06, 0.2, trimColor)
+      if (street) wall.box(-0.06, len + 0.06, yTop - 0.52, yTop - 0.4, 0.1, trimColor)
+    }
     let upFrom = floor
     if (shop) {
-      shopfront(wall, cloth, len, floor, rise, salt, baseColor, frame, trimColor, awningColor)
+      shopfront(wall, cloth, len, floor, rise, salt, baseColor, frame, trimColor, awningColor, stripe)
       upFrom = floor + 3.55
-      fronts.push({ x1, z1, x2, z2, nx, nz, base: floor, signY: floor + 3.12, taken: [] })
+      fronts.push({ x1, z1, x2, z2, nx, nz, base: floor, signY: floor + SIGN_AT, taken: [], up: yTop - floor > 5 })
     }
-    windows(wall, len, upFrom, yTop, salt, street, shop, frame, trimColor)
+    windows(wall, len, upFrom, style.eaves ? yTop - 0.4 : yTop, salt, street, shop, frame, trimColor, street && style.flowers ? cloth : null)
   }
   return fronts
 }
@@ -178,14 +196,15 @@ function shopfront(
   frame: THREE.Color,
   trim: THREE.Color,
   awning: THREE.Color,
+  stripe: THREE.Color | null,
 ): void {
   const head = Math.min(2.78, rise - 0.75)
   const bays = Math.max(1, Math.round(len / ROOM_W))
   const bay = len / bays
   const pier = Math.min(0.3, bay * 0.1)
   // The sign band ties the shops together.
-  wall.box(0, len, y + head, y + head + 0.62, 0.13, trim)
-  wall.box(0, len, y + head + 0.62, y + head + 0.72, 0.2, trim)
+  wall.box(0, len, y + head, y + head + BAND, 0.13, trim)
+  wall.box(0, len, y + head + BAND, y + head + BAND + 0.1, 0.22, trim)
   for (let b = 0; b <= bays; b++) {
     const at = b * bay
     const a = Math.max(0, at - pier)
@@ -234,7 +253,9 @@ function shopfront(
   if (run > 0.3) {
     for (let b = 0; b < bays; b++) {
       if (run < 0.65 && hash01(salt + b * 3) > 0.6) continue
-      wall.awning(cloth, b * bay + 0.16, (b + 1) * bay - 0.16, y + head + 0.02, 0.62, 1.15, awning)
+      const [a, c] = [b * bay + 0.16, (b + 1) * bay - 0.16]
+      const n = stripe ? Math.max(3, Math.round((c - a) / 0.45)) : 1
+      for (let i = 0; i < n; i++) wall.awning(cloth, a + ((c - a) * i) / n, a + ((c - a) * (i + 1)) / n, y + head + 0.02, 0.62, 1.15, stripe && i % 2 ? stripe : awning)
     }
   }
 }
@@ -249,6 +270,7 @@ function windows(
   shop: boolean,
   frame: THREE.Color,
   trim: THREE.Color,
+  flowers: MeshBuilder | null,
 ): void {
   const spacing = street ? 2.5 : 4.6
   const count = Math.floor((len - 0.8) / spacing)
@@ -271,6 +293,13 @@ function windows(
         wall.box(at - half, at + half, y + 0.7, y + 0.75, 0.06, frame)
         wall.box(at - half - 0.18, at + half + 0.18, y - 0.13, y, 0.17, trim)
         wall.box(at - half - 0.12, at + half + 0.12, y + 1.54, y + 1.72, 0.1, trim)
+        if (!flowers) continue
+        wall.box(at - half - 0.05, at + half + 0.05, y - 0.42, y - 0.12, 0.36, trim)
+        for (let i = 0; i < 6; i++) {
+          const n = hash01(salt + k * 31 + i * 7)
+          const a = at - half + (i / 6) * half * 2
+          wall.box(a, a + 0.24, y - 0.16, y + 0.02 + n * 0.14, 0.32 + n * 0.1, i % 3 === 1 ? LEAF : BLOOM, 0.05, flowers)
+        }
       } else wall.box(at - half - 0.09, at + half + 0.09, y - 0.1, y, 0.1, frame)
     }
   }

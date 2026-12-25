@@ -17,14 +17,9 @@ function cloth(color: number): Mesh {
   return mesh
 }
 
-/** A few cloth flags along the boulevard and the reservoir, on the same wind as the grass. */
+/** A few cloth flags by the station and the reservoir, on the same wind as the grass. */
 export function addBanners(scene: Object3D, height: Heightfield): void {
   const spots: { x: number; z: number; yaw: number; color: number }[] = [
-    { x: 430, z: -470, yaw: 0.4, color: 0xf2d36b },
-    { x: 560, z: -455, yaw: 1.2, color: 0xe25b2a },
-    { x: 690, z: -500, yaw: 0.2, color: 0x7ec8e3 },
-    { x: 250, z: -400, yaw: -0.6, color: 0xf4efe4 },
-    { x: 820, z: -440, yaw: 1.5, color: 0xc4343c },
     { x: -700, z: 780, yaw: 0.8, color: 0x178a86 },
     { x: -980, z: 900, yaw: -0.4, color: 0xf2d36b },
     { x: 140, z: -760, yaw: 2.2, color: 0xe7a0b8 },

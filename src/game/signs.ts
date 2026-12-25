@@ -1,10 +1,8 @@
-import * as THREE from 'three'
 import type { Front } from './facades.ts'
 import { hash01 } from './math.ts'
+import type { Lettering, Panel } from './skins.ts'
 
-const ROW = 64
-const WIDE = 512
-const STYLES: [string, string][] = [
+const STYLES: [paper: string, ink: string][] = [
   ['#1f2a2c', '#f4efe2'],
   ['#f3eee0', '#23282b'],
   ['#24443a', '#f1e7c9'],
@@ -13,29 +11,26 @@ const STYLES: [string, string][] = [
   ['#efe6d2', '#6a2a20'],
   ['#3a332c', '#e9c77c'],
 ]
+const FACES = ['700 1px Outfit, system-ui, sans-serif', '700 1px Fraunces, Georgia, serif', '600 1px Outfit, system-ui, sans-serif']
+/** Pixels to the metre. */
+const RES = 84
+const TALL = 0.66
 
-interface Placed {
-  text: string
-  x: number
-  y: number
-  z: number
-  ux: number
-  uz: number
-  nx: number
-  nz: number
-  both: boolean
-}
-
-/** Every shop name in a tile painted into one texture, so a whole block of signs is one draw. */
+/** Shop names, hung on the closest shopfront: a board over the window and a smaller sign out over the pavement. */
 export class SignBoard {
-  private readonly rows: Placed[] = []
+  private readonly text: Lettering
 
-  /** Centre a name on the closest shopfront. A place with no shopfront gets a low sign by its door. */
-  add(text: string, x: number, z: number, fronts: Front[], ground: number, toward: { x: number; z: number } | null): void {
+  constructor(text: Lettering) {
+    this.text = text
+  }
+
+  /** A place with no shopfront gets a low sign by its door. */
+  add(name: string, x: number, z: number, fronts: Front[], ground: number, toward: { x: number; z: number } | null): void {
+    const title = short(name)
+    const wide = reach(title)
     let best: Front | null = null
     let bestD = 26
     let at = 0
-    const wide = reach(text)
     for (const front of fronts) {
       const dx = front.x2 - front.x1
       const dz = front.z2 - front.z1
@@ -51,95 +46,104 @@ export class SignBoard {
         at = spot
       }
     }
-    if (best) {
-      const len = Math.hypot(best.x2 - best.x1, best.z2 - best.z1)
-      const ux = (best.x2 - best.x1) / len
-      const uz = (best.z2 - best.z1) / len
-      best.taken.push([at - wide / 2, at + wide / 2])
-      this.rows.push({ text, x: best.x1 + ux * at + best.nx * 0.17, y: best.signY, z: best.z1 + uz * at + best.nz * 0.17, ux, uz, nx: best.nx, nz: best.nz, both: false })
+    const pick = title.length * 31 + title.charCodeAt(0) * 7 + title.charCodeAt(title.length - 1)
+    const board = this.board(title, wide, pick)
+    if (!best) {
+      let nx = toward ? toward.x - x : 0
+      let nz = toward ? toward.z - z : 1
+      const len = Math.hypot(nx, nz) || 1
+      nx /= len
+      nz /= len
+      this.hang(board, x, ground + 1.15, z, nz, -nx, wide, TALL)
+      this.hang(board, x - nx * 0.03, ground + 1.15, z - nz * 0.03, -nz, nx, wide, TALL)
       return
     }
-    let nx = toward ? toward.x - x : 0
-    let nz = toward ? toward.z - z : 1
-    const len = Math.hypot(nx, nz) || 1
-    nx /= len
-    nz /= len
-    this.rows.push({ text, x, y: ground + 1.15, z, ux: nz, uz: -nx, nx, nz, both: true })
+    const len = Math.hypot(best.x2 - best.x1, best.z2 - best.z1)
+    const ux = (best.x2 - best.x1) / len
+    const uz = (best.z2 - best.z1) / len
+    best.taken.push([at - wide / 2, at + wide / 2])
+    const spot = (s: number, d: number) => [best.x1 + ux * s + best.nx * d, best.z1 + uz * s + best.nz * d]
+    const [bx, bz] = spot(at, 0.17)
+    this.hang(board, bx, best.signY, bz, ux, uz, wide, TALL)
+    if (!best.up || wide > 4.4) return
+    // The hanging sign faces along the street, so it reads as you walk.
+    const [w, h] = [1.25, 0.8]
+    const side = at + wide / 2 + 0.35 < len - 0.1 ? 1 : -1
+    const [cx, cz] = spot(at + side * (wide / 2 + 0.3), 0.3 + w / 2)
+    const small = this.blade(title, w, h, pick)
+    this.hang(small, cx + ux * 0.03, best.signY + 0.95, cz + uz * 0.03, -best.nx, -best.nz, w, h)
+    this.hang(small, cx - ux * 0.03, best.signY + 0.95, cz - uz * 0.03, best.nx, best.nz, w, h)
   }
 
-  mesh(): THREE.Mesh | null {
-    if (!this.rows.length) return null
-    const cols = this.rows.length > 16 ? 2 : 1
-    const lines = Math.ceil(this.rows.length / cols)
-    const canvas = document.createElement('canvas')
-    canvas.width = WIDE * cols
-    canvas.height = THREE.MathUtils.ceilPowerOfTwo(lines * ROW)
-    const g = canvas.getContext('2d')
-    if (!g) return null
-    const pos: number[] = []
-    const nor: number[] = []
-    const uvs: number[] = []
-    this.rows.forEach((row, i) => {
-      const [paper, ink] = STYLES[Math.floor(hash01(row.text.length * 31 + row.text.charCodeAt(0) * 7) * STYLES.length) % STYLES.length]
-      const cx = (i % cols) * WIDE
-      const cy = Math.floor(i / cols) * ROW
-      const w = (reach(row.text) / 4) * WIDE
+  /** `u` runs left to right for whoever is reading. */
+  private hang(panel: Panel, x: number, y: number, z: number, ux: number, uz: number, w: number, h: number): void {
+    const c = (s: number, up: number) => [x + ux * s, y + up, z + uz * s]
+    this.text.hang(panel, [c(-w / 2, -h / 2), c(w / 2, -h / 2), c(w / 2, h / 2), c(-w / 2, h / 2)])
+  }
+
+  private board(title: string, wide: number, pick: number): Panel {
+    const [paper, ink] = STYLES[Math.floor(hash01(pick) * STYLES.length) % STYLES.length]
+    const face = FACES[pick % FACES.length]
+    return this.text.panel(wide * RES, TALL * RES, (g, w, h) => {
       g.fillStyle = paper
-      g.fillRect(cx, cy, w, ROW)
+      g.fillRect(0, 0, w, h)
       g.strokeStyle = ink
-      g.globalAlpha = 0.55
+      g.globalAlpha = 0.5
       g.lineWidth = 2
-      g.strokeRect(cx + 5, cy + 5, w - 10, ROW - 10)
+      g.strokeRect(4, 4, w - 8, h - 8)
       g.globalAlpha = 1
       g.fillStyle = ink
       g.textAlign = 'center'
       g.textBaseline = 'middle'
-      g.font = '600 34px Outfit, system-ui, sans-serif'
-      g.fillText(row.text, cx + w / 2, cy + ROW / 2 + 2, w - 26)
-      const hw = reach(row.text) / 2
-      const u0 = (cx + 0.5) / canvas.width
-      const u1 = (cx + w - 0.5) / canvas.width
-      const v1 = 1 - (cy + 0.5) / canvas.height
-      const v0 = 1 - (cy + ROW - 0.5) / canvas.height
-      const face = (dir: number, off: number) => {
-        const corner = (s: number, h: number) => [row.x + row.ux * s * dir + row.nx * off, row.y + h, row.z + row.uz * s * dir + row.nz * off]
-        const c = [corner(-hw, -0.25), corner(hw, -0.25), corner(hw, 0.25), corner(-hw, 0.25)]
-        const t = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]]
-        for (const k of [0, 1, 2, 0, 2, 3]) {
-          pos.push(...c[k])
-          nor.push(row.nx * dir, 0, row.nz * dir)
-          uvs.push(...t[k])
-        }
-      }
-      face(1, 0)
-      if (row.both) face(-1, -0.03)
+      g.font = face.replace('1px', `${Math.round(h * 0.64)}px`)
+      g.fillText(title, w / 2, h * 0.54, w - 22)
     })
-    const map = new THREE.CanvasTexture(canvas)
-    map.colorSpace = THREE.SRGBColorSpace
-    map.anisotropy = 8
-    const geo = new THREE.BufferGeometry()
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3))
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
-    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map, emissiveMap: map, emissive: 0xffffff, emissiveIntensity: 0.12, roughness: 0.55 }))
-    mesh.name = 'shop-signs'
-    mesh.receiveShadow = true
-    mesh.userData.unique = true
-    mesh.userData.label = 'sign'
-    return mesh
   }
+
+  private blade(title: string, wide: number, tall: number, pick: number): Panel {
+    const [paper, ink] = STYLES[Math.floor(hash01(pick) * STYLES.length) % STYLES.length]
+    const face = FACES[pick % FACES.length]
+    return this.text.panel(wide * RES, tall * RES, (g, w, h) => {
+      g.fillStyle = '#1d2120'
+      g.fillRect(0, 0, w, 4)
+      const oval = pick % 2 === 0
+      g.beginPath()
+      if (oval) g.ellipse(w / 2, h / 2 + 3, w / 2 - 2, h / 2 - 5, 0, 0, Math.PI * 2)
+      else g.rect(2, 9, w - 4, h - 12)
+      g.fillStyle = paper
+      g.fill()
+      g.strokeStyle = ink
+      g.lineWidth = 3
+      g.stroke()
+      g.fillStyle = ink
+      g.textAlign = 'center'
+      g.textBaseline = 'middle'
+      const words = title.split(' ')
+      const lines = words.length > 1 ? [words.slice(0, Math.ceil(words.length / 2)).join(' '), words.slice(Math.ceil(words.length / 2)).join(' ')] : words
+      const size = lines.length > 1 ? h * 0.27 : h * 0.34
+      g.font = face.replace('1px', `${Math.round(size)}px`)
+      lines.forEach((line, i) => g.fillText(line, w / 2, h / 2 + 4 + (i - (lines.length - 1) / 2) * size * 1.1, w * 0.78))
+    })
+  }
+}
+
+/** The map gives some places their full legal name. A sign would not. */
+function short(name: string): string {
+  const head = name.split(/[:(]/)[0].trim()
+  if (head.length <= 28) return head
+  return head.slice(0, 28).replace(/\s+\S*$/, '')
 }
 
 /** Board width in metres. */
 function reach(text: string): number {
-  return Math.min(4, 0.7 + text.length * 0.17)
+  return Math.min(6.4, 0.8 + text.length * 0.27)
 }
 
 /** Slide along the wall until the board does not cover one that is already up. */
 function free(front: Front, s: number, wide: number, len: number): number | null {
   const lo = wide / 2 + 0.2
   const hi = len - wide / 2 - 0.2
-  for (let step = 0; step < 14; step++) {
+  for (let step = 0; step < 16; step++) {
     const at = s + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * 1.4
     if (at < lo || at > hi) continue
     if (front.taken.every(([a, b]) => at + wide / 2 < a - 0.15 || at - wide / 2 > b + 0.15)) return at

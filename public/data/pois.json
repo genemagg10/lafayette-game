@@ -1,8 +1,8 @@
 [
   {
     "name": "Park Theater",
-    "lat": 37.891799,
-    "lon": -122.120802,
+    "lat": 37.891611,
+    "lon": -122.11772,
     "history": "Streamline Moderne single-screen cinema opened Aug 21, 1941 (designed by William B. David); closed 2005; bought by the Park Theater Trust in Dec 2021; under renovation as a two-screen cinema, target reopening early 2027. Interior palette originally blues, ivory and maroon; 1941 neon marquee in storage at NeonWorks.",
     "people": [
       {
@@ -247,8 +247,8 @@
   },
   {
     "name": "Lafayette Plaza",
-    "lat": 37.89172,
-    "lon": -122.11832,
+    "lat": 37.891845,
+    "lon": -122.118353,
     "history": "Historic triangular town square at Mt Diablo Blvd and Moraga Rd. Elam Brown deeded the land in 1864; redesigned 1998-2001. Pony Express riders changed horses at this intersection in the early 1860s.",
     "people": [
       {
@@ -266,8 +266,8 @@
   },
   {
     "name": "Pioneer Store (Benjamin Shreve's store)",
-    "lat": 37.891637,
-    "lon": -122.11813,
+    "lat": 37.891581,
+    "lon": -122.118364,
     "history": "Shreve's store, post office and insurance agency, opened in the early 1860s; much remodeled with a false front. Named the Pioneer Store by Robert Elam McNeil in 1902.",
     "people": [
       {

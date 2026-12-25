@@ -21,7 +21,6 @@ import { Horizon } from './horizon.ts'
 import { loadDiablo } from './diablo.ts'
 import { streamSurfaces } from './cc0.ts'
 import { buildFreeway } from './freeway.ts'
-import { dressLandmarks } from './landmarks.ts'
 import { Wildlife } from './wildlife.ts'
 import { addBanners } from './banners.ts'
 import { projectSun, shaftGain, valleyFog } from './wind.ts'
@@ -511,7 +510,6 @@ export class Game {
       this.horizon.setSeason(this.atmo.season)
     })
     world.later((stage) => {
-      dressLandmarks(stage, height)
       addBanners(stage, height)
     })
     world.later((stage) => {
