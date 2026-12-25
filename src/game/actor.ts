@@ -212,6 +212,15 @@ export class Walker {
     this.body.root.scale.set(1, 1, 1)
   }
 
+  /** Where the kid looks out from: just ahead of the face. */
+  eyes(out: THREE.Vector3, heading: number): THREE.Vector3 {
+    this.body.bone.head.getWorldPosition(out)
+    out.x += Math.sin(heading) * 0.2
+    out.y += 0.08
+    out.z -= Math.cos(heading) * 0.2
+    return out
+  }
+
   sit(on: boolean, pedals: Pedals | null = null): void {
     this.sitting = on
     this.pedals = pedals

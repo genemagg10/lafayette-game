@@ -6,7 +6,7 @@ import type { ShopRow } from './shops.ts'
 import { World } from './world.ts'
 import { Walker, type FlightInput } from './actor.ts'
 import { Bike, Car, Helicopter, NO_HANDS, Wagon, type VehicleInput } from './vehicles.ts'
-import { ChaseCamera } from './camera.ts'
+import { ChaseCamera, type Motion } from './camera.ts'
 import { Input } from './input.ts'
 import { AudioBus } from './audio.ts'
 import { Atmosphere } from './atmosphere.ts'
@@ -211,6 +211,7 @@ export class Game {
   readonly feats = new Feats()
   private feel!: Feel
   private litter!: Litter
+  private readonly eye = new THREE.Vector3()
   private garage!: Garage
   /** Slowing down to hop out. */
   private leaving = false
@@ -881,7 +882,11 @@ export class Game {
     if (playing) {
       const camKind: CamKind = this.walker.flying ? 'fly' : this.ride
       const ride = this.active
-      const motion = { course: ride?.course ?? pos.heading, turbo: ride ? ride.turbo : this.walker.turbo, airborne: ride?.airborne ?? false }
+      const motion: Motion = { course: ride?.course ?? pos.heading, turbo: ride ? ride.turbo : this.walker.turbo, airborne: ride?.airborne ?? false }
+      if (this.cam.mode === 'first') {
+        motion.eye = ride?.eye ? ride.group.localToWorld(this.eye.copy(ride.eye)) : this.walker.eyes(this.eye, pos.heading)
+        motion.rise = ride ? -ride.group.matrixWorld.elements[9] : 0
+      }
       this.cam.update(dt, this.input, this.camera, this.world, { x: pos.x, y: pos.y, z: pos.z }, pos.heading, camKind, pos.speed, this.walker.bank, motion)
       this.feel.fx.update(dt, this.camera, this.atmo.night)
       this.hud.setLetterbox(this.cam.mode === 'cine')
@@ -1278,10 +1283,10 @@ export class Game {
       x = ride.x - right.x * 1.9
       z = ride.z - right.z * 1.9
     }
-    // Set down on a roof, you step out onto the roof.
+    // Set down on a roof, you step out onto the roof, on whichever side has some.
     const roof = ride === this.heli ? this.world.blockers.roofAt(ride.x, ride.z) : null
     const up = roof != null && Math.abs(ride.y - roof) < 1.5
-    const resolved = up ? { x: ride.x, z: ride.z } : this.world.blockers.resolve(x, z, 0.4)
+    const resolved = up ? this.roofBeside(ride, roof) : this.world.blockers.resolve(x, z, 0.4)
     this.scene.add(this.walker.group)
     this.walker.group.visible = true
     this.walker.sit(false)
@@ -1298,6 +1303,18 @@ export class Game {
     if (this.garage.isLoan(ride)) this.garage.giveBack()
     else this.settling = { ride, t: 2.5 }
     this.cam.snap(ride.heading)
+  }
+
+  /** Clear of the cabin and still on this roof. */
+  private roofBeside(ride: Mount, roof: number): { x: number; z: number } {
+    for (const turn of [0.5, -0.5, 0, 1]) {
+      const a = ride.heading + turn * Math.PI
+      const x = ride.x + Math.sin(a) * 2
+      const z = ride.z - Math.cos(a) * 2
+      const there = this.world.blockers.roofAt(x, z)
+      if (there != null && Math.abs(there - roof) < 0.6) return { x, z }
+    }
+    return { x: ride.x, z: ride.z }
   }
 
   private horn(): void {
@@ -1762,6 +1779,7 @@ export class Game {
     if (this.active && this.garage.isLoan(this.active)) this.dismount()
     this.garage.clear()
     this.traffic.setYear(spec.year)
+    this.litter.setYear(spec.year)
     this.showEraRides(spec)
     this.audio.setEraBed(id === 'fifties')
     this.hud.setEra(id, spec.id === 'today' ? 'Today' : `${spec.short} · ${spec.label}`)
