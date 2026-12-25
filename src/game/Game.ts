@@ -1034,7 +1034,7 @@ export class Game {
     if (this.eraAnim) return
     if (this.input.useEdge) this.use()
     if (this.portals?.locked) return
-    if (this.input.hornEdge) this.horn()
+    if (this.input.hornEdge && !(this.active instanceof BusSeat)) this.horn()
     if (this.ride === 'foot') {
       const f = forwardFromHeading(this.cam.yaw)
       const r = rightFromHeading(this.cam.yaw)
@@ -1706,8 +1706,8 @@ export class Game {
     const pill = portal.use ?? todo ?? (aboard?.bus ? (aboard.bus.open > 0 ? 'Get off' : aboard.rung ? 'Stay on' : 'Ring the bell') : bus ? 'Ride the bus' : offer ? `Borrow this ${CAR_NAMES[offer.kind]}` : clock ? 'Town clock' : near ? `Hop on ${this.rideName(near)}` : swap ? 'Hop out' : this.ride !== 'foot' ? 'Hop out' : null)
     this.hud.setUseLabel(pill)
     const wheels = this.ride !== 'foot' && this.ride !== 'heli' && !aboard
-    this.hud.setContext(flying || this.ride === 'heli' ? 'Up' : this.active instanceof Car ? 'Drift' : this.ride === 'bike' ? 'Hop' : wheels ? null : 'Jump')
-    this.hud.setTurbo(this.active ? this.active.turbo : this.walker.turbo, this.input.cruise, this.ride === 'bike' || this.ride === 'car')
+    this.hud.setContext(flying || this.ride === 'heli' ? 'Up' : this.active instanceof Car ? 'Drift' : this.ride === 'bike' ? 'Hop' : wheels || aboard ? null : 'Jump')
+    this.hud.setTurbo(this.active ? this.active.turbo : this.walker.turbo, this.input.cruise, this.ride === 'bike' || (this.ride === 'car' && !aboard))
     this.hud.setPedals(wheels ? 'Go' : null, wheels ? 'Brake' : flying || this.ride === 'heli' ? 'Down' : null)
     const prompt = portal.prompt
       ? portal.prompt
