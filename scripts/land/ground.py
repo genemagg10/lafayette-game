@@ -19,6 +19,9 @@ import cv2
 import numpy as np
 from scipy import ndimage as ndi
 
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+from town import roads  # noqa: E402
+
 DATA, OUT = Path(sys.argv[1]), Path(sys.argv[2])
 GAME = Path(__file__).resolve().parents[2] / "public/data"
 WEST, NORTH, W, H = -2899.2, -2226.4, 5798, 4452
@@ -73,10 +76,10 @@ def drawn(kind):
     """The game's own roads or water, as a mask."""
     mask = np.zeros((H, W), np.uint8)
     if kind == "roads":
-        for r in json.loads((GAME / "roads.json").read_text()):
-            if r["d"]:
+        for r in roads():
+            if r["path"]:
                 continue
-            p = np.array(r["p"]).reshape(-1, 3)[:, :2] - [WEST, NORTH]
+            p = r["p"] - [WEST, NORTH]
             cv2.polylines(mask, [np.round(p * 8).astype(np.int32)], False, 1, round(r["w"] + 1.5), cv2.LINE_8, 3)
     else:
         for b in json.loads((GAME / "water.json").read_text())["bodies"]:

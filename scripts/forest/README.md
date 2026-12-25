@@ -11,7 +11,7 @@ plants from, in `public/assets/forest/`. The game never runs them.
 pip install numpy scipy numba scikit-image opencv-python-headless laspy[lazrs] pillow
 python3 scan.py <work>                      # downloads the scan, about 3 GB, ten minutes
 python3 survey.py <map data> <work>         # finds the crowns
-python3 plant.py <work>                     # trees.lft: 85,914 trees in five bytes each
+python3 plant.py <work>                     # trees.lft: 85,914 trees in five bytes each, before the streets were measured
 python3 leaves.py <ez-tree textures> <work> # sprays of leaves, from single twigs
 python3 bake.py <ez-tree textures> <work>   # models.lft and the pictures
 ```
@@ -26,4 +26,6 @@ leaf and bark textures.
 Position, height, spread and color are measured. The kind of tree is a guess from its shape and where
 it stands: wide and low on the open hills is a live oak, narrow and tall is a redwood or a pine, small
 is a shrub or a young street tree. A crown much wider than it is tall is split into several trees.
-Trunks that fell inside a wall or a road are moved to its edge. Anything planted since 2018 is missing.
+Trunks that fell inside a wall or a road are moved to its edge. When the streets were measured
+(`scripts/streets`), 2,346 more were moved off the asphalt and 368 dropped, which leaves 85,518.
+Anything planted since 2018 is missing.

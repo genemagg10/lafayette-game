@@ -4,7 +4,6 @@
 """
 
 import gzip
-import json
 import struct
 import sys
 from pathlib import Path
@@ -13,6 +12,9 @@ import cv2
 import numpy as np
 from scipy import ndimage as ndi
 from scipy.spatial import cKDTree
+
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+from town import roads  # noqa: E402
 
 WORK = Path(sys.argv[1])
 GAME = Path(__file__).resolve().parents[2] / "public"
@@ -61,11 +63,11 @@ colour = np.concatenate([colour, parts[:, 5:8]])
 
 # Trunks stand beside roads and walls, not in them.
 taken = cv2.dilate(building, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
-for road in json.load(open(GAME / "data/roads.json")):
-    if road.get("b"):
+for road in roads():
+    if road["over"]:
         continue
-    p = np.array(road["p"]).reshape(-1, 3)[:, :2] - [WEST, NORTH]
-    wide = max(1, int(round(road["w"] + (1.6 if road["d"] == 0 else 0.6))))
+    p = road["p"] - [WEST, NORTH]
+    wide = max(1, int(round(road["w"] + (0.6 if road["path"] else 1.6))))
     cv2.polylines(taken, [np.round(p * 8).astype(np.int32)], False, 1, wide, cv2.LINE_8, 3)
 gap, (free_z, free_x) = ndi.distance_transform_edt(taken, return_indices=True)
 cell = at(z, NORTH, H), at(x, WEST, W)

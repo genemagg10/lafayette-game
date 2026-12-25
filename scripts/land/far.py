@@ -29,6 +29,9 @@ import rasterio
 from PIL import Image
 from pyproj import Transformer
 
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+from town import Ground  # noqa: E402
+
 TOPO, WORK = Path(sys.argv[1]), Path(sys.argv[2])
 GAME = Path(__file__).resolve().parents[2] / "public"
 LAT, LON = 37.888, -122.125
@@ -107,17 +110,6 @@ class Heights:
         return remap(self.map, (u - self.left) * 256 - 0.5, (v - self.top) * 256 - 0.5)
 
 
-def town_ground():
-    """What ground.py packed: steps from the plane through three neighbours, low bytes first."""
-    raw = gzip.decompress((GAME / "assets/land/height.lft").read_bytes())
-    cols, rows = struct.unpack("<HH", raw[4:8])
-    low, step = struct.unpack("<ff", raw[28:36])
-    planes = np.frombuffer(raw, np.uint8, cols * rows * 2, 40).reshape(2, rows, cols).astype(np.int32)
-    folded = planes[0] | planes[1] << 8
-    steps = (folded >> 1) ^ -(folded & 1)
-    return (np.cumsum(np.cumsum(steps, 0), 1) * step + low).astype(np.float32)
-
-
 def heights():
     far, near = Heights(11, 62000), Heights(13, 16000)
 
@@ -144,7 +136,7 @@ def heights():
     up = (top * 0.72 + middle * 0.28) * away + 110
 
     # The first rows run into the town's own ground, just under it.
-    town = town_ground()
+    town = Ground().heights
     rows, cols = town.shape
     x, z = away[0] * np.cos(turn), away[0] * np.sin(turn)
     u, v = (x + 2899.2) / 5798.4 * (cols - 1), (z + 2226.4) / 4452.8 * (rows - 1)

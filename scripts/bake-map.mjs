@@ -1,5 +1,7 @@
 /**
- * Bake Lafayette, CA into compact offline files.
+ * A first draft of Lafayette, CA from OpenStreetMap, written to .cache/bake to compare and copy from.
+ * The game's own files have moved on: streets, ground and creeks are measured (scripts/streets), buildings
+ * too (scripts/roofs), and places in meta.json were put right by hand. So this never writes to public/data.
  * Map data © OpenStreetMap contributors, ODbL.
  * Elevation: AWS Terrain Tiles (terrarium), USGS 3DEP / SRTM.
  *
@@ -14,8 +16,8 @@ const require = createRequire(import.meta.url)
 const { PNG } = require('pngjs')
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-const OUT = join(ROOT, 'public', 'data')
 const CACHE = join(ROOT, '.cache')
+const OUT = join(CACHE, 'bake')
 
 const SOUTH = 37.868
 const WEST = -122.158

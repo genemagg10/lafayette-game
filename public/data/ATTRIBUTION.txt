@@ -3,10 +3,11 @@ Lafayette Days map data
 This extract is made available under the Open Database License (ODbL) 1.0.
 https://opendatacommons.org/licenses/odbl/
 
-Elevation: USGS 3DEP 1 m DEM, public domain.
-Tiles CA_NoCAL_Wildfires_B5b_2018 x57y420 and x58y420, resampled to the playable grid.
-Where it has data, CA_AlamedaCounty_2021_B21 x57y420 is preferred.
+Ground (public/assets/land/height.lft): USGS 3DEP 1 m DEM and lidar point cloud CA_NoCAL_Wildfires_B5b_2018, public domain.
 https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/
+Streets, parking lots, curbs, sidewalks, paint, the freeway and the BART tracks (public/assets/streets): measured from
+the same lidar point cloud and from USDA NAIP aerial photography, public domain. Names, classes, one-way streets
+and signals: OpenStreetMap (ODbL), and so are roads.json and posts.json, which are made from both.
 
 Landmark histories and credits: data/LAFAYETTE_RESEARCH.md, compiled from the sources in data/data_sources.csv.
 Downtown buildings in this slice: OpenStreetMap (ODbL).
