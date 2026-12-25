@@ -200,8 +200,8 @@ export class Blockers {
   private cell = 42
   private grid = new Map<string, Block[]>()
   private year = 2026
-  /** Round things to walk around: tree trunks. */
-  posts: ((x: number, z: number, reach: number) => { x: number; z: number; y: number; r: number }[]) | null = null
+  /** Round things to walk around: tree trunks, lamps and signals. */
+  posts: ((x: number, z: number, reach: number) => Iterable<{ x: number; z: number; y: number; r: number }>) | null = null
 
   setYear(year: number): void {
     this.year = year

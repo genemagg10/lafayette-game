@@ -111,7 +111,7 @@ export class Pavement {
   /** Lay the asphalt of one tile, then its edges. */
   *build(i: number, j: number, group: Group, mats: PavingMaterials, edging: Edging): Work {
     const tile = this.tiles.get(j * 64 + i)
-    if (!tile) return
+    if (!tile?.index.length) return
     const add = (geo: BufferGeometry | null, material: Material) => {
       if (!geo) return
       const mesh = new Mesh(geo, material)

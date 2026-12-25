@@ -712,7 +712,7 @@ export function flatworkMaterial(): MeshStandardNodeMaterial {
   const xz = vec2(positionWorld.x, positionWorld.z)
   const flat = step(0.9, out)
   const slab = mix(along.div(3).floor(), along.div(1.5).floor(), flat)
-  const poured = noiseAt(vec2(slab.mul(0.171), xz.x.mul(0.0011).add(flat.mul(0.37)))).r.sub(0.5).mul(0.42)
+  const poured = noiseAt(vec2(slab.mul(0.171), xz.x.mul(0.0011).add(flat.mul(0.37)))).r.sub(0.5).mul(0.2)
   const stain = wearMap.sample(xz.div(9.1)).b.sub(0.5).mul(0.3).add(noiseAt(xz.mul(0.16)).g.sub(0.5).mul(0.24))
   // Leaves and tyre dust collect where the pan meets the curb.
   const silt = smoothstep(-0.34, -0.02, out).mul(step(out, 0.02)).mul(noiseAt(xz.mul(0.31)).g.mul(0.5).add(0.18))

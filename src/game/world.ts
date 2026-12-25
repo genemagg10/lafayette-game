@@ -25,6 +25,7 @@ import { SKINS, makeSkins, type SkinName } from './kit.ts'
 import { landmarkAt, looseLandmarks } from './landmarks.ts'
 import { Pavement, type Edging, type PavingMaterials } from './pavement.ts'
 import { layPaint, symbolSheet } from './paint.ts'
+import { layTrails, trailMaterial } from './trails.ts'
 import { Lettering, neonMaterial, paverMaterial, seamMaterial, shingleMaterial, sidingMaterial, stoneMaterial, tileMaterial } from './skins.ts'
 import type { Site } from './site.ts'
 import { tileKey, tileOf, type TileSet, type VectorTile } from './tiles.ts'
@@ -34,8 +35,8 @@ import { Instances } from './instances.ts'
 import { UI_FONT } from './pieces.ts'
 import { rest, type Work } from './slices.ts'
 import { START } from './start.ts'
-import { signalGreen } from './traffic.ts'
-import { StreetLamps, type Lamp } from './lamps.ts'
+import { Posts, type PostsFile, type Signal } from './posts.ts'
+import { StreetLamps } from './lamps.ts'
 import type { Meta, Road, Season, WaterFile } from './types.ts'
 import type { Quality } from './pipeline.ts'
 
@@ -115,9 +116,8 @@ export class World {
   private readonly segGrid = new Map<string, Seg[]>()
   private readonly signs: THREE.Object3D[] = []
   private readonly shops: { x: number; z: number; wall: number }[] = []
-  private signalColor: THREE.InstancedMesh | null = null
-  private readonly signalBase: number[] = []
-  private readonly signalPos: { x: number; z: number; dx: number; dz: number }[] = []
+  private readonly postsFile: PostsFile
+  private posts: Posts | null = null
   private terrain: Terrain | null = null
   /** Below 1, hills coarsen closer to the camera. */
   private terrainReach = 1
@@ -138,7 +138,6 @@ export class World {
   private readonly blocks: Shops
   /** Metres around the camera where houses have their doors, trim and planting. */
   private yardReach = 220
-  private readonly tmpColor = new THREE.Color()
   private readonly reedGeo = reedClump()
   private readonly bushMat: THREE.Material
   private reedMat: THREE.Material
@@ -151,7 +150,7 @@ export class World {
   private readonly roofMat: THREE.Material
   private readonly lineMat: THREE.MeshBasicMaterial
   private readonly walkMat: MeshStandardNodeMaterial
-  private readonly trailMat: THREE.MeshStandardMaterial
+  private readonly trailMat = trailMaterial()
   private eraYear = 2026
   /** Rings of 512 m tiles kept around the player. */
   private tileReach = 2
@@ -171,8 +170,9 @@ export class World {
   /** The tile under construction. */
   private site: { key: string; work: Work } | null = null
 
-  constructor(scene: THREE.Scene, meta: Meta, height: Heightfield, roads: Road[], tileset: TileSet, homes: HomeRow[], shops: ShopRow[], textures: Textures, baseUrl: string) {
+  constructor(scene: THREE.Scene, meta: Meta, height: Heightfield, roads: Road[], tileset: TileSet, homes: HomeRow[], shops: ShopRow[], posts: PostsFile, textures: Textures, baseUrl: string) {
     this.meta = meta
+    this.postsFile = posts
     this.height = height
     this.roads = roads
     this.tileset = tileset
@@ -182,6 +182,7 @@ export class World {
     for (const pair of tileset.paved) this.pavedTiles.add(tileKey(pair[0], pair[1]))
     this.pavement = new Pavement(height)
     this.waterLevel = height.waterLevel
+    this.blockers.posts = (x, z, reach) => this.uprights(x, z, reach)
     scene.add(this.root)
 
     this.roadMat = roadMaterial()
@@ -237,7 +238,6 @@ export class World {
       polygonOffsetUnits: -4,
     })
     this.walkMat = pavingMaterial('concrete', 0.92, 0.3)
-    this.trailMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, vertexColors: true })
     this.roadMat.polygonOffset = true
     this.roadMat.polygonOffsetFactor = -4
     this.roadMat.polygonOffsetUnits = -4
@@ -263,21 +263,25 @@ export class World {
     yield
     this.root.add(this.buildWater(water))
     yield
-    this.addLamps()
-    this.signalColor = this.addSignals()
+    yield* this.addPosts(this.postsFile)
     this.addMemorial()
   }
 
   plant(forest: Forest, quality: Quality): void {
     this.forest = forest
     forest.setQuality(quality)
-    this.blockers.posts = (x, z, reach) => forest.trunks(x, z, reach)
     this.root.add(forest.root)
+  }
+
+  /** Trunks and poles near a spot, for whoever might walk into one. */
+  private *uprights(x: number, z: number, reach: number): Iterable<{ x: number; z: number; y: number; r: number }> {
+    if (this.forest) yield* this.forest.trunks(x, z, reach)
+    if (this.posts) yield* this.posts.near(x, z, reach)
   }
 
   /** Benches and planters along the boulevard. */
   dressStreets(): void {
-    dressTown(this.root, this.roads, this.height, this.meta.spawn, (x, z, dx, dz, name) => this.sibling(x, z, dx, dz, name))
+    dressTown(this.root, this.postsFile, this.height)
   }
 
   /** Scenery for the slack in later frames. */
@@ -285,7 +289,7 @@ export class World {
     const { spawn } = this.meta
     this.chores.push(this.homes.raise(spawn.x, spawn.z))
     this.later((stage) => {
-      dressDistricts(stage, this.height, water, this.roads)
+      dressDistricts(stage, this.height, water)
       this.poles.push({ x: 1124, z: 130, r: 1.15 }, { x: 1140, z: 118, r: 1.15 })
     })
     this.later((stage) => dressFifties(this, stage))
@@ -423,8 +427,13 @@ export class World {
     return this.parkedCars.near(x, z, reach)
   }
 
-  signals(): readonly { x: number; z: number; dx: number; dz: number }[] {
-    return this.signalPos
+  signals(): readonly Signal[] {
+    return this.posts?.signals ?? []
+  }
+
+  /** Where traffic halts for a sign, and the way it is going. */
+  halts(): readonly { x: number; z: number; dx: number; dz: number }[] {
+    return this.posts?.stops ?? []
   }
 
   private insertSeg(grid: Map<string, Seg[]>, seg: Seg, pad: number): void {
@@ -1024,17 +1033,7 @@ export class World {
     for (const sign of this.signs) {
       sign.rotation.y = Math.atan2(camera.position.x - sign.position.x, camera.position.z - sign.position.z)
     }
-    if (this.signalColor?.instanceColor) {
-      for (let i = 0; i < this.signalPos.length; i++) {
-        const p = this.signalPos[i]
-        this.tmpColor.setHex(signalGreen(p.x, p.z, time, p.dx, p.dz) ? 0x3ddc6e : 0xe23b3b)
-        this.signalColor.setColorAt(i, this.tmpColor)
-        // Red is the top lens and green the bottom one.
-        this.signalColor.instanceMatrix.array[i * 16 + 13] = this.signalBase[i] + (signalGreen(p.x, p.z, time, p.dx, p.dz) ? -0.31 : 0.31)
-      }
-      this.signalColor.instanceColor.needsUpdate = true
-      this.signalColor.instanceMatrix.needsUpdate = true
-    }
+    this.posts?.tick(time)
   }
 
   private forTiles(x: number, z: number, radius: number, visit: (key: string, tx: number, tz: number) => void): void {
@@ -1136,22 +1135,26 @@ export class World {
       group.add(mesh)
     }
     const creeks = new MeshBuilder()
-    const creekColor = new THREE.Color(0x45554a)
-    for (const creek of water.creeks) {
-      const pts: { x: number; y: number; z: number }[] = []
-      const n = creek.p.length / 2
-      for (let i = 0; i < n; i++) {
-        const x = creek.p[i * 2]
-        const z = creek.p[i * 2 + 1]
-        pts.push({ x, y: this.height.sample(x, z) + 0.18, z })
+    const creekColor = new THREE.Color(0x262e24)
+    for (const { p } of water.creeks) {
+      let last: number[] | null = null
+      for (let i = 0; i < p.length; i += 4) {
+        const [a, b] = [Math.max(0, i - 4), Math.min(p.length - 4, i + 4)]
+        const len = Math.hypot(p[b] - p[a], p[b + 1] - p[a + 1]) || 1
+        const [sx, sz] = [((p[a + 1] - p[b + 1]) / len) * (p[i + 3] / 2), ((p[b] - p[a]) / len) * (p[i + 3] / 2)]
+        const next = [p[i] - sx, p[i + 2], p[i + 1] - sz, p[i] + sx, p[i + 2], p[i + 1] + sz]
+        if (last) {
+          creeks.tri(last[0], last[1], last[2], next[0], next[1], next[2], last[3], last[4], last[5], creekColor)
+          creeks.tri(last[3], last[4], last[5], next[0], next[1], next[2], next[3], next[4], next[5], creekColor)
+        }
+        last = next
       }
-      appendRibbon(creeks, pts, 2.3, creekColor, 0)
     }
     const cg = creeks.geometry()
     if (cg) {
       const mesh = new THREE.Mesh(
         cg,
-        new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, metalness: 0.05, vertexColors: true }),
+        new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.16, metalness: 0, vertexColors: true }),
       )
       mesh.userData.unique = true
       group.add(mesh)
@@ -1159,100 +1162,15 @@ export class World {
     return group
   }
 
-  private addLamps(): void {
-    const poles: Lamp[] = []
-    for (const road of this.roads) {
-      if (!road.s || road.b > 0) continue
-      // The hill streets are dark at night. Lamps belong to downtown and the through roads.
-      const through = /primary|secondary|tertiary/.test(road.t)
-      if (!through && Math.hypot(road.p[0] - this.meta.spawn.x, road.p[1] - this.meta.spawn.z) > 650) continue
-      const n = road.p.length / 3
-      let carry = 12
-      for (let i = 0; i < n - 1; i++) {
-        const ax = road.p[i * 3]
-        const az = road.p[i * 3 + 1]
-        const bx = road.p[(i + 1) * 3]
-        const bz = road.p[(i + 1) * 3 + 1]
-        const len = Math.hypot(bx - ax, bz - az)
-        if (len < 1) continue
-        const dx = (bx - ax) / len
-        const dz = (bz - az) / len
-        let d = carry
-        while (d < len) {
-          const acorn = inPaved(ax + dx * d, az + dz * d)
-          const off = road.w * 0.5 + (acorn ? 0.9 : 1.5)
-          const x = ax + dx * d
-          const z = az + dz * d
-          const gap = this.sibling(x, z, dx, dz, road.n)
-          const side = gap ? -Math.sign(gap) : hash01((x * 10) | 0) > 0.5 ? 1 : -1
-          const px = x - dz * off * side
-          const pz = z + dx * off * side
-          // The arm reaches back over the road.
-          poles.push({ x: px, z: pz, heading: headingFromForward(dz * side, -dx * side), acorn })
-          this.poles.push({ x: px, z: pz, r: acorn ? 0.5 : 1.15 })
-          d += acorn ? 21 : 32
-        }
-        carry = d - len
-      }
-    }
-    this.lamps = new StreetLamps(this.root, poles, this.height, this.lampMat)
+  /** Lamps, signals and signs. */
+  private *addPosts(file: PostsFile): Work {
+    const posts = new Posts(file, this.height)
+    this.posts = posts
+    this.lamps = new StreetLamps(this.root, posts.lamps, this.height, this.lampMat)
+    for (const lamp of posts.lamps) this.poles.push({ x: lamp.x, z: lamp.z, r: lamp.acorn ? 0.5 : 0.8 })
+    yield* posts.build(file, this.height)
+    this.root.add(posts.root)
   }
-
-  /** Mast-arm signals on the far corner of each approach. Returns the lit lens, which `update` moves and tints. */
-  private addSignals(): THREE.InstancedMesh | null {
-    const list = this.meta.signals
-    if (!list.length) return null
-    const pole = new THREE.CylinderGeometry(0.09, 0.13, 6, 8)
-    pole.translate(0, 3, 0)
-    // The arm reaches back over the lanes along local -x.
-    const arm = new THREE.CylinderGeometry(0.05, 0.08, 5.4, 6)
-    arm.rotateZ(Math.PI / 2)
-    arm.translate(-2.7, 5.75, 0)
-    const heads = [-5.2, -2.6].map((x) => {
-      const box = new THREE.BoxGeometry(0.36, 1.02, 0.26)
-      box.translate(x, 5.6, 0)
-      return box
-    })
-    const postGeo = mergeGeometries([pole, arm, ...heads]) ?? pole
-    const lensGeo = mergeGeometries(
-      [-5.2, -2.6].flatMap((x) =>
-        [0.145, -0.145].map((z) => {
-          const lens = new THREE.CircleGeometry(0.12, 12)
-          if (z < 0) lens.rotateY(Math.PI)
-          lens.translate(x, 5.6, z)
-          return lens
-        }),
-      ),
-    ) ?? pole
-    const posts = new THREE.InstancedMesh(postGeo, new THREE.MeshStandardMaterial({ color: 0x24292c, roughness: 0.55, metalness: 0.3 }), list.length)
-    const lenses = new THREE.InstancedMesh(lensGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }), list.length)
-    lenses.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(list.length * 3), 3)
-    const dummy = new THREE.Object3D()
-    for (let i = 0; i < list.length; i++) {
-      const s = list[i]
-      const road = this.nearestRoad(s.x, s.z, 20)
-      const dx = road?.dx ?? 1
-      const dz = road?.dz ?? 0
-      const gap = road ? this.sibling(s.x, s.z, dx, dz, this.roadName(s.x, s.z)) : 0
-      const side = gap ? -Math.sign(gap) : hash01(i * 7) > 0.5 ? 1 : -1
-      const off = (road?.w ?? 8) * 0.5 + 1.5
-      const x = s.x - dz * off * side
-      const z = s.z + dx * off * side
-      dummy.position.set(x, this.surface(x, z, null), z)
-      // Local +x points from the lane to the pole.
-      dummy.rotation.set(0, Math.atan2(-dx * side, -dz * side), 0)
-      dummy.updateMatrix()
-      posts.setMatrixAt(i, dummy.matrix)
-      lenses.setMatrixAt(i, dummy.matrix)
-      this.poles.push({ x, z, r: 0.5 })
-      this.signalPos.push({ x: s.x, z: s.z, dx, dz })
-      this.signalBase.push(dummy.position.y)
-    }
-    posts.castShadow = true
-    this.root.add(posts, lenses)
-    return lenses
-  }
-
 
   private addMemorial(): void {
     const m = this.meta.memorial
@@ -1342,7 +1260,11 @@ export class World {
     yield
     yield* this.pavement.build(tx, tz, group, this.streetMats, this.edging)
     const paint = this.pavement.paint(tx, tz)
-    if (paint) yield* layPaint(paint, this.tileset.originX + tx * meters, this.tileset.originZ + tz * meters, this.pavement, ground, group, this.paintMat)
+    if (paint) {
+      const corner = [this.tileset.originX + tx * meters, this.tileset.originZ + tz * meters] as const
+      yield* layPaint(paint, ...corner, this.pavement, ground, group, this.paintMat)
+      if (paint.trails) layTrails(paint.trails, ...corner, this.height, group, this.trailMat)
+    }
     const bart = this.bartAt()
     for (const raw of data.building ?? []) {
       if (!Array.isArray(raw) || raw.length < 9) continue
@@ -1555,14 +1477,11 @@ export class World {
 
   /** Dirt trails, the freeway, and the street names painted for whoever flies over. */
   private *addRoads(group: THREE.Group, rows: unknown[][], rich: boolean): Work {
-    const trail = new MeshBuilder()
-    const shore = new MeshBuilder()
     const casing = new MeshBuilder()
     const asphalt = new MeshBuilder()
     const paint = new MeshBuilder()
     const curb = new THREE.Color(town.curb)
     const paved = new THREE.Color(town.asphalt)
-    const trailColor = new THREE.Color(town.dirt)
     const white = new THREE.Color(town.laneWhite)
     const yellow = new THREE.Color(town.laneYellow)
     const named: { name: string; cls: string; pts: { x: number; y: number; z: number }[]; len: number }[] = []
@@ -1585,26 +1504,20 @@ export class World {
       }
       if (rawPts.length < 2 || !Number.isFinite(width)) continue
       const freeway = /^(motorway|trunk)/.test(cls)
-      const path = (flags & 2) !== 0 || /^(path|track|footway|steps|cycleway)$/.test(cls)
+      if ((flags & 2) !== 0 || /^(path|track|footway|steps|cycleway)$/.test(cls)) continue
       const pts = drapePath(rawPts, (x, z) => this.height.sample(x, z), 4)
-      if (path) {
-        if (pts.some((p) => p.x > -500 && p.x < 1100 && p.z > -1100 && p.z < -200)) continue
-        if (/lakeside nature trail|dock trail/i.test(name)) this.groundRibbon(shore, pts, 3.6, paved, 0.08)
-        else this.groundRibbon(trail, pts, Math.max(width, cls === 'steps' ? 2.05 : 2.65), trailColor, 0.05)
-      } else if (freeway) {
+      if (freeway) {
         this.groundRibbon(casing, pts, width + 1.15, curb, 0.05)
         this.groundRibbon(asphalt, pts, width, paved, 0.1)
         this.lanePaint(paint, pts, width, lanes > 0 ? lanes : Math.max(1, Math.round(width / 3.3)), true, white, yellow)
       }
-      if (name.length > 2 && !path && cls !== 'service') {
+      if (name.length > 2 && cls !== 'service') {
         let len = 0
         for (let i = 0; i < pts.length - 1; i++) len += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].z - pts[i].z)
         named.push({ name, cls, pts, len })
       }
       yield
     }
-    this.addMesh(group, trail, this.trailMat, false, true)
-    this.addMesh(group, shore, this.roadMat, false, true)
     const belt = new THREE.Group()
     belt.name = 'freeway-era'
     this.addMesh(belt, casing, this.walkMat, false)

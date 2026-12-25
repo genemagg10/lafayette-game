@@ -42,6 +42,7 @@ import { loadHistory } from './history.ts'
 import { Feats, Rewards } from './arcade.ts'
 import { Activities } from './beams.ts'
 import { Deliveries } from './deliveries.ts'
+import type { PostsFile } from './posts.ts'
 import { layRoads, type RoadRow } from './roads.ts'
 import { RoadGraph } from './route.ts'
 import { Colors } from './fun/colors.ts'
@@ -396,7 +397,7 @@ export class Game {
         console.warn(err)
         return null
       })
-      const [meta, rows, water, tileset, homes, shops, stories, storefronts, ground, splats, eraLines, history] = await Promise.all([
+      const [meta, rows, water, tileset, homes, shops, stories, storefronts, ground, splats, posts, eraLines, history] = await Promise.all([
         this.getJSON<Meta>(`${base}data/meta.json`),
         this.getJSON<RoadRow[]>(`${base}data/roads.json`),
         this.getJSON<WaterFile>(`${base}data/water.json`),
@@ -407,6 +408,7 @@ export class Game {
         loadStorefronts(base),
         fetch(`${base}assets/land/height.lft`).then(unpack),
         loadSplatManifest(base),
+        this.getJSON<PostsFile>(`${base}data/posts.json`),
         loadEraCopy(base),
         loadHistory(base),
         lettering(),
@@ -416,7 +418,7 @@ export class Game {
       this.meta = meta
       const height = new Heightfield(ground)
       const roads = layRoads(rows, height)
-      this.world = new World(this.scene, meta, height, roads, tileset, homes, shops, textures, base)
+      this.world = new World(this.scene, meta, height, roads, tileset, homes, shops, posts, textures, base)
       this.world.setQuality(this.quality)
       this.world.setStorefronts(storefronts)
       this.world.fetchAround(START.x, START.z, NEIGHBOURS)

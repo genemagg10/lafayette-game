@@ -3,6 +3,7 @@ import type { Road } from './types.ts'
 import type { World } from './world.ts'
 import { carLook, Fleet, type CarState } from './cars.ts'
 import { GroundPatches } from './shade.ts'
+import { lightAt } from './posts.ts'
 import { clamp, damp, hash01, headingFromForward, wrapAngle } from './math.ts'
 import { loadPerson, Person, type Look } from './people.ts'
 
@@ -152,9 +153,14 @@ interface Driver extends CarState {
   pace: number
   wait: number
   look: number
+  /** The stop sign ahead, and the last one it stopped for. */
+  sign?: Halt | null
+  halted?: Halt | null
   /** A borrowed car on its way back. */
   homeward?: boolean
 }
+
+type Halt = ReturnType<World['halts']>[number]
 
 /** Something moving that may run into cars. */
 export interface Mover {
@@ -227,16 +233,6 @@ const LOOKS: { model: string; look: Look }[] = [
   { model: 'dee', look: { skin: 0xb27c5c, hair: 0x33261f, shirt: 0x8a4a5c, pants: 0x3a3f48 } },
   { model: 'eli', look: { skin: 0x99684c, hair: 0x4e4843, shirt: 0xa24c38, pants: 0x59606a } },
 ]
-
-/**
- * Lights for the two directions through a junction. Cross traffic gets the other half of the
- * cycle, with both red for a moment in between.
- */
-export function signalGreen(x: number, z: number, time: number, dx: number, dz: number): boolean {
-  const offset = hash01((Math.floor(x / 80) * 13 + Math.floor(z / 80) * 17) | 0)
-  const t = (time / 26 + offset) % 1
-  return Math.abs(dx) >= Math.abs(dz) ? t < 0.46 : t >= 0.5 && t < 0.96
-}
 
 /** Cars and people on the streets around you. Whoever falls behind comes back somewhere ahead. */
 export class Traffic {
@@ -626,13 +622,14 @@ export class Traffic {
         }
         car.dir = car.dir > 0 ? -1 : 1
       }
+      const fx = Math.sin(car.heading)
+      const fz = -Math.cos(car.heading)
       car.look -= dt
       if (car.look <= 0) {
         car.look = 0.4
         car.offset = this.laneAt(route, car.d, car.dir, car.lane).offset
+        car.sign = this.signAhead(car, fx, fz)
       }
-      const fx = Math.sin(car.heading)
-      const fz = -Math.cos(car.heading)
       let limit = route.speed * car.pace * (this.year < 1970 ? 0.8 : 1)
       // Slow for the bend ahead.
       const far = sample(route, car.d + car.dir * (10 + car.v))
@@ -702,16 +699,47 @@ export class Traffic {
     return clear
   }
 
+  /** Metres to a line this car has to stop at. */
   private redAhead(car: Driver, fx: number, fz: number, time: number): number {
     let clear = 80
     for (const light of this.world.signals()) {
+      if (light.dx * fx + light.dz * fz < 0.7) continue
       const ahead = (light.x - car.x) * fx + (light.z - car.z) * fz
       // Once over the line, clear the junction.
-      if (ahead < 5.5 || ahead > 42) continue
-      if (Math.abs((light.x - car.x) * -fz + (light.z - car.z) * fx) > 7) continue
-      if (!signalGreen(light.x, light.z, time, fx, fz)) clear = Math.min(clear, ahead)
+      if (ahead < 1.2 || ahead > 46 || Math.abs((light.x - car.x) * -fz + (light.z - car.z) * fx) > 7) continue
+      const now = lightAt(light, time)
+      // Too close to pull up for a yellow.
+      if (now === 'go' || (now === 'slow' && ahead < 4 + car.v * 1.2)) continue
+      clear = Math.min(clear, ahead + 5)
+    }
+    // Stop signs stand to the right of the lane, level with the line.
+    if (car.sign && car.sign !== car.halted) {
+      const ahead = (car.sign.x - car.x) * fx + (car.sign.z - car.z) * fz
+      if (ahead < -1 || ahead > 60) car.sign = null
+      else {
+        clear = Math.min(clear, ahead + 5)
+        if (car.v < 0.4 && ahead < 5) {
+          car.halted = car.sign
+          car.wait = 0.7 + hash01(this.seed++ * 7) * 0.9
+        }
+      }
     }
     return clear
+  }
+
+  /** The next stop sign this car will come to. */
+  private signAhead(car: Driver, fx: number, fz: number): Halt | null {
+    let best: Halt | null = null
+    let least = 45
+    for (const sign of this.world.halts()) {
+      if (Math.abs(sign.x - car.x) > 45 || Math.abs(sign.z - car.z) > 45 || sign.dx * fx + sign.dz * fz < 0.8) continue
+      const ahead = (sign.x - car.x) * fx + (sign.z - car.z) * fz
+      const right = (sign.x - car.x) * -fz + (sign.z - car.z) * fx
+      if (ahead < 1.5 || ahead > least || right < 0.5 || right > 6.5) continue
+      least = ahead
+      best = sign
+    }
+    return best
   }
 
   private updatePeople(dt: number, px: number, pz: number, py: number, player: Mover): void {

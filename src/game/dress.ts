@@ -1,7 +1,6 @@
 import * as THREE from 'three'
 import type { Heightfield } from './height.ts'
-import { F_WATER } from './height.ts'
-import type { Road } from './types.ts'
+import type { PostsFile } from './posts.ts'
 import { Instances } from './instances.ts'
 import { hash01 } from './math.ts'
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
@@ -40,86 +39,33 @@ function ironwork(): THREE.BufferGeometry {
 }
 
 /** Planters and benches along Mt. Diablo Boulevard. */
-export function dressTown(
-  root: THREE.Object3D,
-  roads: Road[],
-  height: Heightfield,
-  spawn: { x: number; z: number },
-  sibling: (x: number, z: number, dx: number, dz: number, name: string) => number,
-): void {
-  const spots: { x: number; z: number; h: number; side: number; salt: number }[] = []
-  for (const road of roads) {
-    if (!/diablo boulevard/i.test(road.n) || road.d) continue
-    const n = road.p.length / 3
-    let carry = 8
-    for (let i = 0; i < n - 1 && spots.length < 150; i++) {
-      const ax = road.p[i * 3]
-      const az = road.p[i * 3 + 1]
-      const bx = road.p[(i + 1) * 3]
-      const bz = road.p[(i + 1) * 3 + 1]
-      const len = Math.hypot(bx - ax, bz - az)
-      if (len < 4) continue
-      const dx = (bx - ax) / len
-      const dz = (bz - az) / len
-      let d = carry
-      while (d < len && spots.length < 150) {
-        const x = ax + dx * d
-        const z = az + dz * d
-        const along = (x - spawn.x) ** 2 + (z - spawn.z) ** 2
-        if (along < 680 * 680 && along > 16 * 16 && hash01((x * 3) | 0) > 0.28) {
-          const gap = sibling(x, z, dx, dz, road.n)
-          const side = gap ? -Math.sign(gap) : hash01((z * 5) | 0) > 0.5 ? 1 : -1
-          const at = (off: number) => ({ x: x - dz * off * side, z: z + dx * off * side })
-          const salt = spots.length * 17 + ((x * 10) | 0)
-          // Street furniture stands back from the curb.
-          const walk = at(road.w * 0.5 + 1.5)
-          if ((height.flag(walk.x, walk.z) & F_WATER) === 0) {
-            spots.push({ ...walk, h: Math.atan2(dx, -dz), side, salt })
-          }
-        }
-        d += 11
-      }
-      carry = d - len
-    }
+export function dressTown(root: THREE.Object3D, posts: PostsFile, height: Heightfield): void {
+  const put = (mesh: Instances, i: number, x: number, z: number, turn: number) => {
+    dummy.position.set(x, height.sample(x, z) + 0.12, z)
+    dummy.rotation.set(0, turn, 0)
+    dummy.updateMatrix()
+    mesh.setMatrixAt(i, dummy.matrix)
   }
-  if (!spots.length) return
-
   const dummy = new THREE.Object3D()
   const potGeo = new THREE.LatheGeometry(
     [[0, 0.44], [0.33, 0.44], [0.35, 0.52], [0.4, 0.52], [0.41, 0.47], [0.36, 0.2], [0.29, 0.02], [0.29, 0]].reverse().map(([x, y]) => new THREE.Vector2(x, y)),
     12,
   )
-  const pots = new Instances(potGeo, new THREE.MeshStandardMaterial({ color: 0x8c8780, roughness: 0.85 }), spots.length)
-  const shrubs = new Instances(shrub(), foliageMaterial(0x4a6b36, 0.9, 0.08), spots.length)
+  const pots = new Instances(potGeo, new THREE.MeshStandardMaterial({ color: 0x8c8780, roughness: 0.85 }), posts.pots.length)
+  const shrubs = new Instances(shrub(), foliageMaterial(0x4a6b36, 0.9, 0.08), posts.pots.length)
   for (const mesh of [pots, shrubs]) {
     mesh.castShadow = true
     mesh.receiveShadow = true
   }
-  for (let i = 0; i < spots.length; i++) {
-    const s = spots[i]
-    const side = hash01(s.salt + 3) > 0.5 ? 1 : -1
-    dummy.position.set(s.x + Math.sin(s.h) * 1.8 * side, height.sample(s.x, s.z) + 0.1, s.z - Math.cos(s.h) * 1.8 * side)
-    dummy.rotation.set(0, s.salt, 0)
-    dummy.updateMatrix()
-    pots.setMatrixAt(i, dummy.matrix)
-    shrubs.setMatrixAt(i, dummy.matrix)
-  }
+  for (const [i, [x, z]] of posts.pots.entries()) for (const mesh of [pots, shrubs]) put(mesh, i, x, z, i * 2.4)
   root.add(pots, shrubs)
 
-  const count = Math.min(24, spots.length)
   const wood = new THREE.MeshStandardMaterial({ color: 0x7a5236, roughness: 0.75 })
   const iron = new THREE.MeshStandardMaterial({ color: 0x1f2526, roughness: 0.5, metalness: 0.4 })
-  const seats = new Instances(slats(), wood, count)
-  const legs = new Instances(ironwork(), iron, count)
-  for (let i = 0; i < count; i++) {
-    const s = spots[i * 2] ?? spots[i]
-    dummy.position.set(s.x, height.sample(s.x, s.z) + 0.1, s.z)
-    // The back is toward the shops, and the seat looks at the road.
-    dummy.rotation.set(0, -s.h + (s.side > 0 ? 0 : Math.PI), 0)
-    dummy.updateMatrix()
-    seats.setMatrixAt(i, dummy.matrix)
-    legs.setMatrixAt(i, dummy.matrix)
-  }
+  const seats = new Instances(slats(), wood, posts.seats.length)
+  const legs = new Instances(ironwork(), iron, posts.seats.length)
+  // The back is toward the shops, and the seat looks at the road.
+  for (const [i, [x, z, h]] of posts.seats.entries()) for (const mesh of [seats, legs]) put(mesh, i, x, z, Math.PI / 2 - (h * Math.PI) / 180)
   for (const mesh of [seats, legs]) {
     mesh.castShadow = true
     mesh.receiveShadow = true

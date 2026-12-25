@@ -108,6 +108,7 @@ export interface WaterBody {
 
 export interface WaterFile {
   bodies: WaterBody[]
+  /** Where a creek runs in the open: x, z, height of the water and how wide it is, over and over. */
   creeks: { n: string; p: number[] }[]
   parks: { n: string; p: number[] }[]
 }

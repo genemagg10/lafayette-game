@@ -15,6 +15,8 @@ export interface PaintFile {
   marks: number[][]
   /** First stall line from curb to aisle, the step from line to line in millimetres, which lines are there. */
   stalls: [x: number, z: number, dx: number, dz: number, sx: number, sz: number, lines: string][]
+  /** Footpaths and fire roads. See `layTrails`. */
+  trails?: number[][]
   /** Cars that stood here: x, z, heading in degrees. */
   cars: [x: number, z: number, heading: number][]
 }
