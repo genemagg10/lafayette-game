@@ -33,7 +33,7 @@ Open [http://127.0.0.1:4731/](http://127.0.0.1:4731/). The baked map is already 
 | Esc | Pause, swap between Milo and Juniper, and wind the town clock |
 | P | Hide the HUD |
 
-The title flyover asks you to pick a rambler. Milo is nine, in a sun hat and a red cape, and he bounces when he runs. Juniper is eleven, in a teal jacket and a sky-blue scarf, and she is lighter on her feet. Hover either of them and they wave. The choice stays in this browser, and Esc opens it again from the boulevard.
+The title flyover asks you to pick a rambler. Milo is nine, in a straw hat, a striped T-shirt and a red cape, and he bounces when he runs. Juniper is eleven, in a teal jacket and a sky-blue scarf with a school bag on her back, and she is lighter on her feet. Hover either of them and they wave. The choice stays in this browser, and Esc opens it again from the boulevard.
 
 On foot, double-tap Space or press F and you lift off. You hover, then W glides and Shift boosts, with the view widening and the wind coming up as you go faster. A and D bank, and a hard turn at speed barrel-rolls. Space climbs, Ctrl dives, and a pull-up trades the dive for a swoop. Meeting the ground gently is a soft landing. Diving into it is a ground pound. The cape stays out the whole time. Buildings and the hills stay solid, and you can set down on a roof.
 
@@ -220,8 +220,8 @@ Terrain is one heightfield. Buildings and trees stream by tile. Cars, crowds, tr
 The cars, the kids, and the people in town are made by scripts, so they can be changed and rebuilt. They run in Blender’s Python module:
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install bpy numpy pillow
+python3 -m venv .venv && .venv/bin/pip install bpy numpy pillow meshoptimizer
 .venv/bin/python scripts/blender/cars.py public/assets/cars
 ```
 
-`cars.py` builds four modern cars and a 1950s one, each with a body, a wheel, and a far model. `people.py` builds the kids and the townspeople from the CC0 MakeHuman body; its header says how to run it. `scripts/settle-water.py` sets the reservoir to the shoreline in the elevation data, and runs after `resample-dem.py`. `scripts/ease-terrain.py` runs last, and takes survey spikes and stray mounds out of the ground, so the game does not have to at every start.
+`cars.py` builds four modern cars and a 1950s one, each with a body, a wheel, and a far model. `people.py` builds the kids and the townspeople from the CC0 MakeHuman body, skins, clothes and hair. Its header says where to get those and how to run it. Each person is one mesh with one 1024 picture, and the game dyes the clothes and hair per vertex, so five townspeople make a crowd of ten. Drawing somebody new means a new entry in `PEOPLE`. `scripts/settle-water.py` sets the reservoir to the shoreline in the elevation data, and runs after `resample-dem.py`. `scripts/ease-terrain.py` runs last, and takes survey spikes and stray mounds out of the ground, so the game does not have to at every start.
