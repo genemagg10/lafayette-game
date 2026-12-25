@@ -12,15 +12,34 @@ export interface FlightInput {
   ascend: number
   steer: number
   boost: boolean
+  /** Held to go faster and faster. */
+  turbo: boolean
 }
 
 const { smoothstep } = THREE.MathUtils
 
-/** `raise` lifts the elbow, `open` is how far it points to the side rather than ahead, `beat` is in radians a second. */
-const WAVES = {
-  big: { side: 'r', raise: 1.12, open: 1.1, fold: 1.88, swing: 0.36, beat: 10.5 },
-  small: { side: 'l', raise: 0.8, open: 0.95, fold: 2.1, swing: 0.3, beat: 9 },
-} as const
+/** Seconds spent in the knees before a jump, a takeoff, and a takeoff that starts in mid-air. */
+const WINDUP = { jump: 0.1, fly: 0.26, air: 0.15 }
+/** How long the arms stay thrown out ahead after the feet leave. */
+const REACH = 0.42
+/** Seconds of turbo until it is flat out. */
+const BUILD = 2.8
+
+type Joint = readonly [x: number, z: number]
+/** Angles are given for the right side. The left mirrors them. */
+interface Stance {
+  upperarm: Joint
+  lowerarm: Joint
+  thigh: Joint
+  calf: Joint
+  foot: Joint
+  spine: number
+  head: number
+}
+/** Down in the knees, arms swung back. */
+const COIL: Stance = { upperarm: [-1.15, 0.22], lowerarm: [0.12, 0], thigh: [1.25, 0.1], calf: [-1.95, 0], foot: [0.7, 0], spine: -0.62, head: 0.45 }
+/** Off the toes, everything straight, arms shot out ahead and up. */
+const SPRING: Stance = { upperarm: [2.62, 0.1], lowerarm: [0.08, 0], thigh: [-0.14, 0.03], calf: [-0.06, 0], foot: [-0.85, 0], spine: 0.1, head: 0.2 }
 
 export class Walker {
   readonly group = new THREE.Group()
@@ -45,6 +64,15 @@ export class Walker {
   bank = 0
   /** Set for the frame a landing completes. */
   landFx: 'soft' | 'pound' | null = null
+  /** 0 to 1. Builds while the run or the boost is held. */
+  turbo = 0
+  /** Set for the frame a jump comes down, to how fast. */
+  touchdown = 0
+  private windup: { kind: keyof typeof WINDUP; t: number } | null = null
+  /** Counts down from REACH once airborne. */
+  private launch = 0
+  private wantJump = 0
+  private grace = 0
   private sitting = false
   private pedals: Pedals | null = null
   private phase = 0
@@ -133,34 +161,9 @@ export class Walker {
     this.body.idle(this.clock * 1.6)
     this.hello = clamp(this.hello + (wave ? dt / 0.38 : -dt / 0.5), 0, 1)
     this.helloT = this.hello > 0 ? this.helloT + dt : 0
-    if (this.hello > 0) this.greet()
+    if (this.hello > 0) this.body.wave(this.hello, this.helloT, this.kid.wave)
     this.body.bone.head.rotation.x -= this.gaze * 0.8
     this.poseCape(0.06 + Math.sin(this.phase * 1.4) * 0.04)
-  }
-
-  /**
-   * A wave, `hello` of the way up from the idle pose already laid on. The upper arm comes up a little
-   * forward of the side, the elbow folds the forearm upright, and the upper arm rolls to swing it.
-   */
-  private greet(): void {
-    const b = this.body.bone
-    const { side, raise, open, fold, swing, beat } = WAVES[this.kid.wave]
-    const out = side === 'l' ? -1 : 1
-    const up = smoothstep(this.hello, 0, 1)
-    // The elbow starts first on the way up and finishes last on the way down.
-    const bent = smoothstep(this.hello, 0, 0.8)
-    const rock = Math.sin(this.helloT * beat) * up
-    const palm = Math.PI / 2 - open
-    const toward = (name: `${'upperarm' | 'lowerarm' | 'hand'}_${'l' | 'r'}`, share: number, pose: THREE.Quaternion) => b[name].quaternion.slerp(pose, share)
-    // Elbow and wrist only hinge and roll. All the sideways movement comes from the shoulder.
-    toward(`upperarm_${side}`, up, turned(raise, -out * open).multiply(turned(0, -out * rock * swing)))
-    toward(`lowerarm_${side}`, bent, turned(fold, -out * palm * 0.4))
-    // The hand trails the forearm a little.
-    toward(`hand_${side}`, up, turned(0, -out * palm * 0.6).multiply(turned(Math.sin(this.helloT * beat - 0.9) * up * swing * 0.45, 0)))
-    b[`clavicle_${side}`].rotation.z = out * raise * 0.09 * up
-    b.spine_02.rotation.z -= out * 0.04 * up
-    b.head.rotation.y *= 1 - up
-    b.head.rotation.z += out * 0.07 * up
   }
 
   /** Slide inward at the map edge without stopping the walk. */
@@ -197,6 +200,10 @@ export class Walker {
     this.pitch = 0
     this.bob = 0
     this.landT = 0
+    this.turbo = 0
+    this.windup = null
+    this.launch = 0
+    this.wantJump = 0
     this.group.position.set(x, y, z)
     this.group.rotation.set(0, -heading, 0)
     this.group.scale.set(1, 1, 1)
@@ -206,6 +213,9 @@ export class Walker {
   sit(on: boolean, pedals: Pedals | null = null): void {
     this.sitting = on
     this.pedals = pedals
+    this.windup = null
+    this.launch = 0
+    this.turbo = 0
     if (on) {
       this.flying = false
       this.settling = false
@@ -219,8 +229,25 @@ export class Walker {
 
   update(dt: number, wishX: number, wishZ: number, jump: boolean, world: World, flight?: FlightInput): void {
     this.landFx = null
+    this.touchdown = 0
     if (this.sitting) return
-    if (flight?.takeoff && !this.flying) this.beginFlight(world)
+    this.launch = Math.max(0, this.launch - dt)
+    const hurry = flight?.turbo === true && Math.hypot(wishX, wishZ) > 0.4 && !this.swimming
+    this.turbo = clamp(this.turbo + (hurry ? dt / BUILD : -dt * 1.3), 0, 1)
+    if (flight?.takeoff && !this.flying && this.windup?.kind !== 'fly') this.windup = { kind: this.onGround ? 'fly' : 'air', t: 0 }
+    if (this.windup) {
+      this.windup.t += dt
+      const { kind, t } = this.windup
+      if (t >= WINDUP[kind]) {
+        this.windup = null
+        this.launch = REACH
+        if (kind === 'jump') {
+          this.vy = 7.3 + Math.min(1.6, this.speed * 0.13)
+          this.onGround = false
+          this.grace = 0
+        } else this.beginFlight(world)
+      }
+    }
     if (flight?.settle && this.flying) this.settling = true
     if (this.flying) {
       this.flyFrame(dt, wishX, wishZ, flight, world)
@@ -234,7 +261,7 @@ export class Walker {
     this.onGround = false
     this.swimming = false
     this.settling = false
-    this.vy = Math.max(this.vy, 11.5)
+    this.vy = Math.max(this.vy, 13.5)
     const f = forwardFromHeading(this.heading)
     const kick = 3.2 + Math.min(3.5, this.speed)
     this.vx += f.x * kick * 0.45
@@ -249,12 +276,13 @@ export class Walker {
     if (ascend > 0.2) this.settling = false
 
     const wish = Math.hypot(wishX, wishZ)
-    const max = boost ? 36 : 27
+    const max = boost ? 34 + 41 * this.turbo : 27
     if (wish > 0.08) {
       const scale = Math.min(1, wish)
       const tx = (wishX / wish) * scale * max
       const tz = (wishZ / wish) * scale * max
-      const rate = boost ? 2.5 : 1.65
+      // The faster, the wider the turn.
+      const rate = (boost ? 2.2 : 1.7) / (1 + this.speed / 55)
       this.vx += (tx - this.vx) * (1 - Math.exp(-rate * dt))
       this.vz += (tz - this.vz) * (1 - Math.exp(-rate * dt))
     } else {
@@ -288,11 +316,13 @@ export class Walker {
     }
 
     this.speed = Math.hypot(this.vx, this.vz)
-    const cap = 42
+    // A dive buys speed that takes a while to spend.
+    const cap = 36 + 40 * this.turbo + Math.max(0, -this.vy) * 0.7
     if (this.speed > cap) {
-      this.vx *= cap / this.speed
-      this.vz *= cap / this.speed
-      this.speed = cap
+      const keep = damp(this.speed, cap, 1.1, dt) / this.speed
+      this.vx *= keep
+      this.vz *= keep
+      this.speed *= keep
     }
     this.airSpeed = Math.hypot(this.speed, this.vy)
 
@@ -413,7 +443,7 @@ export class Walker {
     this.landKind = kind
     this.landT = kind === 'pound' ? 0.36 : 0.18
     const s = Math.hypot(this.vx, this.vz)
-    const keep = kind === 'pound' ? 1.1 : 5.2
+    const keep = kind === 'pound' ? 1.1 : 9
     if (s > keep) {
       this.vx *= keep / s
       this.vz *= keep / s
@@ -426,9 +456,14 @@ export class Walker {
   private walkFrame(dt: number, wishX: number, wishZ: number, jump: boolean, world: World): void {
     const deep = world.isDeep(this.x, this.z)
     this.swimming = deep
-    const target = deep ? 0.45 : 1
-    this.vx += (wishX * target - this.vx) * (1 - Math.exp(-12 * dt))
-    this.vz += (wishZ * target - this.vz) * (1 - Math.exp(-12 * dt))
+    const target = deep ? 0.45 : this.windup?.kind === 'fly' ? 0.5 : 1
+    const tx = wishX * target
+    const tz = wishZ * target
+    // Quick off the mark, slower to turn or stop at a full run, and mostly committed in the air.
+    const pushing = Math.hypot(tx, tz) > 0.1
+    const hold = !this.onGround && !deep ? 2.4 : (pushing ? 11 : 9) / (1 + Math.max(0, this.speed - 3) * 0.16)
+    this.vx += (tx - this.vx) * (1 - Math.exp(-hold * dt))
+    this.vz += (tz - this.vz) * (1 - Math.exp(-hold * dt))
     this.speed = Math.hypot(this.vx, this.vz)
     this.airSpeed = this.speed
 
@@ -438,9 +473,12 @@ export class Walker {
       this.onGround = true
     } else {
       this.vy -= 22 * dt
-      if (this.onGround && jump) {
-        this.vy = 7.1
-        this.onGround = false
+      // A press just before landing or just after a curb still counts.
+      this.wantJump = jump ? 0.14 : Math.max(0, this.wantJump - dt)
+      this.grace = this.onGround ? 0.1 : Math.max(0, this.grace - dt)
+      if (this.wantJump > 0 && this.grace > 0 && !this.windup) {
+        this.wantJump = 0
+        this.windup = { kind: 'jump', t: 0 }
       }
     }
 
@@ -448,8 +486,16 @@ export class Walker {
     let nz = this.z + this.vz * dt
     const resolved = world.blockers.resolve(nx, nz, 0.34, this.y)
     if (resolved.hit) {
-      this.vx *= 0.4
-      this.vz *= 0.4
+      // Slide along the wall.
+      const ox = resolved.x - nx
+      const oz = resolved.z - nz
+      const olen = Math.hypot(ox, oz) || 1
+      const into = (this.vx * ox + this.vz * oz) / olen
+      if (into < 0) {
+        this.vx -= (ox / olen) * into
+        this.vz -= (oz / olen) * into
+      }
+      if (into < -4) this.turbo = 0
     }
     nx = resolved.x
     nz = resolved.z
@@ -460,6 +506,11 @@ export class Walker {
       if (roof != null && roof > ground + 0.45 && this.y >= roof - 0.35) floor = roof
       const nextY = this.y + this.vy * dt
       if (nextY <= floor) {
+        if (!this.onGround && this.vy < -4) {
+          this.touchdown = -this.vy
+          this.landT = 0.2
+          this.landKind = 'soft'
+        }
         this.y = floor
         this.vy = 0
         this.onGround = true
@@ -501,7 +552,7 @@ export class Walker {
   animate(dt: number): void {
     const running = this.speed > 4.2 && this.onGround && !this.flying
     // Feet keep pace with the ground: one step covers more of it at a run.
-    const reach = (running ? 1.5 : 0.72) / this.kid.stride
+    const reach = (running ? 1.5 + this.turbo * 0.9 : 0.72) / this.kid.stride
     this.phase += this.flying ? dt * 5.6 : this.swimming ? dt * 4 : (dt * Math.PI * this.speed) / reach
     this.clock += dt
     let squash = 1
@@ -512,7 +563,8 @@ export class Walker {
     }
     this.squash = squash === 1 ? damp(this.squash, 0, 12, dt) : squash
     this.runMix = damp(this.runMix, running ? 1 : 0, 7, dt)
-    this.gait = damp(this.gait, this.onGround ? Math.min(1, this.speed / 1.6) : 0, 10, dt)
+    if (this.windup) this.gait = damp(this.gait, 0, 14, dt)
+    else this.gait = damp(this.gait, this.onGround ? Math.min(1, this.speed / 1.6) : 0, 10, dt)
     this.pose()
   }
 
@@ -557,6 +609,9 @@ export class Walker {
       b.calf_l.rotation.x = -0.25
       b.calf_r.rotation.x = this.kid.flight === 'dart' ? -1.2 : -0.38
       b.foot_l.rotation.x = b.foot_r.rotation.x = -0.6
+      // Fast, or just off the ground: arms out ahead.
+      this.lay(SPRING, Math.max(this.reaching, this.turbo * level * 0.9), true)
+      if (this.reaching > 0) this.lay(SPRING, this.reaching * (1 - level * 0.6))
       // Lying level, it trails along the back.
       this.poseCape(clamp(0.5 + this.airSpeed / 16, 0.5, 1.25) * (1 - 0.8 * level))
       return
@@ -574,7 +629,18 @@ export class Walker {
         b[`foot_${side}`].rotation.set(-0.35, 0, 0)
       }
       b.spine_01.rotation.x = -0.12
-      this.poseCape(0.4)
+      // Coming down, the legs reach for the ground.
+      const drop = clamp(-this.vy / 9, 0, 1)
+      for (const side of ['l', 'r'] as const) {
+        const out = side === 'l' ? -1 : 1
+        b[`thigh_${side}`].rotation.x += (0.3 - b[`thigh_${side}`].rotation.x) * drop
+        b[`calf_${side}`].rotation.x += (-0.35 - b[`calf_${side}`].rotation.x) * drop
+        b[`upperarm_${side}`].rotation.x += (0.5 - b[`upperarm_${side}`].rotation.x) * drop
+        b[`upperarm_${side}`].rotation.z += (out * 0.95 - b[`upperarm_${side}`].rotation.z) * drop
+      }
+      this.lay(SPRING, this.reaching)
+      if (this.windup) this.lay(COIL, this.coiled)
+      this.poseCape(0.4 + drop * 0.5)
       return
     }
     if (this.gait > 0.04) body.stride(this.phase, this.gait * (this.swimming ? 0.5 : 1), this.runMix, 0.9 + (this.kid.swing - 1) * 0.5)
@@ -591,7 +657,41 @@ export class Walker {
       b.spine_01.rotation.x -= k * 0.5
       b.pelvis.position.y -= k * body.hipY * 0.27
     }
+    if (this.windup) {
+      this.lay(COIL, this.coiled)
+      b.pelvis.position.y -= this.coiled * body.hipY * 0.33
+    }
     this.poseCape(0.08 + this.gait * (0.1 + this.runMix * 0.16))
+  }
+
+  /** How far down into the knees. */
+  private get coiled(): number {
+    return this.windup ? smoothstep(this.windup.t / WINDUP[this.windup.kind], 0, 0.85) : 0
+  }
+
+  /** How far the arms are shot out after a launch. They get there fast and let go slowly. */
+  private get reaching(): number {
+    const gone = 1 - this.launch / REACH
+    return this.launch > 0 ? smoothstep(gone, 0, 0.18) * (1 - smoothstep(gone, 0.5, 1)) : 0
+  }
+
+  /** Bring the pose on the bones part of the way to a stance. */
+  private lay(to: Stance, share: number, armsOnly = false): void {
+    if (share <= 0.001) return
+    const b = this.body.bone
+    const k = Math.min(1, share)
+    for (const side of ['l', 'r'] as const) {
+      const out = side === 'l' ? -1 : 1
+      for (const part of ['upperarm', 'lowerarm', 'thigh', 'calf', 'foot'] as const) {
+        if (armsOnly && part !== 'upperarm' && part !== 'lowerarm') continue
+        const { rotation } = b[`${part}_${side}`]
+        rotation.x += (to[part][0] - rotation.x) * k
+        rotation.z += (out * to[part][1] - rotation.z) * k
+      }
+    }
+    if (armsOnly) return
+    b.spine_01.rotation.x += (to.spine - b.spine_01.rotation.x) * k
+    b.head.rotation.x += (to.head - b.head.rotation.x) * k
   }
 
   /** Bend each leg so its foot stays flat on a turning pedal, and each arm to hold the bars. */
@@ -645,9 +745,4 @@ function bend(first: THREE.Vector3, second: THREE.Vector3, y: number, z: number,
   // Neither bone hangs quite straight at rest.
   const root = ahead({ y, z }) + way * corner(a, far, b) - ahead(first)
   return { root, joint: -way * (Math.PI - corner(a, b, far)) - ahead(second) + ahead(first) }
-}
-
-/** Lifted by `x`, then turned about the upright by `y`. */
-function turned(x: number, y: number): THREE.Quaternion {
-  return new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, 0, 'YXZ'))
 }
