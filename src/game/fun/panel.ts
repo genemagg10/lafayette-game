@@ -63,7 +63,7 @@ export class Panel {
   constructor() {
     this.button.type = 'button'
     this.button.id = 'fun-btn'
-    this.button.append(icon('star'), this.tally)
+    this.button.append(icon('star'), make('span', 'fun-name', 'Things to do'), this.tally)
     this.button.addEventListener('click', () => this.toggle())
     document.getElementById('menu-btn')?.before(this.button)
     this.sheet.hidden = true
@@ -79,9 +79,9 @@ export class Panel {
     })
   }
 
-  /** The button says what it is until it has been opened once, then keeps score. */
+  /** The button says what it is until it has been opened once, where there is room, then keeps score. */
   score(won: number, of: number, fresh: boolean): void {
-    const text = fresh ? 'Things to do' : `${won}/${of}`
+    const text = `${won}/${of}`
     if (this.tally.textContent !== text) this.tally.textContent = text
     this.button.classList.toggle('primary', fresh)
     this.button.classList.toggle('glass', !fresh)
