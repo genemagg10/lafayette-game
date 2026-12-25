@@ -288,9 +288,10 @@ export class Game {
     }
     this.hud.onTravel = (x, z, name) => this.travel(x, z, name)
     this.hud.onWeather = (id) => this.atmo?.setWeather(id)
-    this.hud.onSeason = () => {
-      if (!this.atmo || !this.world) return
-      const season = this.atmo.toggleSeason()
+    this.hud.onSeason = (pick) => {
+      if (!this.atmo || !this.world || pick === this.atmo.season) return
+      if (pick) this.atmo.season = pick
+      const season = pick ?? this.atmo.toggleSeason()
       this.world.setSeason(season)
       this.meadow?.setSeason(season)
       this.hud.setSeasonLabel(season)
@@ -1824,31 +1825,21 @@ export class Game {
     const pause = this.mode === 'pause'
     const w = Math.max(1, window.innerWidth)
     const h = Math.max(1, window.innerHeight)
-    const dist = pause ? 3.4 : 4.4
+    const dist = 4.4
     const metresPerPx = (2 * dist * Math.tan((this.camera.fov * Math.PI) / 360)) / h
     // On the way in, both stand full length on the space above the cards, side by side.
-    const floor = (document.getElementById('cast-kicker')?.getBoundingClientRect().top ?? h * 0.7) - 22
+    const floor = (document.getElementById('cast-kicker')?.getBoundingClientRect().top ?? h * 0.7) - 34
     const tall = Math.max(60, Math.min(floor - Math.max(18, h * 0.06), w * 0.92))
     const apart = Math.max(172, tall * 0.56)
-    const sheet = document.getElementById('cast')?.getBoundingClientRect()
     let shown = 0
     buttons.forEach((button) => {
       const id = (button.dataset.kid || 'milo') as KidId
       const kid = id === 'juniper' ? this.juniper : this.milo
-      let x = w / 2 + (id === 'juniper' ? apart / 2 : -apart / 2)
-      let y = floor
-      let scale = (tall * metresPerPx) / KID_HEIGHT
-      let show = true
-      if (pause) {
-        const rect = button.getBoundingClientRect()
-        x = rect.left + rect.width / 2
-        y = rect.top + rect.height * 0.32
-        scale = Math.max(0.35, (rect.height * 0.5 * metresPerPx) / 1.55)
-        // The head sits above the card. Hide it once it would cross a 12px inset under the sheet top.
-        const headTop = rect.top - rect.height * 0.22
-        const modelBottom = rect.top + rect.height * 0.62
-        show = !!sheet && rect.height > 24 && headTop >= sheet.top + 12 && modelBottom <= sheet.bottom - 8
-      }
+      const x = w / 2 + (id === 'juniper' ? apart / 2 : -apart / 2)
+      const y = floor
+      const scale = (tall * metresPerPx) / KID_HEIGHT
+      // The pause sheet has portraits of its own.
+      const show = !pause
       kid.stand(this.camera, (x / w) * 2 - 1, 1 - (y / h) * 2, dist, scale)
       kid.group.visible = show
       if (show) shown += 1

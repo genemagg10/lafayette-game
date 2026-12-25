@@ -1,7 +1,7 @@
 import type { Quality } from './pipeline.ts'
 import type { HallCredit } from './discover.ts'
 import { isPlaceholderText } from './stories.ts'
-import type { Road, StoryPerson, WaterFile, WeatherId } from './types.ts'
+import type { Road, Season, StoryPerson, WaterFile, WeatherId } from './types.ts'
 import type { Heightfield } from './height.ts'
 import type { KidId } from './kids.ts'
 import { ERAS, type EraId } from './eras.ts'
@@ -15,7 +15,7 @@ export class Hud {
   onTitle = () => {}
   onTravel = (_x: number, _z: number, _name?: string) => {}
   onWeather = (_id: WeatherId | 'auto') => {}
-  onSeason = () => {}
+  onSeason = (_season?: Season) => {}
   onHour = (_h: number) => {}
   onTravelKind = (_kind: string) => {}
   private coached = false
@@ -50,6 +50,9 @@ export class Hud {
   private stationAt = 0
   private toastUntil = 0
   private cardTimer = 0
+  private stampTimer = 0
+  private shownPrompt = ''
+  private shownSpeed = ''
   private hereX = 0
   private hereZ = 0
   private miniSpan = 220
@@ -77,8 +80,6 @@ export class Hud {
     document.getElementById('tab-hall')?.addEventListener('click', () => this.showJournal('hall'))
     document.querySelectorAll<HTMLButtonElement>('#cast [data-kid]').forEach((button) => {
       const id = (button.dataset.kid || 'milo') as KidId
-      const face = button.querySelector('canvas')
-      if (face instanceof HTMLCanvasElement) paintPortrait(face, id === 'juniper' ? 'juniper' : 'milo')
       button.addEventListener('click', () => this.onKid(id))
       button.addEventListener('pointerenter', (event) => {
         if (event.pointerType === 'touch') return
@@ -113,7 +114,9 @@ export class Hud {
     })
     document.getElementById('tour')?.addEventListener('click', () => this.onTour())
     document.getElementById('open-travel')?.addEventListener('click', () => this.toggleMap(true))
-    document.getElementById('season')?.addEventListener('click', () => this.onSeason())
+    document.querySelectorAll<HTMLButtonElement>('[data-season]').forEach((button) => {
+      button.addEventListener('click', () => this.onSeason(button.dataset.season as Season))
+    })
     document.querySelectorAll<HTMLButtonElement>('[data-quality]').forEach((button) => {
       button.addEventListener('click', () => this.onQuality((button.dataset.quality || 'high') as Quality))
     })
@@ -161,10 +164,7 @@ export class Hud {
         button.title = era.playable ? era.label : era.note
         if (!era.playable) {
           button.classList.add('locked')
-          const lock = document.createElement('span')
-          lock.className = 'lock'
-          lock.setAttribute('aria-hidden', 'true')
-          button.append(lock)
+          button.append(icon('lock'))
         }
         const label = document.createElement('span')
         label.textContent = era.short
@@ -211,12 +211,11 @@ export class Hud {
       const name = document.getElementById('place')?.textContent ?? ''
       if (/station/i.test(name)) this.noteStationTap()
     })
-    const cast = document.getElementById('cast')
-    cast?.addEventListener('scroll', () => {
-      const cue = document.getElementById('scroll-cue')
-      if (!cue || !cast) return
-      const remain = cast.scrollHeight - cast.scrollTop - cast.clientHeight
-      cue.hidden = remain < 28
+    // A tap on the town puts the menu and the ride picker away.
+    window.addEventListener('pointerdown', (event) => {
+      const on = event.target as Element | null
+      if (!on?.closest('#menu-sheet, #menu-btn')) this.toggleMenu(false)
+      if (!on?.closest('#wheel, #wheel-btn')) this.toggleWheel(false)
     })
     const mapc = document.getElementById('mapc') as HTMLCanvasElement | null
     mapc?.addEventListener('click', (event) => {
@@ -274,18 +273,22 @@ export class Hud {
     if (el && el.textContent !== text) el.textContent = text
   }
 
+  /** A street walked end to end, or a round share of the town. Shown on a street sign. */
   stamp(name: string): void {
     const el = document.getElementById('street-stamp')
     if (!el) return
+    const title = document.createElement('strong')
+    title.textContent = name
+    el.replaceChildren(title, name.endsWith('%') ? 'of Lafayette walked' : 'Whole street walked')
     el.hidden = false
-    el.textContent = name
     el.classList.remove('show')
     void el.offsetWidth
     el.classList.add('show')
-    window.setTimeout(() => {
+    window.clearTimeout(this.stampTimer)
+    this.stampTimer = window.setTimeout(() => {
       el.classList.remove('show')
       el.hidden = true
-    }, 950)
+    }, 2600)
   }
 
   loading(message: string | null): void {
@@ -342,13 +345,11 @@ export class Hud {
       cast.classList.toggle('is-pause', mode === 'pause')
       if (mode === 'pause') cast.scrollTop = 0
     }
-    const cue = document.getElementById('scroll-cue')
-    if (cue) cue.hidden = mode !== 'pause'
     if (go) {
       go.hidden = false
-      go.textContent = mode === 'pause' ? 'Back to the boulevard' : 'Start downtown'
+      go.textContent = mode === 'pause' ? 'Keep exploring' : 'Start exploring'
     }
-    if (kicker) kicker.textContent = mode === 'pause' ? 'Swap ramblers' : 'Pick a rambler'
+    if (kicker) kicker.textContent = mode === 'pause' ? 'Paused' : 'Who’s exploring today?'
   }
 
   hideCast(): void {
@@ -539,6 +540,7 @@ export class Hud {
     button.hidden = !label
     if (!label || button.textContent === label) return
     button.textContent = label
+    button.classList.toggle('long', label.length > 6)
     button.classList.remove('spring')
     void button.offsetWidth
     button.classList.add('spring')
@@ -559,6 +561,7 @@ export class Hud {
     const sheet = document.getElementById('menu-sheet')
     if (!sheet) return
     sheet.hidden = force == null ? !sheet.hidden : !force
+    document.getElementById('menu-btn')?.setAttribute('aria-expanded', String(!sheet.hidden))
   }
 
   toggleWheel(force?: boolean): void {
@@ -597,14 +600,14 @@ export class Hud {
     const button = document.getElementById('photo-btn') as HTMLButtonElement | null
     if (!button) return
     button.hidden = label == null
-    if (label) button.textContent = label
+    if (label) relabel(button, label)
   }
 
   setTour(on: boolean): void {
     const el = document.getElementById('tour')
     if (!el) return
     el.classList.toggle('on', on)
-    el.textContent = on ? 'Tour on' : 'Tour'
+    relabel(el, on ? 'End the tour' : 'Tour')
   }
 
   private setTravelList(marks: { name: string; x: number; z: number }[]): void {
@@ -614,10 +617,7 @@ export class Hud {
     if (marks.length === 0) {
       const empty = document.createElement('li')
       empty.className = 'travel-empty'
-      const compass = document.createElement('span')
-      compass.className = 'compass'
-      compass.setAttribute('aria-hidden', 'true')
-      empty.append(compass, document.createTextNode('Find a place on the boulevard to unlock Travel'))
+      empty.textContent = 'Places you find show up here, and you can jump back to any of them.'
       list.append(empty)
       return
     }
@@ -625,7 +625,8 @@ export class Hud {
       const li = document.createElement('li')
       const button = document.createElement('button')
       button.type = 'button'
-      button.textContent = mark.name
+      button.className = 'btn wide row'
+      button.append(icon('map-pin'), mark.name)
       button.addEventListener('click', () => this.onTravel(mark.x, mark.z, mark.name))
       li.append(button)
       list.append(li)
@@ -853,7 +854,9 @@ export class Hud {
 
   setMuteLabel(muted: boolean): void {
     const el = document.getElementById('mute')
-    if (el) el.textContent = muted ? 'Muted' : 'Sound'
+    if (!el) return
+    relabel(el, muted ? 'Sound off' : 'Sound on')
+    el.querySelector('use')?.setAttribute('href', muted ? '#i-volume-x' : '#i-volume-2')
   }
 
   setQualityLabel(quality: Quality): void {
@@ -863,9 +866,9 @@ export class Hud {
   }
 
   setSeasonLabel(season: 'summer' | 'winter' | 'spring'): void {
-    const el = document.getElementById('season')
-    const next = season === 'summer' ? 'Winter hills' : season === 'winter' ? 'Spring hills' : 'Summer hills'
-    if (el) el.textContent = next
+    document.querySelectorAll<HTMLButtonElement>('[data-season]').forEach((button) => {
+      button.classList.toggle('on', button.dataset.season === season)
+    })
   }
 
   update(state: {
@@ -899,13 +902,13 @@ export class Hud {
     set('weather', state.weather)
     const parts = state.place.split(' · ')
     set('place', parts[0] || state.place)
-    set('era-pill', parts[1] || 'Today')
+    set('era-pill', parts[1] || '')
     set('found', state.found)
-    set('prompt', state.prompt)
+    this.setPrompt(state.prompt)
     set('hint', state.hint)
-    set('speed', state.speed)
+    this.setSpeed(state.speed)
     if (this.dev) set('fps', state.fps)
-    set('gems', state.gems)
+    this.setGems(state.gems)
     set('distance', state.distance)
     const activity = document.getElementById('activity')
     if (activity) {
@@ -918,6 +921,60 @@ export class Hud {
     this.route = state.route
     this.drawMini(state.x, state.z, state.heading)
     if (this.mapOpen) this.paintMap()
+  }
+
+  /** "Press E to…" shows the E as a key. */
+  private setPrompt(text: string): void {
+    if (text === this.shownPrompt) return
+    this.shownPrompt = text
+    const el = document.getElementById('prompt')
+    if (!el) return
+    const press = /^Press (\w)\b[ .]*(?:to )?(.*)$/.exec(text)
+    if (!press) {
+      el.textContent = text
+      return
+    }
+    const key = document.createElement('span')
+    key.className = 'key'
+    key.textContent = press[1]
+    el.replaceChildren(key, press[2].charAt(0).toUpperCase() + press[2].slice(1))
+  }
+
+  /** "32 km/h · 12 m up" shows the number large and the rest small. */
+  private setSpeed(text: string): void {
+    if (text === this.shownSpeed) return
+    this.shownSpeed = text
+    const el = document.getElementById('speed')
+    if (!el) return
+    el.hidden = text.length === 0
+    const [, number, unit, rest] = /^(\d+) ([^·]+?)(?: · (.*))?$/.exec(text) ?? []
+    if (!number) {
+      el.textContent = text
+      return
+    }
+    const big = document.createElement('strong')
+    big.textContent = number
+    const small = document.createElement('span')
+    small.textContent = unit
+    el.replaceChildren(big, small)
+    if (rest) {
+      const up = document.createElement('em')
+      up.textContent = rest
+      el.append(up)
+    }
+  }
+
+  private setGems(text: string): void {
+    const el = document.getElementById('gems')
+    const label = el?.querySelector('.t')
+    const count = text.replace(/ gems?$/, '')
+    if (!el || !label || label.textContent === count) return
+    const first = label.textContent === '0'
+    label.textContent = count
+    if (first) return
+    el.classList.remove('spring')
+    void el.offsetWidth
+    el.classList.add('spring')
   }
 
   /** Keep the you-are-here pulse moving while the sheet is open and the walk is paused. */
@@ -1322,6 +1379,12 @@ export class Hud {
   }
 }
 
+/** Change the words on a button and leave its icon alone. */
+function relabel(button: HTMLElement, text: string): void {
+  const words = button.querySelector('.t') ?? button
+  if (words.textContent !== text) words.textContent = text
+}
+
 let softToastShown = false
 let quailFrame = 0
 
@@ -1334,48 +1397,6 @@ function segHit(px: number, py: number, ax: number, ay: number, bx: number, by: 
   const x = ax + dx * t
   const y = ay + dy * t
   return { d: Math.hypot(px - x, py - y), x, y }
-}
-
-function paintPortrait(canvas: HTMLCanvasElement, who: 'milo' | 'juniper'): void {
-  const g = canvas.getContext('2d')
-  if (!g) return
-  const w = canvas.width
-  const h = canvas.height
-  g.fillStyle = '#efe6d4'
-  g.fillRect(0, 0, w, h)
-  g.fillStyle = '#d7cbb8'
-  g.fillRect(0, h - 16, w, 16)
-  const skin = who === 'milo' ? '#f0c2a0' : '#c68658'
-  const hair = who === 'milo' ? '#3a2418' : '#1a1216'
-  const shirt = who === 'milo' ? '#e25b2a' : '#178a86'
-  const shorts = who === 'milo' ? '#243656' : '#f0c43a'
-  const cx = w / 2
-  g.fillStyle = skin
-  g.fillRect(cx - 14, 78, 10, 16)
-  g.fillRect(cx + 4, 78, 10, 16)
-  g.fillStyle = shorts
-  g.fillRect(cx - 16, 60, 32, 22)
-  g.fillStyle = shirt
-  g.fillRect(cx - 18, 36, 36, 28)
-  g.fillStyle = skin
-  g.beginPath()
-  g.arc(cx, 24, 14, 0, Math.PI * 2)
-  g.fill()
-  g.fillStyle = hair
-  g.beginPath()
-  g.arc(cx, 20, 14, Math.PI * 1.05, Math.PI * 1.95)
-  g.fill()
-  if (who === 'milo') {
-    g.fillStyle = '#c4343c'
-    g.fillRect(cx - 16, 6, 32, 6)
-    g.fillRect(cx - 8, 0, 16, 8)
-  } else {
-    g.fillStyle = hair
-    g.fillRect(cx + 6, 18, 8, 20)
-  }
-  g.fillStyle = '#1c2430'
-  g.fillRect(cx - 7, 22, 3, 3)
-  g.fillRect(cx + 4, 22, 3, 3)
 }
 
 function paintQuail(canvas: HTMLCanvasElement): void {
