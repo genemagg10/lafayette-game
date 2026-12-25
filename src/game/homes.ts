@@ -1,16 +1,17 @@
 import { BoxGeometry, BufferAttribute, BufferGeometry, Color, Group, Matrix4, Mesh, PlaneGeometry, type Material } from 'three'
 import { clusterCanopy } from './downtown.ts'
 import { F_BUILDING, type Heightfield } from './height.ts'
-import { BACK, Cover, FRONT, LEFT, RIGHT, Skin, Style, Tag, facesOf, off, openingsOf, pick, place, readHome, roofAt, solidsOf, topAt, type Face, type Home as Plan, type HomeRow, type Opening } from './homeplan.ts'
+import { Cover, Skin, Style, openingsOf, pick, readHome, type Home as Plan, type HomeRow, type Opening } from './homeplan.ts'
 import { Instances } from './instances.ts'
 import { concreteMaterial, fenceMaterial, glassMaterial, houseRoofMaterial, houseWallMaterial, paintMaterial, solidCanopyMaterial } from './materials.ts'
+import { BACK, FRONT, LEFT, RIGHT, Tag, facesOf, off, place, roofAt, solidsOf, topAt, type Face } from './massing.ts'
 import { hash01 } from './math.ts'
 import type { Work } from './slices.ts'
 import { cut, shell, type Plane, type Poly } from './solid.ts'
 
 /**
  * The houses of Lafayette, on their measured roofs. `homeplan.ts` turns each row of homes.json
- * into solids whose walls stop where the roof is; this file draws them, and lays out what stands
+ * into a house whose walls stop where the roof is; this file draws them, and lays out what stands
  * around a house: doors and trim, porch posts, decks, a driveway, fences and planting.
  *
  * Walls, roofs and glass for the whole town stay in the scene, so the hills are lived-in at any

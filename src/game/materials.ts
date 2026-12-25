@@ -513,10 +513,10 @@ export function lawnMaterial(): MeshStandardNodeMaterial {
 export function facadeMaterial(roughness = 0.9, map: SurfaceName = 'plaster', scale = 1): MeshStandardNodeMaterial {
   const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness, metalness: 0, vertexColors: true })
   const at = uv().mul(scale)
-  const streak = noiseAt(vec2(uv().x.mul(0.9), uv().y.mul(0.06))).g
+  const streak = noiseAt(vec2(uv().x.mul(0.21), uv().y.mul(0.06))).g
   // Small repeats, such as bricks, shimmer in bands once a course is finer than a pixel.
   const fine = scale > 1.5 ? smoothstep(16, 55, positionView.length()).oneMinus() : 1
-  material.colorNode = grain(map, at, fine).mul(streak.mul(0.2).add(0.9)) as never
+  material.colorNode = grain(map, at, fine).mul(streak.mul(0.12).add(0.94)) as never
   return material
 }
 

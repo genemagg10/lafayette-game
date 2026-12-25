@@ -1,4 +1,4 @@
-import { clocktower, fiestaTower, garrett, pillar } from './boulevard.ts'
+import { clocktower, fiestaTower, garrett, pillar, safeway } from './boulevard.ts'
 import { communityHall, library, townHall } from './civic.ts'
 import { plazaPark, plazaRow } from './plaza.ts'
 import type { Site } from './site.ts'
@@ -27,6 +27,7 @@ const KNOWN: Landmark[] = [
   { x: 286.5, z: -365, accent: clocktower },
   { x: 438.1, z: -406.9, accent: fiestaTower },
   { x: 675.5, z: -424.3, accent: pillar },
+  { x: 486.2, z: -537.7, accent: safeway },
 ]
 
 /** Places the map has no outline for. Each belongs to the tile its middle falls in. */

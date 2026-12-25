@@ -7,7 +7,7 @@ import { Blockers, MeshBuilder, appendRibbon, drapePath, pointInPoly, tint } fro
 import { Heightfield, F_BUILDING, F_PARK, F_PARKING, F_ROAD, F_URBAN, F_WATER } from './height.ts'
 import { badgeTexture, facadeMaterial, foliageMaterial, glassMaterial, waterMaterial, pavingMaterial, hillDry, hillMaterial, makeSignTexture, pillTexture, poiAccent, streetNameTexture, townLeafMaterial, trunkMaterial, type Textures } from './materials.ts'
 import { dressTown } from './dress.ts'
-import { dressFacade, type Front } from './facades.ts'
+import { dressFacade, runsOf, type Front } from './facades.ts'
 import { SignBoard } from './signs.ts'
 import { TerrainChunks } from './terrain.ts'
 import { addClassroomRows, dressDistricts, footprintSize, schoolDress } from './districts.ts'
@@ -17,7 +17,8 @@ import { forwardFromHeading, hash01, headingFromForward, wrapAngle } from './mat
 import { Homes, type HomeRow } from './homes.ts'
 import { parseOsmColor, town } from './palette.ts'
 import { assignPhase, clusterCanopy, coreBoulevard, crownLift, greyIntersection, inDowntown, medianShrub, plantBoulevard, plantBushes, treeTrunk, type BlvdTree, type Bush, crownDetail } from './downtown.ts'
-import { TENANTS, hipRoof, lookFor, skirtRoof, type Look } from './blocks.ts'
+import { TENANTS, lookFor, type Look } from './blocks.ts'
+import { Shops, coverOf, raiseShop, type ShopRow } from './shops.ts'
 import { SKINS, makeSkins, type SkinName } from './kit.ts'
 import { landmarkAt, looseLandmarks, openView } from './landmarks.ts'
 import { Lettering, neonMaterial, paverMaterial, seamMaterial, shingleMaterial, sidingMaterial, stoneMaterial, tileMaterial } from './skins.ts'
@@ -148,6 +149,8 @@ export class World {
   /** Tiles whose driveways are in `drivePolys`. */
   private readonly driven = new Set<string>()
   private readonly homes: Homes
+  /** Downtown, as measured. */
+  private readonly blocks: Shops
   /** Metres around the camera where houses have their doors, trim and planting. */
   private yardReach = 220
   /** Share of garden trees that get planted. */
@@ -185,7 +188,7 @@ export class World {
   /** The tile under construction. */
   private site: { key: string; work: Work } | null = null
 
-  constructor(scene: THREE.Scene, meta: Meta, height: Heightfield, roads: Road[], tileset: TileSet, homes: HomeRow[], textures: Textures, baseUrl: string) {
+  constructor(scene: THREE.Scene, meta: Meta, height: Heightfield, roads: Road[], tileset: TileSet, homes: HomeRow[], shops: ShopRow[], textures: Textures, baseUrl: string) {
     this.meta = meta
     this.height = height
     this.roads = roads
@@ -261,6 +264,7 @@ export class World {
     this.trunkMat = trunkMaterial()
     this.canopyMat = townLeafMaterial()
     this.reedMat = foliageMaterial(0x6a8f45, 0.9, 0.85)
+    this.blocks = new Shops(shops)
     this.homes = new Homes(homes, height, (x, z, max) => this.nearestRoad(x, z, max), this.finished)
 
   }
@@ -1653,22 +1657,29 @@ export class World {
         yield
         continue
       }
-      const look = lookFor(sx, sz, (sx * 10 + sz) | 0)
+      const measured = later ? undefined : this.blocks.find(sx, sz)
+      const look = lookFor(sx, sz, (sx * 10 + sz) | 0, measured && coverOf(measured))
       const dress = schoolDress(name, sx, sz, footprintSize(poly), height)
       if (dress?.rows) {
         addClassroomRows(paper, later ? bartRoofs : roofs, poly, (x, z) => this.height.sample(x, z))
         this.blockers.add(key, poly, this.roofOf(poly, dress.height), null)
         continue
       }
-      // Mt Diablo Blvd is mostly one- and two-story retail. A baked height near
-      // 11 m is the apartments default, and that is the only downtown block that
-      // keeps a third story. Everything else stays low even if the extract guessed tall.
-      const boulevard = look != null && !later
-      let builtHeight = look ? 6.4 : height
-      if (boulevard) builtHeight = [4.4, 6.9, 9.4][(look.stories ?? (height >= 10.2 ? 3 : height >= 7.15 ? 2 : 1)) - 1]
-      else if (later) builtHeight = Math.min(16, Math.max(builtHeight, height))
+      if (look && measured && !dress) {
+        const { fronts: lay, top } = raiseShop(site, measured, look, facing, (poly[0] * 10 + poly[1] * 3) | 0, (x, z) => this.nearestRoad(x, z, 40))
+        for (const front of lay) {
+          fronts.push(front)
+          this.apron(pavers, front)
+        }
+        landmark?.accent?.(site, top)
+        yield
+        continue
+      }
+      // The scan has every downtown building there was in 2018. Anything since is one storey until it is measured.
+      let builtHeight = look ? 4.6 : height
+      if (later) builtHeight = Math.min(16, Math.max(builtHeight, height))
       let wallPaint = look ? look.wall : wallHex
-      let roofPaint = look ? look.roof : roofHex
+      let roofPaint = look ? 0xaaa59b : roofHex
       if (dress) {
         builtHeight = dress.height
         wallPaint = dress.wall
@@ -1683,28 +1694,14 @@ export class World {
       let maxY = -Infinity
       for (let i = 0; i < n; i++) maxY = Math.max(maxY, ground(poly[i * 2], poly[i * 2 + 1]))
       const yTop = maxY + builtHeight + (rich ? 0.42 : 0)
-      // The station block is a plain one: it only stands after 1973, and its trim is shared with the street.
-      const dressed = boulevard && !dress ? look : null
-      const hipped = dressed?.top === 'hip' && hipRoof(site, poly, yTop, dressed)
-      const skirted = !hipped && dressed != null && dressed.top !== 'flat'
-      if (skirted) skirtRoof(site, poly, yTop, dressed)
-      this.extrude(poly, builtHeight, kind, target, later ? bartRoofs : roofs, rich, dressed ? 'none' : look ? '' : roofShape, wallPaint, dressed ? 0xaaa59b : roofPaint, look)
-      if (dressed && !hipped) this.roofPlant(roofs, poly, yTop)
+      this.extrude(poly, builtHeight, kind, target, later ? bartRoofs : roofs, rich, look ? '' : roofShape, wallPaint, roofPaint, look)
       const style = {
         wall: wallPaint ?? 0xe6dccb,
         base: look?.base ?? 0xc5beb4,
-        awning: look?.cloth ?? (shop || boulevard ? 0x7a4a36 : 0),
+        awning: look?.cloth ?? (shop ? 0x7a4a36 : 0),
         salt: ((poly[0] * 10 + poly[1] * 3) | 0),
-        trim: dressed?.trim,
-        stripe: dressed?.stripe,
-        flowers: dressed?.flowers,
-        eaves: hipped || skirted,
       }
-      const lay = dressFacade(facing, poly, yTop, style, ground, (x, z) => this.nearestRoad(x, z, 40))
-      for (const front of lay) {
-        fronts.push(front)
-        if (boulevard) this.apron(pavers, front)
-      }
+      fronts.push(...dressFacade(facing, runsOf(poly, yTop), style, ground, (x, z) => this.nearestRoad(x, z, 40)))
       landmark?.accent?.(site, yTop)
       yield
     }
@@ -2721,9 +2718,7 @@ export class World {
       if (pts.length < 3) continue
       roofs.tri(pts[0].x, y1, pts[0].z, pts[1].x, y1, pts[1].z, pts[2].x, y1, pts[2].z, roofColor)
     }
-    if (roofShape === 'none') {
-      // Something else has roofed it.
-    } else if (roofShape && roofShape !== 'flat') this.raiseRoof(roofs, poly, y1, cx, cz, roofShape, roofColor)
+    if (roofShape && roofShape !== 'flat') this.raiseRoof(roofs, poly, y1, cx, cz, roofShape, roofColor)
     else this.dressRoof(roofs, poly, y1, cx, cz, roofColor, salt)
     let u = 0
     for (let i = 0; i < n; i++) {
@@ -2824,24 +2819,6 @@ export class World {
       const hx = cx + (hash01(salt) - 0.5) * Math.min(5.5, span * 0.18)
       const hz = cz + (hash01(salt + 4) - 0.5) * Math.min(5.5, span * 0.18)
       this.roofBox(roofs, hx, y1 + 0.5, hz, 1.55, 0.4, 1.1, color.clone().multiplyScalar(0.7))
-    }
-  }
-
-  /** Air handlers and a hatch, standing on a flat shop roof. */
-  private roofPlant(roofs: MeshBuilder, poly: number[], y: number): void {
-    const n = poly.length / 2
-    const salt = (poly[0] * 7 + poly[1]) | 0
-    const color = new THREE.Color(0x9b9c99)
-    const xs = poly.filter((_, i) => i % 2 === 0)
-    const zs = poly.filter((_, i) => i % 2 === 1)
-    const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]
-    const count = Math.min(7, Math.floor(((x1 - x0) * (z1 - z0)) / 170))
-    for (let i = 0; i < count; i++) {
-      const x = x0 + (x1 - x0) * (0.2 + hash01(salt + i * 7) * 0.6)
-      const z = z0 + (z1 - z0) * (0.2 + hash01(salt + i * 13) * 0.6)
-      const inside = [[-2, -2], [2, -2], [2, 2], [-2, 2]].every(([dx, dz]) => pointInPoly(x + dx, z + dz, poly))
-      if (n < 3 || !inside) continue
-      this.roofBox(roofs, x, y - 0.42, z, 1.6 + hash01(salt + i) * 1.2, 1 + hash01(salt + i * 3) * 0.5, 1.4, color)
     }
   }
 

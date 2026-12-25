@@ -255,3 +255,15 @@ export function pillar(site: Site): void {
   f.box('brick', 0, w, top - 0.62, top - 0.3, 0.12, 0.2, hex(0xf0eadd), 'b')
   write(site, f, w - 9, w - 3.6, 4.5, 5.5, 0.15, words('PILLAR', { ink: '#23211f', size: 0.95 }), 0.4)
 }
+
+/** Safeway, 3540 Mt. Diablo Boulevard: a tiled entrance tower on the long arcade, seen across its car park. */
+export function safeway(site: Site): void {
+  const { f, w } = frontage(site, 467.4, -516.5, 477.7, -518.3)
+  const cream = hex(0xefe5cd)
+  const red = '#c8242b'
+  // Corner piers and a deep opening: the way in.
+  for (const [a, b] of [[0, 1.5], [w - 1.5, w]]) f.box('stucco', a, b, 0, 5.1, 0, 0.45, cream, 'b')
+  f.box('trim', -0.1, w + 0.1, 5.1, 5.4, 0, 0.55, hex(0xf6efdd), 'b')
+  f.box('trim', -0.1, w + 0.1, 8.35, 8.55, 0, 0.2, hex(0xf6efdd), 'b')
+  write(site, f, 0.7, w - 0.7, 5.95, 7.85, 0.12, words('SAFEWAY', { ink: red, size: 0.86 }), 0.9, 60)
+}

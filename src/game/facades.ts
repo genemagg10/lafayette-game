@@ -30,8 +30,10 @@ export interface FacadeStyle {
   stripe?: number
   /** Boxes of red flowers under the upstairs windows. */
   flowers?: boolean
-  /** The roof leans out over the top of the walls, so they need no cornice. */
-  eaves?: boolean
+  /** Window frames. Left out, the town's usual ones. */
+  sash?: number
+  /** Directions that count as the street, for a store that looks onto its own car park. */
+  faces?: [number, number][]
 }
 
 /** Rooms behind the glass are this wide and tall. The glass shader reads the same numbers. */
@@ -111,15 +113,31 @@ class Wall {
   }
 }
 
-/** Twice the signed area. Tells which way round a footprint was drawn. */
-function winding(poly: number[]): number {
-  let area = 0
+/** A stretch of outside wall to dress, left to right as you face it from outside. */
+export interface Run {
+  x1: number
+  z1: number
+  x2: number
+  z2: number
+  top: number
+  /** Where the wall starts, when that is a lower roof and not the street. */
+  foot?: number
+  /** The roof leans out over the top of the wall, so it needs no cornice. */
+  eaves?: boolean
+}
+
+/** Every wall of a plain building, all the same height. */
+export function runsOf(poly: number[], top: number): Run[] {
   const n = poly.length / 2
+  let area = 0
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n
     area += poly[i * 2] * poly[j * 2 + 1] - poly[j * 2] * poly[i * 2 + 1]
   }
-  return area
+  return Array.from({ length: n }, (_, i) => {
+    const [a, b] = area > 0 ? [(i + 1) % n, i] : [i, (i + 1) % n]
+    return { x1: poly[a * 2], z1: poly[a * 2 + 1], x2: poly[b * 2], z2: poly[b * 2 + 1], top }
+  })
 }
 
 /**
@@ -129,31 +147,22 @@ function winding(poly: number[]): number {
  */
 export function dressFacade(
   skins: Pick<Skins, 'trim' | 'glass' | 'cloth'>,
-  poly: number[],
-  yTop: number,
+  runs: Run[],
   style: FacadeStyle,
   ground: (x: number, z: number) => number,
   road: (x: number, z: number) => { x: number; z: number } | null,
 ): Front[] {
   const { trim, glass, cloth } = skins
-  const n = poly.length / 2
-  const flip = winding(poly) > 0 ? 1 : -1
   const fronts: Front[] = []
   const wallColor = new THREE.Color(style.wall)
   const baseColor = new THREE.Color(style.base).multiplyScalar(0.92)
-  const frame = new THREE.Color(FRAMES[Math.floor(hash01(style.salt + 21) * FRAMES.length) % FRAMES.length])
+  const frame = new THREE.Color(style.sash ?? FRAMES[Math.floor(hash01(style.salt + 21) * FRAMES.length) % FRAMES.length])
   const trimColor = style.trim == null ? wallColor.clone().lerp(new THREE.Color(0xf3eee2), 0.55) : new THREE.Color(style.trim)
   const awningColor = new THREE.Color(style.awning)
   const stripe = style.stripe == null ? null : new THREE.Color(style.stripe)
-  for (let i = 0; i < n; i++) {
-    let x1 = poly[i * 2]
-    let z1 = poly[i * 2 + 1]
-    let x2 = poly[((i + 1) % n) * 2]
-    let z2 = poly[((i + 1) % n) * 2 + 1]
-    // Seen from outside, every wall runs left to right.
-    if (flip > 0) [x1, z1, x2, z2] = [x2, z2, x1, z1]
+  runs.forEach(({ x1, z1, x2, z2, top: yTop, foot, eaves }, i) => {
     const len = Math.hypot(x2 - x1, z2 - z1)
-    if (len < 1.6) continue
+    if (len < 1.6) return
     const ux = (x2 - x1) / len
     const uz = (z2 - z1) / len
     const nx = -uz
@@ -162,26 +171,31 @@ export function dressFacade(
     const mz = (z1 + z2) / 2
     const near = len > 3.4 ? road(mx + nx * 2, mz + nz * 2) : null
     const toRoad = near ? (near.x - mx) * nx + (near.z - mz) * nz : -1
-    const street = near != null && toRoad > 0 && toRoad < 30 && toRoad > Math.hypot(near.x - mx, near.z - mz) * 0.72
-    const floor = Math.max(ground(x1, z1), ground(x2, z2), ground(mx, mz)) - 0.02
+    const faces = style.faces?.some(([fx, fz]) => fx * nx + fz * nz > 0.8) ?? false
+    const street = faces || (near != null && toRoad > 0 && toRoad < 30 && toRoad > Math.hypot(near.x - mx, near.z - mz) * 0.72)
+    const floor = foot ?? Math.max(ground(x1, z1), ground(x2, z2), ground(mx, mz)) - 0.02
     const rise = yTop - floor
-    if (rise < 2.4) continue
-    const wall = new Wall(trim, glass, x1, z1, ux, uz, nx, nz)
-    const salt = style.salt + i * 37
-    const shop = street && style.awning !== 0
     // Cap and cornice run right round the roof line.
-    if (!style.eaves) {
-      wall.box(-0.12, len + 0.12, yTop - 0.16, yTop + 0.06, 0.2, trimColor)
-      if (street) wall.box(-0.06, len + 0.06, yTop - 0.52, yTop - 0.4, 0.1, trimColor)
+    if (!eaves) {
+      wallAt(x1, z1).box(-0.12, len + 0.12, yTop - 0.16, yTop + 0.06, 0.2, trimColor)
+      if (street && rise > 1.5) wallAt(x1, z1).box(-0.06, len + 0.06, yTop - 0.52, yTop - 0.4, 0.1, trimColor)
     }
+    if (rise < 2.4) return
+    const wall = wallAt(x1, z1)
+    const salt = style.salt + i * 37
+    const shop = street && style.awning !== 0 && foot == null
     let upFrom = floor
     if (shop) {
       shopfront(wall, cloth, len, floor, rise, salt, baseColor, frame, trimColor, awningColor, stripe)
       upFrom = floor + 3.55
-      fronts.push({ x1, z1, x2, z2, nx, nz, base: floor, signY: floor + SIGN_AT, taken: [], up: yTop - floor > 5 })
+      fronts.push({ x1, z1, x2, z2, nx, nz, base: floor, signY: floor + Math.min(SIGN_AT, rise - 0.37), taken: [], up: yTop - floor > 5 })
     }
-    windows(wall, len, upFrom, style.eaves ? yTop - 0.4 : yTop, salt, street, shop, frame, trimColor, street && style.flowers ? cloth : null)
-  }
+    windows(wall, len, upFrom, eaves ? yTop - 0.4 : yTop, salt, street, shop, frame, trimColor, street && style.flowers ? cloth : null)
+
+    function wallAt(x: number, z: number): Wall {
+      return new Wall(trim, glass, x, z, ux, uz, nx, nz)
+    }
+  })
   return fronts
 }
 
