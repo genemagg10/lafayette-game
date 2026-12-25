@@ -7,49 +7,22 @@ import { GroundPatches } from './shade.ts'
 import { lightAt } from './posts.ts'
 import { clamp, damp, hash01, headingFromForward, lerp, wrapAngle } from './math.ts'
 import { loadPerson, Person, type Look } from './people.ts'
+import { bends, type Bend } from './roads.ts'
 
-/** `lanes` has the middle of the left and the right lane onward, then back, in metres right of the way each goes. */
-interface Pt { x: number; z: number; lanes?: number[] }
 /** `one` when traffic runs one way, which is onward. */
-interface Route { pts: Pt[]; cum: number[]; len: number; name: string; width: number; speed: number; walk: boolean; one: boolean }
+interface Route { pts: Bend[]; cum: number[]; len: number; name: string; width: number; speed: number; walk: boolean; one: boolean }
 interface Stop { route: Route; d: number; x: number; z: number }
 
 const CELL = 90
 /** What a parked or driven car weighs beside the player's. */
 const CAR_MASS = 1.6
 
-/** The line of a road: its bends, and where its lanes are known, a point every 10 m. */
-function points(road: Road): Pt[] {
-  const bends: Pt[] = []
-  for (let i = 0; i < road.p.length; i += 3) bends.push({ x: road.p[i], z: road.p[i + 1] })
-  const { lanes } = road
-  if (!lanes) return bends
-  const cum = [0]
-  for (let i = 1; i < bends.length; i++) cum.push(cum[i - 1] + Math.hypot(bends[i].x - bends[i - 1].x, bends[i].z - bends[i - 1].z))
-  const len = cum[cum.length - 1]
-  const kinds = road.o ? 2 : 4
-  const n = lanes.length / kinds
-  const at = cum.slice()
-  for (let d = 10; d < len; d += 10) at.push(d)
-  at.sort((a, b) => a - b)
-  let k = 1
-  return at.filter((d, i) => i === 0 || d - at[i - 1] > 0.05).map((d) => {
-    while (k < cum.length - 1 && cum[k] < d) k++
-    const t = (d - cum[k - 1]) / (cum[k] - cum[k - 1] || 1)
-    const i = Math.max(0, Math.min(n - 2, Math.floor(d / 10)))
-    const from = i * 10
-    const u = clamp((d - from) / ((i === n - 2 ? len : from + 10) - from || 1), 0, 1)
-    const here = Array.from({ length: kinds }, (_, kind) => lerp(lanes[kind * n + i], lanes[kind * n + i + 1], u))
-    return { x: lerp(bends[k - 1].x, bends[k].x, t), z: lerp(bends[k - 1].z, bends[k].z, t), lanes: here }
-  })
-}
-
 /** The same line the other way round. */
-function turned(pts: Pt[]): Pt[] {
+function turned(pts: Bend[]): Bend[] {
   return pts.map(({ x, z, lanes }) => ({ x, z, lanes: lanes && [...lanes.slice(2), ...lanes.slice(0, 2)] })).reverse()
 }
 
-function measure(pts: Pt[], road: Road): Route | null {
+function measure(pts: Bend[], road: Road): Route | null {
   if (pts.length < 2) return null
   const cum = [0]
   for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z))
@@ -61,23 +34,23 @@ function measure(pts: Pt[], road: Road): Route | null {
 
 /** Join pieces of the same street end to end, so a car does not reach the end of its road at every corner. */
 function chain(roads: Road[]): Route[] {
-  const groups = new Map<string, { road: Road; pts: Pt[] }[]>()
+  const groups = new Map<string, { road: Road; pts: Bend[] }[]>()
   const routes: Route[] = []
   for (const road of roads) {
     if (!road.n) {
-      const solo = measure(points(road), road)
+      const solo = measure(bends(road), road)
       if (solo) routes.push(solo)
       continue
     }
     // The halves of a divided street stay apart from each other, and from where it runs both ways.
     const key = `${road.n}|${road.o ?? 0}`
     const list = groups.get(key) ?? []
-    list.push({ road, pts: points(road) })
+    list.push({ road, pts: bends(road) })
     groups.set(key, list)
   }
-  const touch = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.z - b.z) < 1.5
+  const touch = (a: Bend, b: Bend) => Math.hypot(a.x - b.x, a.z - b.z) < 1.5
   // Two carriageways meet at their ends. Only join pieces that carry straight on.
-  const onward = (a: Pt, b: Pt, c: Pt, d: Pt) => {
+  const onward = (a: Bend, b: Bend, c: Bend, d: Bend) => {
     const ux = b.x - a.x
     const uz = b.z - a.z
     const vx = d.x - c.x
