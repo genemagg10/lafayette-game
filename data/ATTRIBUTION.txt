@@ -22,7 +22,14 @@ The hills and the bay beyond the map (public/assets/land/far.*):
 - Shape: Terrain Tiles on AWS (Mapzen/Tilezen), made here from USGS 3DEP and SRTM elevation, public domain. https://registry.opendata.aws/terrain-tiles/
 - Color: USDA NAIP aerial photography from six 2021 USGS US Topo maps, public domain, and
   contains modified Copernicus Sentinel data 2022 and 2024. https://registry.opendata.aws/sentinel-2-l2a-cogs/
-Google Maps, Earth, and Street View are not used.
+The map in the game (public/assets/map, atlas.json, addresses.json), beyond the files above:
+- Shops, schools and parks: Overture Maps Foundation places, overturemaps.org, release 2026-12-16.0, checked and
+  picked by hand. CDLA Permissive 2.0 (https://cdla.dev/permissive-2-0/), and Apache License 2.0 for the records
+  that come from Foursquare. Copyright 2024 Foursquare Labs, Inc. All rights reserved.
+- Outlines of parks, fields and school grounds: Overture Maps Foundation land use, from OpenStreetMap (ODbL).
+- House numbers: Contra Costa County addresses by way of OpenAddresses and Overture Maps, public domain.
+- Icons: Lucide (https://lucide.dev), ISC License. Copyright (c) Lucide Icons and Contributors.
+Google Maps, Earth, and Street View are not used, and neither is Apple Maps.
 CC0 textures, props, HDRI, and Kenney cars: public/assets/cc0/ATTRIBUTION.txt.
 
 Placeholder splat, not a Lafayette capture: "Lion" by Renaud (https://superspl.at/user?id=rohls),
