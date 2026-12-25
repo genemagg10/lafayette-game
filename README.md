@@ -34,7 +34,7 @@ Open [http://127.0.0.1:4731/](http://127.0.0.1:4731/). The baked map is already 
 | Esc | Pause, swap between Milo and Juniper, and wind the town clock |
 | P | Hide the HUD |
 
-Play asks who is exploring today. Milo is nine, in a straw hat, a striped T-shirt and a red cape, and he bounces when he runs. Juniper is eleven, in a teal jacket and a sky-blue scarf with a school bag on her back, and she is lighter on her feet. Hover either of them and they wave. The choice stays in this browser, and Esc opens it again from the boulevard.
+Play asks who is exploring today. Milo is nine, in a straw hat, a striped T-shirt and a red cape, and he bounces when he runs. Juniper is eleven, in a teal jacket and a sky-blue scarf with a school bag on her back, and she is lighter on her feet. Hover either of them and they wave, and the other one turns to look. They blink, glance at passing cars, people and keepsakes, look back at you when you face them, fidget when you leave them standing, and cheer when something goes well. The choice stays in this browser, and Esc opens it again from the boulevard.
 
 On foot, double-tap Space or press F and you lift off. You hover, then W glides and Shift boosts, with the view widening and the wind coming up as you go faster. A and D bank, and a hard turn at speed barrel-rolls. Space climbs, Ctrl dives, and a pull-up trades the dive for a swoop. Meeting the ground gently is a soft landing. Diving into it is a ground pound. The cape stays out the whole time. Buildings and the hills stay solid, and you can set down on a roof.
 
@@ -283,4 +283,4 @@ The kids and the people in town run in Blender’s Python module:
 python3 -m venv .venv && .venv/bin/pip install bpy numpy pillow meshoptimizer
 ```
 
-`scripts/blender/people.py` builds the kids and the townspeople from the CC0 MakeHuman body, skins, clothes and hair. Its header says where to get those and how to run it. Each person is one mesh with one 1024 picture, and the game dyes the clothes and hair per vertex, so five townspeople make a crowd of ten. Drawing somebody new means a new entry in `PEOPLE`.
+`scripts/blender/people.py` builds the kids and the townspeople from the CC0 MakeHuman body, skins, clothes and hair. Its header says where to get those and how to run it. Each person is one mesh with one 1024 picture, and the game dyes the clothes and hair per vertex, so five townspeople make a crowd of ten. Drawing somebody new means a new entry in `PEOPLE`. The two kids also have bones for eyes, lids, brows and smile (`alive`), which `src/game/face.ts` moves. What they look at is chosen in `sights.ts`, and how the head and body follow is in `manner.ts`.
