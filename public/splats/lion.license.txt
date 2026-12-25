@@ -7,3 +7,6 @@ Requirements: Author must be credited. Commercial use is allowed.
 
 Placeholder only. This is not a scan of Lafayette. Replace public/splats/lion.spz
 when a real capture of the anchored landmark is ready, and update manifest.json.
+
+Changed from the original: cut down to 48,000 splats, and view-dependent color removed
+(scripts/trim-splat.mjs).
