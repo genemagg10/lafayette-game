@@ -212,7 +212,7 @@ export function raiseShop(
     const { x0, z0, x1, z1 } = wing.body
     site.block([[x0, z0], [x1, z0], [x1, z1], [x0, z1]].flatMap(([u, v]) => place(mass, u, v)), y + Math.max(wing.eave, roofAt(wing, (x0 + x1) / 2, (z0 + z1) / 2) * 0.6 + wing.eave * 0.4))
   }
-  const style = { wall: look.wall, base: look.base, awning: look.cloth, salt, trim: look.trim, stripe: look.stripe, flowers: look.flowers, sash: look.sash, faces: look.faces, blind: look.blind }
+  const style = { wall: look.wall, base: look.base, awning: look.cloth, salt, trim: look.trim, stripe: look.stripe, flowers: look.flowers, sash: look.sash, faces: look.faces, blind: look.blind, garage: look.garage, ribbon: look.ribbon }
   const runs = runsIn(mass, y).filter(({ x1, z1, x2, z2 }) => !look.bare || (x2 - x1) * look.bare[1] - (z2 - z1) * look.bare[0] < 0.8 * Math.hypot(x2 - x1, z2 - z1))
   return { fronts: dressFacade(facing, runs, style, site.ground, road), top: y + mass.wings[0].eave + (mass.wings[0].slopes ? 0 : mass.rim) }
 }

@@ -289,7 +289,8 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 #hud button, #place-card, #mini { pointer-events: auto; }
 #place { font-size: 1.125rem; letter-spacing: -0.005em; }
 #era-pill { margin-top: 0.25rem; font-size: var(--text-s); font-weight: 700; }
-#era-pill:empty { display: none; }
+#area { margin-top: 0.25rem; font-size: var(--text-s); font-weight: 600; opacity: 0.92; }
+#era-pill:empty, #area:empty { display: none; }
 #activity { padding: 0.5rem 0.75rem; font-size: var(--text-s); font-weight: 700; line-height: 1.25; }
 #activity[hidden] { display: none; }
 #gems { display: flex; align-items: center; gap: 0.375rem; height: var(--tap); padding: 0 0.75rem; font-size: 1.125rem; font-weight: 800; }
