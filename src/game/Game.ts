@@ -164,6 +164,8 @@ const PACE = [
 
 /** Metres around the start that are built before the title comes alive. */
 const NEIGHBOURS = 300
+/** Milliseconds a finished street waits for its shaders before it is shown regardless. */
+const PATIENCE = 2500
 /** The taller of the two, hat included, in metres. */
 const KID_HEIGHT = 1.5
 
@@ -558,15 +560,23 @@ export class Game {
       const piece = finished.shift()
       if (piece) {
         if (this.world.dropped(piece)) continue
-        await this.picture.warm(piece)
+        await this.prepare(piece)
         this.world.show(piece)
         continue
       }
       const old = this.backstage.shift()!
       // A tile left behind in the meantime is gone for good.
-      if (old.parent) await this.picture.warm(old)
+      if (old.parent) await this.prepare(old)
     }
     this.unveiling = false
+  }
+
+  /**
+   * Compile something, within reason. A busy graphics card can sit on one shader for a long time,
+   * and a street that fills in bit by bit is better than a gap.
+   */
+  private prepare(what: THREE.Object3D): Promise<unknown> {
+    return Promise.race([this.picture.warm(what), new Promise((resolve) => setTimeout(resolve, PATIENCE))])
   }
 
   private async getJSON<T>(url: string): Promise<T> {

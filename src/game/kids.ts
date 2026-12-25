@@ -222,7 +222,7 @@ function strawHat(straw: number, ribbon: number): THREE.Group {
   const band = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.107, 0.028, 28, 1, true), new THREE.MeshStandardMaterial({ color: ribbon, roughness: 0.8 }))
   band.position.y = 0.024
   hat.add(crown, band)
-  hat.position.set(0, 0.15, -0.014)
+  hat.position.set(0, 0.134, -0.012)
   hat.rotation.x = -0.1
   hat.traverse((obj) => (obj.castShadow = true))
   return hat
