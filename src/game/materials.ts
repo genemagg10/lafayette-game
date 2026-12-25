@@ -8,6 +8,7 @@ import {
   RepeatWrapping,
   SRGBColorSpace,
   type Texture,
+  TextureLoader,
   Vector3,
 } from 'three/webgpu'
 import {
@@ -44,10 +45,10 @@ import { ROOM_H, ROOM_W } from './facades.ts'
 import { noiseTexture } from './sky.ts'
 import { canopySway, sunDirShade, swayFromHeight, swayFromTip, windStrength, windTime } from './wind.ts'
 
-/** A white 1×1 stand-in, so a surface is plain until its map lands. */
-function blank(): DataTexture {
-  const tex = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
-  tex.colorSpace = SRGBColorSpace
+/** A 1×1 stand-in, so a surface is plain until its map lands. White for a colour map, or three plain numbers. */
+function blank(...data: number[]): DataTexture {
+  const tex = new DataTexture(new Uint8Array(data.length ? [...data, 255] : [255, 255, 255, 255]), 1, 1)
+  if (!data.length) tex.colorSpace = SRGBColorSpace
   tex.wrapS = RepeatWrapping
   tex.wrapT = RepeatWrapping
   tex.needsUpdate = true
@@ -91,12 +92,12 @@ const nearby = smoothstep(float(35), float(130), positionView.length()).mul(-0.9
  * the 1×1 mip: Safari reads the smallest mips of a compressed texture as black, and dividing by
  * that turned every street and wall white. The ceiling keeps any other surprise from doing it.
  */
-function grain(name: SurfaceName, at: unknown, strength: number | typeof nearby = 1) {
+export function grain(name: SurfaceName, at: unknown, strength: number | typeof nearby = 1) {
   return mix(vec3(1, 1, 1), broadGrain(name, at), nearby.mul(strength))
 }
 
 /** The same at any distance, for a map stretched wide enough to hide its repeats. */
-function broadGrain(name: SurfaceName, at: unknown) {
+export function broadGrain(name: SurfaceName, at: unknown) {
   return surface[name].sample(at as never).rgb.div(surfaceMean[name]).min(vec3(4, 4, 4))
 }
 
@@ -181,21 +182,6 @@ export function leafCardTexture(): CanvasTexture {
   leafCard.wrapS = ClampToEdgeWrapping
   leafCard.wrapT = ClampToEdgeWrapping
   return leafCard
-}
-
-/** Bark. Instance color picks oak brown or the mottled plane trunk. */
-export function trunkMaterial(): MeshStandardNodeMaterial {
-  const mat = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0, vertexColors: true, alphaTest: 0.5 })
-  mat.colorNode = vec4(noiseAt(vec2(positionLocal.x.add(positionLocal.z).mul(1.4), positionLocal.y.mul(0.22))).g.mul(0.9).add(0.5).mul(vec3(1, 1, 1)), 1) as never
-  mat.opacityNode = dither(attribute('fade', 'float')) as never
-  return mat
-}
-
-export const shared = {
-  time: { value: 0 },
-  wind: { value: 0.28 },
-  night: { value: 0 },
-  wet: { value: 0 },
 }
 
 /** 0 dry, 1 soaked. */
@@ -283,21 +269,6 @@ export function createTextures() {
   }, 128)
   soft.wrapS = ClampToEdgeWrapping
   soft.wrapT = ClampToEdgeWrapping
-  const oak = canvasTex((g, s) => {
-    g.clearRect(0, 0, s, s)
-    const grd = g.createRadialGradient(s * 0.5, s * 0.58, s * 0.05, s * 0.5, s * 0.55, s * 0.48)
-    grd.addColorStop(0, '#6f7d4a')
-    grd.addColorStop(0.55, '#5e6b3f')
-    grd.addColorStop(1, 'rgba(94,107,63,0)')
-    g.fillStyle = grd
-    g.beginPath()
-    g.ellipse(s * 0.5, s * 0.56, s * 0.42, s * 0.36, 0, 0, Math.PI * 2)
-    g.fill()
-    g.fillStyle = '#5a3d28'
-    g.fillRect(s * 0.47, s * 0.72, s * 0.06, s * 0.28)
-  }, 128)
-  oak.wrapS = ClampToEdgeWrapping
-  oak.wrapT = ClampToEdgeWrapping
   const waterNormals = canvasTex((g, s) => {
     const img = g.createImageData(s, s)
     const waves = Array.from({ length: 22 }, (_, i) => {
@@ -328,41 +299,7 @@ export function createTextures() {
   waterNormals.colorSpace = LinearSRGBColorSpace
   waterNormals.wrapS = RepeatWrapping
   waterNormals.wrapT = RepeatWrapping
-  const asphalt = canvasTex((g, s) => {
-    g.fillStyle = '#6a6864'
-    g.fillRect(0, 0, s, s)
-    for (let i = 0; i < 900; i++) {
-      const n = (i * 17) % 40
-      g.fillStyle = `rgba(${70 + n},${68 + n},${64 + n},0.35)`
-      g.fillRect((i * 37) % s, (i * 53) % s, 2, 2)
-    }
-    g.strokeStyle = 'rgba(40,38,36,0.18)'
-    for (let y = 12; y < s; y += 28) {
-      g.beginPath()
-      g.moveTo(0, y)
-      g.lineTo(s, y + 6)
-      g.stroke()
-    }
-  })
-  const sidewalk = canvasTex((g, s) => {
-    g.fillStyle = '#d5cfc3'
-    g.fillRect(0, 0, s, s)
-    g.strokeStyle = 'rgba(120,112,100,0.35)'
-    g.lineWidth = 2
-    for (let x = 0; x <= s; x += 64) {
-      g.beginPath()
-      g.moveTo(x, 0)
-      g.lineTo(x, s)
-      g.stroke()
-    }
-    for (let y = 0; y <= s; y += 64) {
-      g.beginPath()
-      g.moveTo(0, y)
-      g.lineTo(s, y)
-      g.stroke()
-    }
-  })
-  return { wall, store, windows: windowsEmissive, soft, oak, waterNormals, asphalt, sidewalk }
+  return { wall, store, windows: windowsEmissive, soft, waterNormals }
 }
 
 export type Textures = ReturnType<typeof createTextures>
@@ -373,14 +310,11 @@ export function foliageMaterial(hex: number, roughness = 0.86, flex = 0.2): Mesh
   return material
 }
 
-/** 1 in summer, so dry-grass flecks show. Winter stays green. */
+/** 1 in summer, when the hills are gold. 0 in winter, when they are green. */
 export const hillDry = uniform(1)
 
-const STRAW = vec3(0.47, 0.36, 0.17)
-const GREEN = vec3(0.13, 0.19, 0.055)
-const turn = (xz: ReturnType<typeof vec2>) => vec2(xz.x.mul(0.82).add(xz.y.mul(0.57)), xz.y.mul(0.82).sub(xz.x.mul(0.57)))
-const macroNoise = (xz: ReturnType<typeof vec2>, turned: ReturnType<typeof vec2>) => noiseAt(xz.mul(0.0031)).r.mul(0.6).add(noiseAt(turned.mul(0.017)).r.mul(0.4))
-const dryness = (macro: ReturnType<typeof noiseAt>['r']) => smoothstep(0.3, 0.56, macro.add(hillDry.mul(0.42)).sub(0.16))
+export const turn = (xz: ReturnType<typeof vec2>) => vec2(xz.x.mul(0.82).add(xz.y.mul(0.57)), xz.y.mul(0.82).sub(xz.x.mul(0.57)))
+export const macroNoise = (xz: ReturnType<typeof vec2>, turned: ReturnType<typeof vec2>) => noiseAt(xz.mul(0.0031)).r.mul(0.6).add(noiseAt(turned.mul(0.017)).r.mul(0.4))
 
 /** Metres of grass around the player. The last fifth sinks into the ground, so its edge never shows. */
 export const meadowReach = uniform(60)
@@ -390,14 +324,13 @@ function sinking() {
   return positionLocal.add(swayFromTip() as never).sub(vec3(0, smoothstep(meadowReach.mul(0.78), meadowReach, away).mul(0.6), 0))
 }
 
-/** Blades cut from a card, coloured by the same noise as the ground below, so the two read as one field. */
-export function grassMaterial(): MeshStandardNodeMaterial {
+/** Blades cut from a card, in the colour of the ground they stand on, so the two read as one field. */
+export function grassMaterial(ground: (xz: ReturnType<typeof vec2>) => ReturnType<typeof vec3>): MeshStandardNodeMaterial {
   const material = new MeshStandardNodeMaterial({ color: 0xffffff, map: bladeTexture(), alphaTest: 0.4, roughness: 0.95, metalness: 0, side: DoubleSide, envMapIntensity: 0.6 })
   const xz = vec2(positionWorld.x, positionWorld.z)
-  const dry = dryness(macroNoise(xz, turn(xz)))
   const rise = uv().y
   const patchy = noiseAt(xz.mul(0.11)).g.mul(0.7).add(0.68)
-  const field = mix(GREEN.mul(1.55), STRAW.mul(1.6), dry).mul(patchy)
+  const field = ground(xz).mul(1.3).mul(patchy)
   material.colorNode = field.mul(texture(bladeTexture()).rgb).mul(rise.mul(0.55).add(0.72)) as never
   material.opacityNode = texture(bladeTexture()).a as never
   material.normalNode = transformNormalToView(normalLocal).normalize() as never
@@ -465,36 +398,6 @@ function blossomTexture(): CanvasTexture {
   blossomTex.wrapS = ClampToEdgeWrapping
   blossomTex.wrapT = ClampToEdgeWrapping
   return blossomTex
-}
-
-/**
- * Ground from two photographed grasses, chosen by the cover attribute and the season:
- * 0 is town soil and paving, 1 is open hill, 2 is lawn.
- */
-export function hillMaterial(): MeshStandardNodeMaterial {
-  const material = new MeshStandardNodeMaterial({ roughness: 0.97, metalness: 0 })
-  const cover = attribute('ground', 'float')
-  const hill = smoothstep(0.45, 0.8, cover).mul(float(1).sub(smoothstep(1.35, 1.7, cover)))
-  const lawn = smoothstep(1.35, 1.7, cover)
-  const xz = vec2(positionWorld.x, positionWorld.z)
-  const turned = turn(xz)
-  const macro = macroNoise(xz, turned)
-  // Two scales of the same photo, so the near ground has blades and the far hill has no grid.
-  const layered = (name: SurfaceName) => mix(grain(name, xz.mul(0.31)), broadGrain(name, turned.mul(0.047)), float(0.45))
-  const straw = STRAW.mul(layered('dryGrass'))
-  const green = GREEN.mul(layered('grass'))
-  // Dry ridges, green swales. Winter pushes the whole hill green.
-  const parched = dryness(macro)
-  const slope = mix(green, straw, parched)
-  const yard = mix(green.mul(1.2), straw, smoothstep(0.52, 0.72, macro).mul(hillDry).mul(0.55))
-  // Between the buildings: planting beds and bark, greener where the noise says someone waters them.
-  const beds = mix(vec3(0.125, 0.115, 0.062).mul(grain('soil', xz.mul(0.4))), green.mul(1.05), smoothstep(0.3, 0.72, noiseAt(turned.mul(0.021)).r))
-  const town = beds.mul(macro.mul(0.5).add(0.75))
-  const albedo = mix(mix(town, slope, hill), yard, lawn)
-  // The painted vertex tint only keeps its light-and-dark, not its flat colour.
-  const tone = vertexColor().dot(vec3(0.33, 0.34, 0.33)).mul(1.1).add(0.62).clamp(0.7, 1.15)
-  material.colorNode = albedo.mul(tone) as never
-  return material
 }
 
 /** Yard grass. Shadowed lawns stay near their instance color instead of going black. */
@@ -718,6 +621,44 @@ export function waterMaterial(ripples: Texture): MeshStandardNodeMaterial {
   return material
 }
 
+/** 24 m of road, repeating. Red: sealed cracks. Green: patches, paler above one half and fresher below. Blue: stains. */
+const wearMap = texture(blank(0, 128, 128))
+
+export async function loadWear(base: string): Promise<void> {
+  try {
+    const tex = await new TextureLoader().loadAsync(`${base}assets/land/wear.webp`)
+    tex.wrapS = RepeatWrapping
+    tex.wrapT = RepeatWrapping
+    tex.anisotropy = 4
+    wearMap.value = tex
+  } catch (err) {
+    console.warn('road wear', err)
+  }
+}
+
+/** Asphalt that has been driven on: paler where it is old, tar over the cracks, squared-off patches, stains. */
+export function roadMaterial(): MeshStandardNodeMaterial {
+  const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0, vertexColors: true })
+  const xz = vec2(positionWorld.x, positionWorld.z)
+  const turned = turn(xz)
+  const old = smoothstep(0.4, 0.6, noiseAt(xz.mul(0.0043)).r)
+  const cloud = noiseAt(turned.mul(0.037)).r.sub(0.5)
+  const worn = wearMap.sample(turned.div(24)).sub(vec3(0, 0.5, 0.5))
+  const smear = wearMap.sample(xz.div(11.3)).b.sub(0.5)
+  const seen = smoothstep(90, 25, positionView.length())
+  const tone = mix(float(0.84), float(1.08), old)
+    .mul(cloud.mul(0.34).add(1))
+    .mul(worn.g.mul(0.62).add(1))
+    .mul(worn.b.mul(0.2).add(smear.mul(0.16)).add(1))
+  const tar = smoothstep(0.25, 0.7, worn.r).mul(old.mul(0.62).add(0.06)).mul(seen)
+  // Two sizes of the same stones, turned against each other, so the repeat never lines up.
+  const stones = mix(grain('asphalt', xz.div(2.4)), grain('asphalt', turned.div(5.3)), float(0.35))
+  material.colorNode = mix(materialColor.mul(stones).mul(tone), vec3(0.028, 0.028, 0.03), tar.mul(0.72)) as never
+  const pool = smoothstep(0.5, 0.34, noiseAt(xz.mul(0.021)).r).mul(wetness)
+  material.roughnessNode = mix(materialRoughness.sub(tar.mul(0.3)), float(0.05), pool) as never
+  return material
+}
+
 /** Asphalt or paving in world space, so the grain never stretches along a ribbon. Rain pools in the low noise. */
 export function pavingMaterial(map: SurfaceName, roughness: number, scale: number): MeshStandardNodeMaterial {
   const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness, metalness: 0, vertexColors: true })
@@ -727,19 +668,6 @@ export function pavingMaterial(map: SurfaceName, roughness: number, scale: numbe
   material.colorNode = materialColor.mul(grain(map, xz.mul(scale))).mul(wear.mul(0.5).add(patch.mul(0.24)).add(0.64)) as never
   const pool = smoothstep(0.5, 0.34, wear).mul(wetness)
   material.roughnessNode = mix(materialRoughness, float(0.05), pool) as never
-  return material
-}
-
-export function impostorMaterial(map: CanvasTexture): MeshStandardNodeMaterial {
-  const material = new MeshStandardNodeMaterial({
-    color: 0xffffff,
-    map,
-    roughness: 0.9,
-    transparent: true,
-    alphaTest: 0.28,
-    depthWrite: true,
-  })
-  material.positionNode = positionLocal.add(swayFromHeight(0.4) as never)
   return material
 }
 

@@ -1,13 +1,13 @@
 import * as THREE from 'three'
-import { cameraPosition, exp, float, fog, length, positionWorld, smoothstep } from 'three/tsl'
+import { cameraPosition, length, mix, output, positionWorld, vec4 } from 'three/tsl'
 import type { Season, WeatherId } from './types.ts'
 import type { World } from './world.ts'
 import { createSky } from './sky.ts'
 import { sunForClock } from './sun.ts'
 import { damp } from './math.ts'
 import { carLamps } from './cars.ts'
-import { gradeGolden, gradeNight, roomLight, roomsLit, shared, wetness } from './materials.ts'
-import { fogDensity, fogHeight, fogTint } from './grade.ts'
+import { gradeGolden, gradeNight, roomLight, roomsLit, wetness } from './materials.ts'
+import { aerial, fogDensity, fogHeight, fogTint } from './grade.ts'
 import { bounceTint, farHaze, overcastShade, shaftColor, shaftGain, valleyFog, windDir, windStrength, windTime } from './wind.ts'
 
 export class Atmosphere {
@@ -41,9 +41,9 @@ export class Atmosphere {
   private readonly fogColor = new THREE.Color()
   private readonly dusk = new THREE.Color(0xe0a67c)
   private readonly dayFog = new THREE.Color(0xb3cbe4)
-  private readonly sunNoon = new THREE.Color(0xfff1dc)
+  private readonly sunNoon = new THREE.Color(0xfff5e8)
   private readonly sunGold = new THREE.Color(0xffa45c)
-  private readonly skyFill = new THREE.Color(0xa9c8f0)
+  private readonly skyFill = new THREE.Color(0xc3d3e6)
   private readonly nightFog = new THREE.Color(0x1b2433)
   private readonly grayFog = new THREE.Color(0xaeb6bf)
   private readonly bankFog = new THREE.Color(0xd5dde4)
@@ -72,14 +72,10 @@ export class Atmosphere {
     this.hemi = new THREE.HemisphereLight(0xcfdcea, 0xb89a68, 0.9)
     scene.add(this.hemi)
     // Aerial perspective: every kilometre of air lifts the hills toward the sky,
-    // which is what tells the eye that Mt. Diablo is far and the marquee is near.
-    const dist = length(positionWorld.sub(cameraPosition))
-    const air = float(1).sub(exp(dist.sub(60).max(0).div(-5200)))
-    const weather = smoothstep(float(80), float(1500), dist).mul(farHaze)
-    const factor = air.add(weather).clamp(0, 0.92)
+    // which is what tells the eye that the ridge is far and the marquee is near.
     const fogScene = scene as THREE.Scene & { fogNode: unknown }
     fogScene.fog = null
-    fogScene.fogNode = fog(fogTint, factor)
+    fogScene.fogNode = vec4(mix(output.rgb, fogTint, aerial(length(positionWorld.sub(cameraPosition)))), output.a)
 
     const count = 1600
     this.rainPos = new Float32Array(count * 3)
@@ -201,14 +197,14 @@ export class Atmosphere {
     this.aimShadow(focus)
     // Key light carries the picture. Sky light fills the shade blue instead of a flat lift.
     const veil = (1 - this.overcast * 0.82) * (1 - this.fog * 0.4)
-    this.sun.intensity = day * (4.4 - golden * 1.1) * veil
+    this.sun.intensity = day * (5.4 - golden * 1.5) * veil
     this.sun.color.copy(this.sunNoon).lerp(this.sunGold, golden)
     this.moon.position.copy(focus).addScaledVector(this.sunDir, -140)
     this.moon.target.position.copy(focus)
     this.moon.intensity = this.night * 0.55
     this.hemi.color.copy(this.skyFill).lerp(this.grayFog, this.overcast)
     this.hemi.groundColor.set(0x8a7a5c)
-    this.hemi.intensity = 0.2 + day * (0.42 + this.overcast * 0.7) + golden * 0.32
+    this.hemi.intensity = 0.2 + day * (0.27 + this.overcast * 0.85) + golden * 0.34
     bounceTint.value.set(0xb89a68)
     this.shadowDepth = this.shadows ? 0.94 * THREE.MathUtils.smoothstep(day, 0.02, 0.14) : 0
 
@@ -218,7 +214,7 @@ export class Atmosphere {
     this.sky.uOvercast.value = this.overcast
     this.sky.uDrift.value.set(this.clock * 0.00042, this.clock * 0.00019)
     world.setSun(this.sunDir)
-    this.scene.environmentIntensity = 0.36 + day * 0.48
+    this.scene.environmentIntensity = 0.36 + day * (0.25 + this.overcast * 0.23)
     gradeGolden.value = golden
     gradeNight.value = this.night
     windTime.value = this.clock
@@ -237,12 +233,8 @@ export class Atmosphere {
     if (this.fog > 0.2) this.fogColor.lerp(this.bankFog, this.fog * 0.7)
     if (this.morning > 0.2) this.fogColor.lerp(this.morningFog, this.morning * 0.45)
     fogTint.value.copy(this.fogColor)
-    renderer.toneMappingExposure = 0.92 + golden * 0.12 + this.night * 0.5 + this.overcast * 0.12
+    renderer.toneMappingExposure = 0.88 + golden * 0.12 + this.night * 0.5 + this.overcast * 0.12
 
-    shared.time.value = this.clock
-    shared.wind.value = 0.12 + this.wind * 0.55
-    shared.night.value = this.night
-    shared.wet.value = this.wet
     wetness.value = this.wet
     carLamps.value = Math.min(1, this.night + golden * 0.35 + this.rain * 0.4)
     const windows = Math.max(this.night * 1.7, golden * 0.95 + blue * 1.25)

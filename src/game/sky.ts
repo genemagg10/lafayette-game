@@ -83,8 +83,8 @@ export function createSky() {
   const uAlt = uniform(0.4)
   const uOvercast = uniform(0)
   const uDrift = uniform(new Vector2())
-  /** 0 while the reflection probe is captured, so the sun does not leave sparks in it. */
-  const uDisc = uniform(1)
+  /** 1 while the reflection probe is captured: no sun disc, a paler blue, and sunlit ground below. */
+  const uProbe = uniform(0)
 
   const material = new NodeMaterial()
   material.side = BackSide
@@ -128,7 +128,7 @@ export function createSky() {
     const glow = pow(sunDot, float(9)).mul(0.13).add(pow(sunDot, float(220)).mul(0.7))
     const clear = float(1).sub(uOvercast)
     col.addAssign(sunTint.mul(glow).mul(day).mul(clear))
-    col.addAssign(sunTint.mul(smoothstep(float(0.99984), float(0.99992), sunDot)).mul(14).mul(day).mul(clear).mul(uDisc))
+    col.addAssign(sunTint.mul(smoothstep(float(0.99984), float(0.99992), sunDot)).mul(14).mul(day).mul(clear).mul(uProbe.oneMinus()))
 
     // Clouds sit on a flat deck, so they gather and flatten toward the horizon.
     const deck = vec2(dir.x, dir.z).div(k.add(0.24)).mul(0.17).add(uDrift)
@@ -148,15 +148,20 @@ export function createSky() {
     const cloud = mix(vec3(0.02, 0.024, 0.04), cloudDay, day)
     col.assign(mix(col, cloud, cover.mul(mix(float(0.86), float(0.97), uOvercast))))
 
-    // Below the horizon is only seen by the reflection probe: warm ground bounce.
-    col.assign(mix(col, vec3(0.2, 0.18, 0.14).mul(day.mul(0.9).add(0.04)), smoothstep(float(-0.01), float(-0.14), h)))
+    // The probe lights everything in shade. Under a bare sky dome that shade came out navy blue, because
+    // a street also gets light from the walls, trees and ground around it. So the probe's blue is paler.
+    const grey = col.dot(vec3(0.2126, 0.7152, 0.0722))
+    col.assign(mix(col, vec3(1.0, 1.0, 1.02).mul(grey), uProbe.mul(day).mul(0.62)))
+    // Below the horizon only the probe looks: dry grass and pavement with the sun on them.
+    const lawn = vec3(0.3, 0.265, 0.185).mul(max(sun.y, float(0)).mul(clear.mul(0.85).add(0.15)).mul(1.15).add(0.3))
+    col.assign(mix(col, lawn.mul(day.mul(0.96).add(0.02)), smoothstep(float(-0.01), float(-0.14), h)))
     return col
   })()
 
   const mesh = new Mesh(new SphereGeometry(7000, 48, 24), material)
   mesh.frustumCulled = false
   mesh.renderOrder = -2
-  return { mesh, uSun, uAlt, uOvercast, uDrift, uDisc }
+  return { mesh, uSun, uAlt, uOvercast, uDrift, uProbe }
 }
 
 export type Sky = ReturnType<typeof createSky>

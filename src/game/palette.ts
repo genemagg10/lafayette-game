@@ -4,8 +4,8 @@
  * OSM `building:colour` / `roof:colour` still override a single building when the tag exists.
  */
 export const town = {
-  asphalt: 0x5b5a57,
-  asphaltAlt: 0x66645f,
+  asphalt: 0x605f5d,
+  asphaltAlt: 0x6b6a68,
   curb: 0xb7b2a7,
   sidewalk: 0xa9a499,
   laneWhite: 0xd2cec4,

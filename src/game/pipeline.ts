@@ -38,6 +38,7 @@ import {
 import { pass } from 'three/tsl'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js'
+import { SHADOW_LAYER } from './forest.ts'
 import { fogHeight } from './grade.ts'
 import { camPos, camWorld, invProj, overcastShade, shaftColor, shaftGain, sunClip, sunDirShade, sunOn, valleyFog } from './wind.ts'
 import GTAONode from 'three/addons/tsl/display/GTAONode.js'
@@ -124,6 +125,8 @@ export class Picture {
     this.scene = scene
     this.camera = camera
     this.sun = sun
+    // Cascades copy their cameras from this one.
+    sun.shadow.camera.layers.enable(SHADOW_LAYER)
     this.quality = quality
     this.gpuQuery = gpuQuery
     this.loseLeft = gpuQuery === 'lose' ? 2 : 0
@@ -449,11 +452,11 @@ export class Picture {
     // The dome follows the camera around town. The probe looks out from the origin.
     shell.position.set(0, 0, 0)
     probe.add(shell)
-    sky.uDisc.value = 0
+    sky.uProbe.value = 1
     // Always into the same target. Compiled materials hold on to its texture, and swapping in
     // another one left them all sampling a texture that had been freed.
     this.env = this.pmrem.fromScene(probe, 0.04, 0.1, 80, this.env ? { renderTarget: this.env } : {})
-    sky.uDisc.value = 1
+    sky.uProbe.value = 0
     this.scene.environment = this.env.texture
   }
 
@@ -585,7 +588,7 @@ export class Picture {
       const c = (shown as unknown as { rgb: ReturnType<typeof vec3> }).rgb.toVar()
       const luma = dot(c, vec3(0.2126, 0.7152, 0.0722)).toVar()
       // Cool shade, warm light.
-      c.mulAssign(mix(vec3(0.965, 0.995, 1.05), vec3(1.03, 1.0, 0.955), smoothstep(float(0.12), float(0.78), luma)))
+      c.mulAssign(mix(vec3(0.985, 1.0, 1.025), vec3(1.02, 1.0, 0.97), smoothstep(float(0.12), float(0.78), luma)))
       c.assign(mix(vec3(luma), c, float(1.1)))
       c.assign(mix(c, c.mul(vec3(1.06, 0.98, 0.88)), gradeGolden.mul(0.5)))
       c.assign(mix(c, c.mul(vec3(0.82, 0.92, 1.14)), gradeNight.mul(0.5)))

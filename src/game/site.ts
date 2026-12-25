@@ -1,5 +1,4 @@
 import * as THREE from 'three'
-import type { BlvdTree } from './downtown.ts'
 import { Frame, type P, type Skins } from './kit.ts'
 import type { Lettering, Panel } from './skins.ts'
 
@@ -10,7 +9,6 @@ export interface Site {
   ground(x: number, z: number): number
   /** A wall you bump into. `top` is a height in the world. */
   block(poly: number[], top: number): void
-  tree(x: number, z: number, kind: BlvdTree['kind']): void
   /** A clump of leaves: a shrub, a vine, a hedge. Middle, then how wide and tall it is. */
   bush(x: number, y: number, z: number, wide: number, tall: number, tint?: number): void
   /** Brick paving from the foot of a wall out to the street. */

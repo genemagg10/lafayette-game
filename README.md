@@ -76,6 +76,9 @@ Streets, names, building footprints, businesses, trails, elevation, and landmark
 - Downtown’s landmarks stand on their map outlines: the Park Theater on Golden Gate Way, Plaza Park and the old row behind it (the Wayside Inn, the Geils Building, the Pioneer Store), Postino in the Garrett Building, the Clocktower building, La Fiesta Square, the library and community hall, and the Town Hall Theatre. Earlier builds put the theater and the plaza where a street-address lookup had guessed; both were moved after checking the outlines against photographs. Their size, height and roofs were then matched to the 2018 laser scan, which moved La Fiesta Square’s lookout tower to its Lafayette Circle corner and brought most of the others down by 1 to 5 m. Materials, colors, windows and signs were read from photographs by eye, and the films on the theater’s marquee and posters are made up. Shops inside La Fiesta Square and the Clocktower are the real tenants, but which door is whose is approximate.
 - The plan, height, roof shape and roof color of every house and downtown building are measured: 6,314 of 6,344 houses and all 147 downtown buildings, from the 2018 USGS laser scan and two aerial surveys ([how](scripts/roofs/README.md)). Neither sees walls. A house's siding, windows, doors, garage and porch are stand-ins, chosen to suit its plan, its roof and the years its neighborhood was built. 35 downtown buildings follow photographs of their real fronts, and the rest wear a finish picked to suit the street (`src/game/blocks.ts` says which). Buildings put up since 2018 are not measured. To set one yourself, edit `style.wall` and `style.awning` on a business in `public/data/businesses.json`. The hillside cross is a modest pale stone marker at the memorial’s surveyed coordinate. The three gas stations are the exception: a map draws a pump canopy as one more building, so `stations.ts` names them, and stands ordinary posts and pumps under the measured roof.
 - The big map hides streets you have not walked, and draws a water body once you have reached any of its shore. The mini-map does not use that fog: it always shows the streets around you.
+- The trees are the town's own: 85,914 of them, each standing where the 2018 laser scan saw it, at its measured height and spread and in the color the aerial photographs show. The kind of tree is a guess from its shape. A few were moved off a wall or a road, and anything planted since 2018 is missing.
+- The ground is colored from two aerial surveys with the trees, roofs, cars and shadows taken out, so a lawn, a dry hillside, a dirt lot or a school field is where it really is. One pixel covers 1.4 m, and the blades, soil and asphalt up close are textures.
+- Past the edge of the map the real hills go on for 52 km, seen but not walked: Mt. Diablo, Las Trampas, Briones and the bay. They are drawn from elevation data and aerial and satellite pictures, without trees or buildings.
 - There is no combat. Finding a place, a view, or a keepsake is the whole reward.
 - Memory doors are a scanned layer on top of the mesh town. The shipped plaza capture is a CC BY lion by Renaud, not a survey of the plaza. A real capture replaces it by dropping a file in `public/splats/` and pointing the manifest at that landmark.
 - The same terrain draws every year. A building, road, or plant with no `start_year` / `end_year` stays in all of them, so Today matches the untimed town until you wind the clock. Lafayette Station’s block is tagged from 1973, when BART opened on May 21. Motorway and trunk ribbons start in 1957, when Highway 24’s bypass was built through town; before that the highway was Mt. Diablo Boulevard, and the bypass was rebuilt about 1969–70. The reservoir has been here since the dam was finished in 1933 and opened to the public on June 13, 1966, so the shore still chimes in 1955. The city incorporated in July 1968. The 1955 orchard rows, wagon, and cream coupe are placeholder dressing, and the landmarks wear today’s look in 1955 too. The film grade and the quiet street bed are part of that year, and they drop back out in Today.
@@ -88,9 +91,9 @@ Geography comes from OpenStreetMap. Elevation in the playable grid is resampled 
 | --- | --- |
 | `public/data/terrain.bin` | Height grid and land flags |
 | `public/data/roads.json` | Streets, trails, sidewalks, crossings |
-| `public/data/chunks.json` | Source bake for buildings, trees, and parking. The game streams the packed tiles instead. |
+| `public/data/chunks.json` | Source bake for buildings and parking. The game streams the packed tiles instead. |
 | `public/data/tileset.json` | OpenMapTiles-style index: zoom, origin, which tiles exist |
-| `public/data/tiles/{z}/{x}/{y}.json` | One vector tile: building, transportation, poi, landuse, plus Lafayette trees and crossings |
+| `public/data/tiles/{z}/{x}/{y}.json` | One vector tile: building, transportation, poi, landuse, plus parking and crossings |
 | `public/data/homes.json` | Every house outside downtown: where it stands, which way it faces, its style, and the measured roof of each wing |
 | `public/data/shops.json` | Every downtown building: its measured wings, roofs, parapets and rooftop machines |
 | `public/data/water.json` | Reservoir, ponds, creeks |
@@ -117,7 +120,7 @@ A landmark inside the heightfield that does not match an existing place becomes 
 
 USGS historical topo maps (Walnut Creek and Briones Valley 1:24,000, 1947–95; Concord 1:62,500, 1897–1959) are public domain. The GeoPDF links are in `data/HISTORY.md` and can stand in as era ground-truth. They are not painted into the minimap in this slice. Lafayette Historical Society photographs are rights-reserved and are not embedded.
 
-Downtown building footprints are OpenStreetMap, under the ODbL. Houses outside downtown come from Overture Maps (ODbL), which fills the gaps in OpenStreetMap with Microsoft's traced footprints. The shape of every roof is measured from the USGS 3DEP laser scan of 2018, and its color from USDA NAIP aerial photographs, both public domain. Trees are the OSM points. Canopy rasters — NLCD/USFS (public domain), Meta/WRI 1 m canopy height (CC BY 4.0), and CAL FIRE urban canopy (license not verified) — are listed there and were not sampled into this slice. Google imagery is not used.
+Downtown building footprints are OpenStreetMap, under the ODbL. Houses outside downtown come from Overture Maps (ODbL), which fills the gaps in OpenStreetMap with Microsoft's traced footprints. The shape of every roof is measured from the USGS 3DEP laser scan of 2018, and its color from USDA NAIP aerial photographs, both public domain. Trees come from the same scan, and the colors of the ground from the same photographs. Google imagery is not used.
 
 © OpenStreetMap contributors, available under the [Open Database License](https://opendatacommons.org/licenses/odbl/). Elevation: USGS 3DEP 1 m DEM, public domain, tiles x57y420 and x58y420 from CA_NoCAL_Wildfires_B5b_2018, plus CA_AlamedaCounty_2021_B21 x57y420 on the west. The placeholder lion splat is by Renaud, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), from [superspl.at/scene/56155c3f](https://superspl.at/scene/56155c3f). See `public/data/ATTRIBUTION.txt`.
 
@@ -183,7 +186,7 @@ Walls, roofs, and glass for the whole town stay in the scene. Doors, trim, drive
 
 `npm run bake` needs a network connection. It queries the Overpass API and downloads zoom-15 terrain tiles for the bounding box in `scripts/bake-map.mjs`, then writes `public/data`. Raw responses are cached in `.cache/` (gitignored). Re-run it if you widen the box or change how roads and buildings are simplified.
 
-`npm run tiles` packs that bake into OpenMapTiles-style vector tiles with no network. Layer names follow the [OpenMapTiles schema](https://openmaptiles.org/schema/) (`building`, `transportation`, `poi`, `landuse`). Trees, parking, crossings, and reeds are a Lafayette detail layer a whole-Earth stream would collapse into landcover. Tiles are `{z}/{x}/{y}` in a local meter grid (x east, y south). Downtown, the station, the reservoir, and the overlook are marked rich: parapets, shop fronts, street names, and category pins. The rest of the map stays a clean extrusion so the same reader can later point at a real tile endpoint and keep Lafayette as the dense city layer.
+`npm run tiles` packs that bake into OpenMapTiles-style vector tiles with no network. Layer names follow the [OpenMapTiles schema](https://openmaptiles.org/schema/) (`building`, `transportation`, `poi`, `landuse`). Parking, crossings, and reeds are a Lafayette detail layer a whole-Earth stream would collapse into landcover. Tiles are `{z}/{x}/{y}` in a local meter grid (x east, y south). Downtown, the station, the reservoir, and the overlook are marked rich: parapets, shop fronts, street names, and category pins. The rest of the map stays a clean extrusion so the same reader can later point at a real tile endpoint and keep Lafayette as the dense city layer.
 
 ## Build and deploy
 
@@ -211,7 +214,7 @@ Every tier ends in the same colour grade, worked out in display space so the lig
 
 Computers start on Vivid and phones on Balanced. If the frame rate drops, the game gives up sharpness first, then shadows and bloom, then a tier, and takes them back when the picture has been smooth for a while. A phone in low-power mode draws 30 frames a second whatever the game does, so it is left alone. The Daybook (F3) is three controls: Light, Time, and Weather, plus a list of places. The fps line and the WebGPU adapter dump stay behind `?debug`. `?gpu=webgl` starts on WebGL, `?gpu=lose` drops the device twice so recovery can be checked, and `?gpu=info` prints the adapter line.
 
-The sun follows the real Lafayette solar position. One wind bends the grass, the crowns, the boulevard flags, and Milo’s cape or Juniper’s scarf together. Summer hills go gold, winter hills go green, and spring adds flowers. Mt. Diablo is a DEM massif on the east sky, hazed with the distance. At dusk a V of geese crosses, the street lamps come on, and cars switch on their headlamps. The season button in the Daybook cycles summer, winter, and spring.
+The sun follows the real Lafayette solar position. One wind bends the grass, the crowns, the boulevard flags, and Milo’s cape or Juniper’s scarf together. Summer hills go gold, winter hills go green, and spring adds flowers. The skyline is the real one, from Mt. Diablo to the bay, and fades with the distance. At dusk a V of geese crosses, the street lamps come on, and cars switch on their headlamps. The season button in the Daybook cycles summer, winter, and spring.
 
 ### Loading
 
@@ -224,7 +227,13 @@ Everything else is built while the game runs: the tiles close by, then scenery s
 
 If the flyover’s first view changes, take a new picture for `poster.webp` (1280 × 720).
 
-Terrain is one heightfield. Buildings and trees stream by tile. Cars, crowds, trees, lamps, and grass are instanced, and cars and crowns carry a lighter model for the distance.
+Terrain is one heightfield. Buildings stream by tile. Cars, crowds, trees, lamps, and grass are instanced, and cars and crowns carry a lighter model for the distance.
+
+### Trees, ground and skyline
+
+`scripts/forest` finds the town's trees in the laser scan and makes `public/assets/forest`: where each one stands (442 KB before packing), ten tree meshes in two sizes, their leaves, and pictures of each from 24 sides for the distance. [Its README](scripts/forest/README.md) says how. `src/game/forest.ts` draws them: whole trees close by, lighter ones further off, and pictures past that, faded from one to the next so nothing pops.
+
+`scripts/land` makes `public/assets/land`: `ground.py` the colors of the ground, `far.py` the hills beyond the map, `asphalt.py` the grain and the cracks of the roads. Each says at the top what it needs. `src/game/ground.ts` and `src/game/horizon.ts` draw them. In winter one rule in `ground.ts` turns whatever is straw-colored green, near and far.
 
 ### Models
 

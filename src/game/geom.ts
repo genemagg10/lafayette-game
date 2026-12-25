@@ -200,6 +200,8 @@ export class Blockers {
   private cell = 42
   private grid = new Map<string, Block[]>()
   private year = 2026
+  /** Round things to walk around: tree trunks. */
+  posts: ((x: number, z: number, reach: number) => { x: number; z: number; y: number; r: number }[]) | null = null
 
   setYear(year: number): void {
     this.year = year
@@ -336,6 +338,17 @@ export class Blockers {
           hit = true
         }
       }
+    }
+    for (const post of this.posts?.(px, pz, radius) ?? []) {
+      if (feetY != null && feetY > post.y + 7) continue
+      const dx = px - post.x
+      const dz = pz - post.z
+      const d = Math.hypot(dx, dz)
+      const need = post.r + radius
+      if (d >= need) continue
+      px = post.x + (d > 0.001 ? dx / d : 1) * (need + 0.02)
+      pz = post.z + (d > 0.001 ? dz / d : 0) * (need + 0.02)
+      hit = true
     }
     return { x: px, z: pz, hit }
   }

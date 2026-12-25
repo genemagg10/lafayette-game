@@ -54,13 +54,6 @@ export function plazaPark(site: Site): void {
   statue(site)
   beds(site)
   sign(site)
-  for (const [x, z, kind] of [
-    [567, -431.2, 'plane'],
-    [585.5, -434.6, 'plane'],
-    [594, -437, 'plane'],
-    [565.4, -418.6, 'gum'],
-    [576, -434, 'plane'],
-  ] as const) site.tree(x, z, kind)
 }
 
 /** Twin rows of dark posts under crossed beams, with wisteria over the top. */

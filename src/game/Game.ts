@@ -15,13 +15,14 @@ import { Discover, type ViewSpot } from './discover.ts'
 import { loadStories } from './stories.ts'
 import { loadStorefronts } from './storefronts.ts'
 import { Hud } from './ui.ts'
-import { blurAmount, createTextures, eraFilm, gradeGolden, type Textures } from './materials.ts'
+import { blurAmount, createTextures, eraFilm, gradeGolden, loadWear } from './materials.ts'
 import { castGlow } from './people.ts'
 import { Picture, prefersMobile, type Quality } from './pipeline.ts'
 import { Meadow } from './meadow.ts'
-import { Horizon } from './horizon.ts'
-import { loadDiablo } from './diablo.ts'
+import { Forest, loadForest } from './forest.ts'
+import { Horizon, loadFarPhoto, loadHorizon } from './horizon.ts'
 import { streamSurfaces } from './cc0.ts'
+import { loadCover, loadGround } from './ground.ts'
 import { buildFreeway } from './freeway.ts'
 import { Wildlife } from './wildlife.ts'
 import { addBanners } from './banners.ts'
@@ -174,7 +175,6 @@ const KID_HEIGHT = 1.5
 export class Game {
   private picture!: Picture
   private meadow: Meadow | null = null
-  private horizon: Horizon | null = null
   private wildlife: Wildlife | null = null
   private readonly look = new THREE.Vector3()
   private readonly scene = new THREE.Scene()
@@ -256,7 +256,7 @@ export class Game {
   private filmClock = 1
   constructor() {
     const canvas = document.querySelector('#view') as HTMLCanvasElement
-    this.camera = new THREE.PerspectiveCamera(58, 1, 0.25, 9000)
+    this.camera = new THREE.PerspectiveCamera(58, 1, 0.25, 15000)
     this.input = new Input(canvas)
     if (this.dev) (window as unknown as { lafayette: Game }).lafayette = this
     this.wash = new Wash(this.scene)
@@ -286,7 +286,6 @@ export class Game {
       const season = this.atmo.toggleSeason()
       this.world.setSeason(season)
       this.meadow?.setSeason(season)
-      this.horizon?.setSeason(season)
       this.hud.setSeasonLabel(season)
     }
     this.hud.onHour = (h) => {
@@ -368,6 +367,18 @@ export class Game {
       const kids = loadKids(base)
       // Awaited further down. A failure before then is not a stray one.
       kids.catch(() => undefined)
+      const cover = loadCover(base).catch((err) => {
+        console.warn(err)
+        return null
+      })
+      const hills = loadHorizon(base).catch((err) => {
+        console.warn(err)
+        return null
+      })
+      const woods = loadForest(base, this.quality === 'low').catch((err) => {
+        console.warn(err)
+        return null
+      })
       const [meta, roads, water, tileset, homes, shops, stories, storefronts, terrainBuf, splats, eraLines, history] = await Promise.all([
         this.getJSON<Meta>(`${base}data/meta.json`),
         this.getJSON<Road[]>(`${base}data/roads.json`),
@@ -395,8 +406,15 @@ export class Game {
       this.world.fetchAround(START.x, START.z, NEIGHBOURS)
       await pictureReady
       if (this.picture.terminal) return
+      const land = loadGround(this.picture.renderer, base, 'small')
+      this.world.cover = await cover
       await finish(this.world.raise(water))
       this.scene.add(buildFreeway(BART_MEDIAN, (x, z) => height.sample(x, z)))
+      const far = await hills
+      if (far) new Horizon(this.scene, far)
+      const trees = await woods
+      if (trees) this.world.plant(new Forest(trees, height), this.quality)
+      await land
       this.hud.building(0.45)
       await this.world.preload(START.x, START.z, 0)
       this.world.dressStreets()
@@ -481,16 +499,16 @@ export class Game {
       this.walker.group.visible = false
       this.input.allowLock = false
       this.focus.set(START.x, 160, START.z)
-      this.furnish(textures, height, water)
+      this.furnish(height, water)
       this.hud.building(0.65)
       // The flyover sees the next blocks too. Somebody already waiting to play does not need them yet.
       await this.world.preload(START.x, START.z, NEIGHBOURS, () => this.eager)
       await this.raiseCurtain()
       // Finer maps and models. The town is already playable, so nothing waits for them.
       void streamSurfaces(this.picture.renderer, base)
-      void loadDiablo(base).then((grid) => {
-        if (grid) this.world.later(() => this.horizon?.useDiablo(grid))
-      })
+      if (this.quality !== 'low') void loadGround(this.picture.renderer, base, 'full')
+      void loadWear(base)
+      void loadFarPhoto(this.picture.renderer, base)
       void loadCars(base).then((cars) => {
         this.car.dress(cars.suv, 0x2f5a4d)
         this.vintage.dress(cars.classic, 0xe9d9b4)
@@ -503,14 +521,10 @@ export class Game {
   }
 
   /** Scenery that can turn up after the streets. The world builds it between frames, in this order. */
-  private furnish(textures: Textures, height: Heightfield, water: WaterFile): void {
+  private furnish(height: Heightfield, water: WaterFile): void {
     const { world } = this
     world.furnish(water)
     world.later((stage) => this.buildTrain(stage))
-    world.later((stage) => {
-      this.horizon = new Horizon(stage, height, textures.oak)
-      this.horizon.setSeason(this.atmo.season)
-    })
     world.later((stage) => {
       addBanners(stage, height)
     })
@@ -844,7 +858,7 @@ export class Game {
     const ground = this.world.height.sample(anchorX, anchorZ)
     const agl = this.mode === 'title' ? this.camera.position.y - ground : pos.agl
     projectSun(this.camera, this.atmo.sunDir)
-    this.horizon?.update(this.camera)
+    this.world.forest?.update(this.camera, this.atmo.sunDir, this.mode === 'play' && !this.photo ? this.cam.subject : null)
     this.wildlife?.update(dt, this.atmo.time, this.atmo.sunAlt, { x: pos.x, z: pos.z })
     const watch = this.townClock?.getObjectByName('watch')
     if (watch) watch.rotation.y = Math.sin(now / 900) * 0.35

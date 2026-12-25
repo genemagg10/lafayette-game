@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { F_BUILDING, F_PARKING, F_ROAD, F_WATER, type Heightfield } from './height.ts'
+import { Cover, groundColour, seasonal } from './ground.ts'
 import { grassMaterial, flowerMaterial, meadowReach } from './materials.ts'
 import { hash01 } from './math.ts'
 import type { Work } from './slices.ts'
@@ -53,7 +54,7 @@ export class Meadow {
   season: Season = 'summer'
   /** Driveways and asphalt. */
   keepOff: ((x: number, z: number) => boolean) | null = null
-  /** What the ground is: 0 paving or town soil, 1 open hill, 2 lawn. */
+  /** What grows at a place. See `Cover`. */
   cover: ((x: number, z: number) => number) | null = null
   private quality: keyof typeof TIER
   private dirty = true
@@ -67,7 +68,7 @@ export class Meadow {
   constructor(scene: THREE.Object3D, height: Heightfield, quality: keyof typeof TIER) {
     this.height = height
     this.quality = quality
-    this.grass = new THREE.InstancedMesh(clump(1.05, 0.46), grassMaterial(), GRASS_MAX)
+    this.grass = new THREE.InstancedMesh(clump(1.05, 0.46), grassMaterial((xz) => seasonal(groundColour(xz).rgb as never)), GRASS_MAX)
     this.flowers = new THREE.InstancedMesh(clump(0.62, 0.42), flowerMaterial(), FLOWER_MAX)
     this.flowers.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(FLOWER_MAX * 3), 3)
     for (const mesh of [this.grass, this.flowers]) {
@@ -145,12 +146,12 @@ export class Meadow {
         // Thin out with distance, where clumps overlap on screen.
         if (n < (d / span) * 0.5 - 0.08) continue
         if (!this.open(px, pz)) continue
-        const cover = this.cover?.(px, pz) ?? 1
-        if (cover < 0.5) continue
+        const cover = this.cover?.(px, pz) ?? Cover.straw
+        if (cover === Cover.paved || (cover === Cover.litter && hash01(seed + 5) > 0.22)) continue
         slope.set(h.sample(px - 1, pz) - h.sample(px + 1, pz), 2, h.sample(px, pz - 1) - h.sample(px, pz + 1)).normalize()
         frame.quaternion.setFromUnitVectors(up, slope).multiply(spin.setFromAxisAngle(up, n * 40))
         frame.position.set(px, h.sample(px, pz) - 0.02, pz)
-        const lawn = cover > 1.5
+        const lawn = cover === Cover.lawn
         const tall = lawn ? 0.3 + n * 0.16 : 0.6 + hash01(seed + 3) * 0.75
         frame.scale.set(0.85 + n * 0.45, tall, 0.85 + n * 0.45)
         frame.updateMatrix()

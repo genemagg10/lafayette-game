@@ -49,20 +49,3 @@ export function landmarkAt(x: number, z: number): Landmark | undefined {
 export function looseLandmarks(x0: number, z0: number, x1: number, z1: number) {
   return LOOSE.filter((item) => item.x >= x0 && item.x < x1 && item.z >= z0 && item.z < z1)
 }
-
-/** Street trees leave a gap in front of these, so each landmark can be seen from across the road. */
-const OPEN: [x: number, z: number, r: number][] = [
-  [328, -404, 7],
-  [282, -398, 9],
-  [434, -420, 7],
-  [434, -378, 7],
-  [676, -455, 8],
-  [640, -404, 14],
-  [600, -408, 12],
-  [578, -406, 10],
-  [809, -482, 6],
-]
-
-export function openView(x: number, z: number): boolean {
-  return OPEN.some(([ox, oz, r]) => Math.hypot(x - ox, z - oz) < r)
-}
