@@ -995,6 +995,22 @@ export class Game {
     }
   }
 
+  /** Said once a session for each kind of ride. */
+  private coach(ride: Mount): void {
+    if (this.coached.has(ride.kind)) return
+    this.coached.add(ride.kind)
+    const touch = this.input.usingTouch
+    const turbo = touch ? 'Tap Turbo to keep getting faster.' : 'Hold Shift for turbo.'
+    const trick = ride instanceof Car
+      ? touch ? 'Hold Drift in a bend, then let go for a boost.' : 'Hold Space in a bend to drift, then let go for a boost.'
+      : ride instanceof Bike
+        ? touch ? 'Hold Hop, then let go. Steer as you leave the ground to spin.' : 'Hold Space, then let go to hop. Steer as you leave the ground to spin.'
+        : ''
+    this.hud.toast(`${turbo} ${trick}`.trim())
+  }
+
+  private readonly coached = new Set<string>()
+
   /** What the player is asking of the ride. */
   private hands(ride: Mount): VehicleInput {
     const { input } = this
@@ -1108,7 +1124,7 @@ export class Game {
     if (this.walker.flying) this.travelSettle = true
     if (this.ride !== 'foot') this.dismount()
     ride.place(x, z, heading, this.world)
-    this.hud.poof(kind === 'bike' ? 'Bike' : kind === 'heli' ? 'Helicopter' : 'Car')
+    if (this.coached.has(ride.kind)) this.hud.poof(kind === 'bike' ? 'Bike' : kind === 'heli' ? 'Helicopter' : 'Car')
     this.audio.whoosh(0.7)
     this.mount(ride, true)
   }
@@ -1159,6 +1175,7 @@ export class Game {
     const offer = this.garage.offer(this.walker.x, this.walker.z, this.walker.y)
     const loan = offer && this.garage.borrow(offer)
     if (!loan) return
+    const fresh = !this.coached.has('car')
     this.mount(loan.car, true)
     this.feats.tell('borrow')
     if (loan.first) {
@@ -1168,7 +1185,7 @@ export class Game {
         history: 'The town gave you a big brass key for being such good neighbors. It turns out it starts every car in Lafayette.',
         line: `${loan.line} Leave the car anywhere. It knows its own way home.`,
       })
-    } else this.hud.toast(loan.line)
+    } else if (!fresh) this.hud.toast(loan.line)
   }
 
   private mount(ride: Mount, cutCam: boolean): void {
@@ -1183,6 +1200,7 @@ export class Game {
     this.active = ride
     ride.dip(ride instanceof Bike ? 0.5 : 0.9)
     if (ride instanceof Car) this.audio.door()
+    this.coach(ride)
     this.walker.sit(true, ride instanceof Bike ? ride.pedals : null)
     ride.seat.add(this.walker.group)
     this.walker.group.position.set(0, -this.walker.hipY, 0)

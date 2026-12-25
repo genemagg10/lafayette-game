@@ -40,6 +40,8 @@ interface Stance {
 const COIL: Stance = { upperarm: [-1.15, 0.22], lowerarm: [0.12, 0], thigh: [1.25, 0.1], calf: [-1.95, 0], foot: [0.7, 0], spine: -0.62, head: 0.45 }
 /** Off the toes, everything straight, arms shot out ahead and up. */
 const SPRING: Stance = { upperarm: [2.62, 0.1], lowerarm: [0.08, 0], thigh: [-0.14, 0.03], calf: [-0.06, 0], foot: [-0.85, 0], spine: 0.1, head: 0.2 }
+/** Flying flat out, arms straight ahead. */
+const SOAR: Stance = { ...SPRING, upperarm: [3, 0.07] }
 
 export class Walker {
   readonly group = new THREE.Group()
@@ -495,7 +497,7 @@ export class Walker {
         this.vx -= (ox / olen) * into
         this.vz -= (oz / olen) * into
       }
-      if (into < -4) this.turbo = 0
+      if (into < -4) this.turbo *= 0.5
     }
     nx = resolved.x
     nz = resolved.z
@@ -610,7 +612,7 @@ export class Walker {
       b.calf_r.rotation.x = this.kid.flight === 'dart' ? -1.2 : -0.38
       b.foot_l.rotation.x = b.foot_r.rotation.x = -0.6
       // Fast, or just off the ground: arms out ahead.
-      this.lay(SPRING, Math.max(this.reaching, this.turbo * level * 0.9), true)
+      this.lay(SOAR, this.turbo * level * 0.95, true)
       if (this.reaching > 0) this.lay(SPRING, this.reaching * (1 - level * 0.6))
       // Lying level, it trails along the back.
       this.poseCape(clamp(0.5 + this.airSpeed / 16, 0.5, 1.25) * (1 - 0.8 * level))

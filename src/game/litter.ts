@@ -172,7 +172,7 @@ export class Litter {
     if (away < 0.5) return
     const ux = (px - road.x) / away
     const uz = (pz - road.z) / away
-    const out = road.w * 0.5 + 0.75
+    const out = road.w * 0.55 + 0.6
     const downtown = Math.hypot(px - 500, pz + 430) < 480
     const pick = hash01(seed + 3)
     const kind: Thing = downtown ? (pick < 0.55 ? 'cone' : pick < 0.8 ? 'box' : 'bin') : pick < 0.82 ? 'bin' : pick < 0.93 ? 'box' : 'cone'
@@ -181,11 +181,12 @@ export class Litter {
     for (let n = 0; n < count; n++) {
       const x = road.x + ux * out - uz * (n - 1) * gap
       const z = road.z + uz * out + ux * (n - 1) * gap
-      if (world.isDeep(x, z) || world.paved(x, z) || world.blockers.resolve(x, z, 0.4).hit) continue
+      const y = world.surface(x, z, null)
+      if (world.isDeep(x, z) || world.onPaved(x, z, y) || world.blockers.resolve(x, z, 0.4).hit) continue
       const size = kind === 'box' ? 0.75 + hash01(seed + n * 5) * 0.55 : 1
       const facing = Math.atan2(-ux, -uz) + (hash01(seed + n * 11) - 0.5) * (kind === 'box' ? 2 : 0.25)
       this.items.push({
-        kind, cell: key, x, y: world.surface(x, z, null) + KINDS[kind].half * size, z, vx: 0, vy: 0, vz: 0,
+        kind, cell: key, x, y: y + KINDS[kind].half * size, z, vx: 0, vy: 0, vz: 0,
         turn: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), facing),
         axis: new THREE.Vector3(1, 0, 0), spin: 0, still: true, hit: false, size,
         tint: new THREE.Color(kind === 'bin' ? CARTS[n % 3] : 0xffffff),

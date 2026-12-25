@@ -123,7 +123,10 @@ export class Garage {
     if (this.waver) this.waver.person.root.visible = false
     const right = rightFromHeading(heading)
     // On the curb side, a step back from the car.
-    const at = this.world.blockers.resolve(x + right.x * side - right.z * 1.2, z + right.z * side + right.x * 1.2, 0.4)
+const tx = x + right.x * side - right.z * 1.2
+    const tz = z + right.z * side + right.x * 1.2
+    // Clear of walls, trunks and lampposts.
+    const at = this.world.escapeRig(tx, this.world.surface(tx, tz, null) + 0.8, tz)
     person.root.position.set(at.x, this.world.surface(at.x, at.z, null), at.z)
     person.root.visible = true
     this.waver = { person, t: 0, heading }

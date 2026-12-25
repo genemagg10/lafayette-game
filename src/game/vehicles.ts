@@ -218,11 +218,13 @@ abstract class Vehicle {
       this.x += dx
       this.z += dz
       const into = this.deflect(dx / len, dz / len, bounce)
+      // Caught at one end, it swings round and carries on along the wall. Dead centre, it picks a side.
+      let side = (-dx * fz + dz * fx) / len
+      if (Math.abs(side) < 0.2) side = 0.2 * (Math.sign(side) || 1)
+      this.heading += (Math.sign(end) || 1) * side * Math.min(0.16, 0.008 + into * 0.014)
       if (into < 0.4) continue
       this.knock = Math.max(this.knock, into)
-      // Caught at one end, it swings round and carries on along the wall.
-      const side = (-dx * fz + dz * fx) / len
-      this.heading += Math.sign(end) * side * Math.min(0.16, into * 0.014)
+      if (into > 4) this.turbo *= 0.4
       this.nod.v -= Math.sign(end || 1) * Math.min(2, into * 0.13)
       this.sway.v += side * Math.min(2, into * 0.14)
     }
@@ -382,11 +384,11 @@ export class Bike extends Vehicle {
       this.airTime = 0
       this.hopped = true
       this.heave.v += 1.5
-      if (Math.abs(input.steer) > 0.45) {
+      if (Math.abs(this.wheel) > 0.4) {
         this.spins = 1
         this.twistLeft = Math.PI * 2
         // All the way round in time for the landing.
-        this.twistRate = (Math.sign(input.steer) * Math.PI * 2) / ((2 * this.vy) / GRAVITY - 0.06)
+        this.twistRate = (Math.sign(this.wheel) * Math.PI * 2) / ((2 * this.vy) / GRAVITY - 0.06)
       }
     }
     if (!input.handbrake) this.crouch = 0
@@ -408,7 +410,7 @@ export class Bike extends Vehicle {
     const effort = push ? clamp(0.25 + this.turbo - this.speed * 0.012, 0, 1) : 0
     this.rock = damp(this.rock, effort, 5, dt)
     this.heave.step(dt, -this.crouch * 0.5)
-    this.nod.step(dt, (push ? 0.03 + this.turbo * 0.05 : 0) - (input.throttle < -0.1 && this.speed > 2 ? 0.09 : 0) + this.crouch * 0.4)
+    this.nod.step(dt, (push ? 0.03 + this.turbo * 0.05 : 0) - (input.throttle < -0.1 && this.speed > 2 ? 0.09 : 0) - this.crouch * 0.12)
     this.sway.step(dt, 0)
     this.frame.position.y = Math.max(0, this.heave.x * 0.4)
     this.frame.rotation.set(this.nod.x, -this.twist, -this.lean + this.sway.x * 0.4 + Math.sin(this.pedals.turn) * this.rock * 0.1)

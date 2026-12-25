@@ -8,7 +8,7 @@ const RIG: Record<CamKind, { dist: number; look: number; fov: number }> = {
   foot: { dist: 4.7, look: 1.42, fov: 60 },
   bike: { dist: 5.1, look: 1.35, fov: 64 },
   car: { dist: 7.4, look: 1.5, fov: 60 },
-  heli: { dist: 16.5, look: 1.6, fov: 66 },
+  heli: { dist: 11.5, look: 1.6, fov: 66 },
   fly: { dist: 8.6, look: 1.3, fov: 62 },
 }
 
