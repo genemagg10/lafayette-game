@@ -1,18 +1,24 @@
 import * as THREE from 'three'
-import { MeshStandardNodeMaterial } from 'three/webgpu'
-import { attribute, float, step, uniform, vec3 } from 'three/tsl'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
+import { carLamps, carMaterial, glassMaterial } from './carpaint.ts'
 import { SHADOW_LAYER } from './forest.ts'
 import { Instances } from './instances.ts'
 import type { GroundPatches } from './shade.ts'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 
-export const CAR_KINDS = ['sedan', 'hatch', 'suv', 'pickup', 'classic'] as const
+export { carLamps } from './carpaint.ts'
+
+export const CAR_KINDS = ['sedan', 'ev', 'hatch', 'suv', 'offroad', 'minivan', 'pickup', 'van', 'bus', 'classic'] as const
 export type CarKind = (typeof CAR_KINDS)[number]
 
 export interface CarModel {
   body: THREE.BufferGeometry
+  /** The windows, which can be seen through. The models below have solid ones. */
+  glass: THREE.BufferGeometry
   wheel: THREE.BufferGeometry
-  /** Body and wheels in one, from fewer triangles. */
+  /** Body and wheels in one, for a few car lengths away. */
+  mid: THREE.BufferGeometry
+  /** The same from fewer triangles, for down the street. */
   far: THREE.BufferGeometry
   /** The same from a few hundred, for cars across a lot, and for the shadow of any that is not right here. */
   low: THREE.BufferGeometry
@@ -20,6 +26,11 @@ export interface CarModel {
   track: number
   front: number
   rear: number
+  /** From bumper to bumper, and from door to door. */
+  long: number
+  wide: number
+  /** Where the driver sits. */
+  seat: [number, number, number]
 }
 
 /** Anything drawn by the fleet. Parked cars leave the moving fields alone. */
@@ -37,70 +48,92 @@ export interface CarState {
   brake: number
   /** Metres per second. Only cars with a driver have one. */
   v?: number
+  /** On its way home by itself. */
+  empty?: boolean
   /** How far off it is drawn, for one that is seen from farther away than the rest. */
   reach?: number
 }
 
-/** Head and tail lamps. 0 by day. */
-export const carLamps = uniform(0)
+const loader = new GLTFLoader()
+loader.setMeshoptDecoder(MeshoptDecoder)
+const models = new Map<CarKind, Promise<CarModel>>()
+/** Somebody to sit in the ones that are moving. Comes with the sedan. */
+let driver: THREE.BufferGeometry | null = null
 
-let material: MeshStandardNodeMaterial | null = null
-
-/**
- * Every part of every car. Colour and finish are per vertex; `paint` is per car, with the
- * brake light in its fourth value, or -1 when all its lamps are off.
- */
-function carMaterial(): MeshStandardNodeMaterial {
-  if (material) return material
-  type V = { rgb: ReturnType<typeof vec3>; a: ReturnType<typeof float>; x: ReturnType<typeof float>; y: ReturnType<typeof float>; z: ReturnType<typeof float>; w: ReturnType<typeof float> }
-  const tint = attribute('_tint', 'vec4') as unknown as V
-  const surf = attribute('_surf', 'vec4') as unknown as V
-  const paint = attribute('paint', 'vec4') as unknown as V
-  const mat = new MeshStandardNodeMaterial({ envMapIntensity: 1.25 })
-  // Colour was baked as a square root.
-  const base = tint.rgb.mul(tint.rgb)
-  mat.colorNode = base.mul(paint.rgb.sub(1).mul(tint.a).add(1)) as never
-  mat.roughnessNode = surf.x as never
-  mat.metalnessNode = surf.y as never
-  const lamps = carLamps.mul(step(-0.5, paint.w))
-  mat.emissiveNode = vec3(1, 0.93, 0.78).mul(surf.z).mul(lamps.mul(3.2).add(0.05)).add(vec3(1, 0.03, 0.02).mul(surf.w).mul(lamps.mul(0.55).add(paint.w.max(0).mul(1.7)).add(0.05))) as never
-  material = mat
-  return mat
+/** Places are stored as 16-bit steps, and directions with a spare fourth number that WebGPU has no use for. */
+function unpack(geo: THREE.BufferGeometry, span: number): THREE.BufferGeometry {
+  for (const [name, scale] of [['position', span], ['normal', 1]] as const) {
+    const from = geo.getAttribute(name)
+    const to = new Float32Array(from.count * 3)
+    for (let i = 0; i < from.count; i++) to.set([from.getX(i) * scale, from.getY(i) * scale, from.getZ(i) * scale], i * 3)
+    geo.setAttribute(name, new THREE.BufferAttribute(to, 3))
+  }
+  geo.computeBoundingBox()
+  geo.computeBoundingSphere()
+  return geo
 }
 
-let models: Promise<Record<CarKind, CarModel>> | null = null
+async function open(url: string): Promise<{ part: (name: string) => THREE.BufferGeometry; has: (name: string) => boolean; sizes: Record<string, unknown> }> {
+  const { scene } = await loader.loadAsync(url)
+  let span = 1
+  let sizes = {}
+  scene.traverse(({ userData }) => {
+    if (!userData.span) return
+    span = userData.span
+    sizes = { ...sizes, ...userData }
+  })
+  return { part: (name) => unpack((scene.getObjectByName(name) as THREE.Mesh).geometry, span), has: (name) => !!scene.getObjectByName(name), sizes }
+}
 
-export function loadCars(base: string): Promise<Record<CarKind, CarModel>> {
-  models ??= Promise.all(
-    CAR_KINDS.map(async (kind) => {
-      const { scene } = await new GLTFLoader().loadAsync(`${base}assets/cars/${kind}.glb`)
-      const part = (name: string) => scene.getObjectByName(name) as THREE.Mesh
-      const { radius, track, front, rear } = part('wheel').userData as Pick<CarModel, 'radius' | 'track' | 'front' | 'rear'>
-      return [kind, { body: part('body').geometry, wheel: part('wheel').geometry, far: part('far').geometry, low: part('low').geometry, radius, track, front, rear }] as const
-    }),
-  ).then((list) => Object.fromEntries(list) as Record<CarKind, CarModel>)
-  return models
+export function loadCar(base: string, kind: CarKind): Promise<CarModel> {
+  let found = models.get(kind)
+  if (!found) {
+    found = open(`${base}assets/cars/${kind}.glb`).then(({ part, has, sizes }) => {
+      if (has('driver')) driver = part('driver')
+      const { radius, track, front, rear, long, wide, seat } = sizes as unknown as CarModel
+      return { body: part('body'), glass: part('glass'), wheel: part('wheel'), mid: part('mid'), far: part('far'), low: part('low'), radius, track, front, rear, long, wide, seat }
+    })
+    // Try again the next time somebody asks.
+    found.catch(() => models.delete(kind))
+    models.set(kind, found)
+  }
+  return found
+}
+
+/** The parts of something there is only one of. */
+export async function loadCraft<T extends string>(base: string, name: string, parts: readonly T[]): Promise<Record<T, THREE.BufferGeometry>> {
+  const { part } = await open(`${base}assets/cars/${name}.glb`)
+  return Object.fromEntries(parts.map((name) => [name, part(name)])) as Record<T, THREE.BufferGeometry>
+}
+
+/** One part of one vehicle as an ordinary mesh, with a paint of its own. */
+export function painted(source: THREE.BufferGeometry, c: THREE.Color, glass = false): THREE.Mesh<THREE.BufferGeometry> {
+  const geo = source.clone()
+  const count = geo.getAttribute('position').count
+  const data = new Float32Array(count * 4)
+  for (let i = 0; i < count; i++) data.set([c.r, c.g, c.b, 0], i * 4)
+  geo.setAttribute('paint', new THREE.BufferAttribute(data, 4))
+  const mesh = new THREE.Mesh(geo, glass ? glassMaterial() : carMaterial())
+  mesh.castShadow = !glass
+  mesh.receiveShadow = !glass
+  if (glass) mesh.renderOrder = GLAZED
+  return mesh
 }
 
 /** One car as ordinary meshes, for the ones you can drive. */
 export function singleCar(model: CarModel, c: THREE.Color): { body: THREE.Mesh; wheel: () => THREE.Mesh; paint: THREE.BufferAttribute[] } {
-  const paint: THREE.BufferAttribute[] = []
-  const dressed = (source: THREE.BufferGeometry) => {
-    const geo = source.clone()
-    const count = geo.getAttribute('position').count
-    const data = new Float32Array(count * 4)
-    for (let i = 0; i < count; i++) data.set([c.r, c.g, c.b, 0], i * 4)
-    const attr = new THREE.BufferAttribute(data, 4)
-    geo.setAttribute('paint', attr)
-    paint.push(attr)
-    const mesh = new THREE.Mesh(geo, carMaterial())
-    mesh.castShadow = true
-    mesh.receiveShadow = true
-    return mesh
-  }
-  const body = dressed(model.body)
-  const wheel = dressed(model.wheel)
-  return { body, wheel: () => wheel.clone(), paint }
+  const body = painted(model.body, c)
+  const glass = painted(model.glass, c, true)
+  body.add(glass)
+  const wheel = painted(model.wheel, c)
+  // The sun sees the same stand-in as for the rest of the traffic, or fine stripes of its own shadow run along the doors.
+  body.castShadow = wheel.castShadow = false
+  const stand = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', model.far.getAttribute('position')).setIndex(model.far.index), UNSEEN)
+  stand.scale.copy(SHRINK.cast)
+  stand.castShadow = true
+  stand.layers.set(SHADOW_LAYER)
+  body.add(stand)
+  return { body, wheel: () => wheel.clone(), paint: [body, glass, wheel].map((mesh) => mesh.geometry.getAttribute('paint') as THREE.BufferAttribute) }
 }
 
 interface Batch {
@@ -110,13 +143,19 @@ interface Batch {
   n: number
 }
 
+/** Windows go on after the soft patches on the ground, which are seen through them. */
+const GLAZED = 3
+
 /**
- * Each model is drawn in batches: detailed with separate wheels close by, plainer down the street, and
- * a few hundred triangles across a parking lot. Shadows come from stand-ins that only the sun sees.
+ * Each model is drawn in batches: the few nearest in full, with separate wheels and windows to see through, plainer
+ * ones down the street, and a few hundred triangles across a parking lot. Shadows come from stand-ins that only the
+ * sun sees.
  */
 const PARTS = {
-  body: { from: 'body', size: 20 },
-  wheel: { from: 'wheel', size: 80 },
+  body: { from: 'body', size: 12 },
+  glass: { from: 'glass', size: 12 },
+  wheel: { from: 'wheel', size: 48 },
+  mid: { from: 'mid', size: 40 },
   far: { from: 'far', size: 90 },
   low: { from: 'low', size: 420 },
   cast: { from: 'far', size: 20 },
@@ -124,26 +163,36 @@ const PARTS = {
 } as const
 type Part = keyof typeof PARTS
 /** Stand-ins are a little smaller than the car, so it is never in its own stand-in's shadow. */
-const SHRINK = { cast: new THREE.Vector3(0.975, 0.985, 0.985), castLow: new THREE.Vector3(0.93, 0.95, 0.95) }
+const SHRINK = { cast: new THREE.Vector3(0.95, 0.97, 0.98), castLow: new THREE.Vector3(0.93, 0.95, 0.95) }
 
-/** Metres from the camera: how far cars are drawn in full, plainly, and at all. */
+/** Metres from the camera to where each model gives way to the next, and the most cars drawn in full. */
 const REACH = {
-  high: { near: 32, middle: 95, range: 340 },
-  medium: { near: 22, middle: 70, range: 260 },
-  low: { near: 15, middle: 45, range: 180 },
+  high: { full: 12, near: 28, mid: 58, middle: 110, range: 340 },
+  medium: { full: 8, near: 20, mid: 38, middle: 75, range: 260 },
+  low: { full: 4, near: 13, mid: 24, middle: 48, range: 180 },
 }
+const SHIRTS = [0x8d3b34, 0x34506b, 0xb9b4a6, 0x3f5a45, 0x2b2c30, 0x9a7b4f, 0x6d5a7d, 0xd8d4c8].map((c) => new THREE.Color(c))
 /** Shadows beyond this are lost in the coarse part of the map. */
 const SHADED = 120
+
+const UNSEEN = new THREE.MeshBasicMaterial()
 
 /** Draws every car on the street and in the lots. */
 export class Fleet {
   private readonly batches = new Map<string, Batch>()
-  private models: Record<CarKind, CarModel> | null = null
+  private readonly models = new Map<CarKind, CarModel | null>()
+  private readonly scene: THREE.Scene
+  private readonly base: string
+  private readonly shirts = new WeakMap<CarState, THREE.Color>()
+  private shirt = 0
+  /** Cars close enough to be drawn in full, and how far off each is. Kept between frames to save making them again. */
+  private readonly close: { car: CarState; d: number }[] = []
   private readonly shade: GroundPatches
   private readonly glow: GroundPatches
   private readonly frame = new THREE.Object3D()
   private readonly axle = new THREE.Object3D()
   private readonly out = new THREE.Matrix4()
+  private readonly spare = new THREE.Matrix4()
   private readonly view = new THREE.Frustum()
   private readonly spot = new THREE.Vector3()
   private reach = REACH.high
@@ -153,38 +202,45 @@ export class Fleet {
     this.glow = glow
     this.frame.rotation.order = 'YXZ'
     this.axle.rotation.order = 'YXZ'
-    const unseen = new THREE.MeshBasicMaterial()
-    void loadCars(base)
-      .then((loaded) => {
-        for (const kind of CAR_KINDS) {
-          for (const [part, { from, size }] of Object.entries(PARTS) as [Part, (typeof PARTS)[Part]][]) {
-            const casts = part === 'cast' || part === 'castLow'
-            const source = loaded[kind][from]
-            const geo = new THREE.BufferGeometry()
-            for (const [name, attr] of Object.entries(source.attributes)) if (!casts || name === 'position') geo.setAttribute(name, attr)
-            geo.setIndex(source.index)
-            let paint: THREE.InstancedBufferAttribute | null = null
-            if (!casts) {
-              paint = new THREE.InstancedBufferAttribute(new Float32Array(size * 4), 4)
-              paint.setUsage(THREE.DynamicDrawUsage)
-              geo.setAttribute('paint', paint)
-            }
-            const mesh = new Instances(geo, casts ? unseen : carMaterial(), size)
-            mesh.setUsage(THREE.DynamicDrawUsage)
-            mesh.name = `fleet-${kind}-${part}`
-            mesh.castShadow = casts
-            mesh.receiveShadow = !casts
-            if (casts) mesh.layers.set(SHADOW_LAYER)
-            mesh.frustumCulled = false
-            mesh.shown = 0
-            mesh.visible = false
-            scene.add(mesh)
-            this.batches.set(`${kind}:${part}`, { mesh, paint, n: 0 })
-          }
-        }
-        this.models = loaded
+    this.scene = scene
+    this.base = base
+  }
+
+  /** Models come the first time one is wanted, so nobody waits for a bus in 1955. */
+  private want(kind: CarKind): void {
+    this.models.set(kind, null)
+    void loadCar(this.base, kind)
+      .then((model) => {
+        for (const [part, { from, size }] of Object.entries(PARTS) as [Part, (typeof PARTS)[Part]][]) this.add(`${kind}:${part}`, part, model[from], size)
+        if (driver && !this.batches.has('driver')) this.add('driver', 'body', driver, 24)
+        this.models.set(kind, model)
       })
-      .catch((err) => console.warn('cars unavailable', err))
+      .catch((err) => console.warn('car unavailable', err))
+  }
+
+  private add(key: string, part: Part, source: THREE.BufferGeometry, size: number): void {
+    const casts = part === 'cast' || part === 'castLow'
+    const geo = new THREE.BufferGeometry()
+    for (const [name, attr] of Object.entries(source.attributes)) if (!casts || name === 'position') geo.setAttribute(name, attr)
+    geo.setIndex(source.index)
+    let paint: THREE.InstancedBufferAttribute | null = null
+    if (!casts) {
+      paint = new THREE.InstancedBufferAttribute(new Float32Array(size * 4), 4)
+      paint.setUsage(THREE.DynamicDrawUsage)
+      geo.setAttribute('paint', paint)
+    }
+    const mesh = new Instances(geo, casts ? UNSEEN : part === 'glass' ? glassMaterial() : carMaterial(), size)
+    mesh.setUsage(THREE.DynamicDrawUsage)
+    mesh.name = `fleet-${key}`
+    mesh.castShadow = casts
+    mesh.receiveShadow = !casts && part !== 'glass'
+    if (part === 'glass') mesh.renderOrder = GLAZED
+    if (casts) mesh.layers.set(SHADOW_LAYER)
+    mesh.frustumCulled = false
+    mesh.shown = 0
+    mesh.visible = false
+    this.scene.add(mesh)
+    this.batches.set(key, { mesh, paint, n: 0 })
   }
 
   setQuality(tier: 'low' | 'medium' | 'high'): void {
@@ -197,40 +253,45 @@ export class Fleet {
   }
 
   draw(cars: Iterable<CarState>, camera: THREE.Camera): void {
-    if (!this.models) return
     for (const batch of this.batches.values()) batch.n = 0
     const eye = camera.position
     camera.updateWorldMatrix(true, false)
     this.view.setFromProjectionMatrix(this.out.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
-    const { near, middle, range } = this.reach
+    const { full, near, mid, middle, range } = this.reach
+    let close = 0
     for (const car of cars) {
       const d = Math.hypot(car.x - eye.x, car.z - eye.z)
       if (d > (car.reach ?? range)) continue
+      const model = this.models.get(car.kind)
+      if (!model) {
+        if (model === undefined) this.want(car.kind)
+        continue
+      }
       // Parked cars never move, so their lamps are off.
-      if (d < 130 && car.v !== undefined) beam(this.glow, car.x, car.y, car.z, car.heading, car.pitch)
+      if (d < 130 && car.v !== undefined) beam(this.glow, car.x, car.y, car.z, car.heading, car.pitch, model.long / 2)
       this.spot.set(car.x, car.y + 0.8, car.z)
       // A car just out of view can still throw its shadow into it.
       const inside = this.margin()
-      if (inside < -11 || (inside < -2.7 && d > SHADED)) continue
-      this.frame.position.set(car.x, car.y, car.z)
-      this.frame.rotation.set(car.pitch, -car.heading, car.roll)
-      this.frame.updateMatrix()
-      if (d < SHADED && !(d < near && this.stand('cast', car))) this.stand('castLow', car)
-      if (inside < -2.7) continue
-      if (d < 90) this.shade.put(car.x, car.y, car.z, car.heading, 2.5, 5.3, 0.72, car.pitch)
-      if (d > near || !this.put(`${car.kind}:body`, this.frame.matrix, car)) {
-        if (d > middle || !this.put(`${car.kind}:far`, this.frame.matrix, car)) this.put(`${car.kind}:low`, this.frame.matrix, car)
-        continue
-      }
-      const model = this.models[car.kind]
-      for (const z of [model.front, model.rear]) {
-        for (const side of [1, -1]) {
-          this.axle.position.set(side * model.track, model.radius, z)
-          this.axle.rotation.set(car.spin * -side, (side < 0 ? Math.PI : 0) + (z === model.front ? -car.steer : 0), 0)
-          this.axle.updateMatrix()
-          this.put(`${car.kind}:wheel`, this.out.multiplyMatrices(this.frame.matrix, this.axle.matrix), car)
-        }
-      }
+      const half = model.long / 2 + 0.4
+      if (inside < -8.5 - half || (inside < -half && d > SHADED)) continue
+      this.pose(car)
+      if (d < SHADED && !(d < near + 6 && this.stand('cast', car))) this.stand('castLow', car)
+      if (inside < -half) continue
+      if (d < 90) this.shade.put(car.x, car.y, car.z, car.heading, model.wide + 0.6, model.long + 0.55, 0.72, car.pitch)
+      if (d < near) {
+        const row = (this.close[close] ??= { car, d })
+        row.car = car
+        row.d = d
+        close += 1
+      } else if (d < mid && this.put(`${car.kind}:mid`, this.frame.matrix, car)) continue
+      else if (d > middle || !this.put(`${car.kind}:far`, this.frame.matrix, car)) this.put(`${car.kind}:low`, this.frame.matrix, car)
+    }
+    this.close.length = close
+    this.close.sort((a, b) => a.d - b.d)
+    for (const [i, { car }] of this.close.entries()) {
+      this.pose(car)
+      if (i < full && this.whole(car)) continue
+      if (!this.put(`${car.kind}:mid`, this.frame.matrix, car)) this.put(`${car.kind}:far`, this.frame.matrix, car)
     }
     for (const { mesh, paint, n } of this.batches.values()) {
       mesh.shown = n
@@ -242,6 +303,32 @@ export class Fleet {
       paint.addUpdateRange(0, n * 4)
       paint.needsUpdate = true
     }
+  }
+
+  private pose(car: CarState): void {
+    this.frame.position.set(car.x, car.y, car.z)
+    this.frame.rotation.set(car.pitch, -car.heading, car.roll)
+    this.frame.updateMatrix()
+  }
+
+  /** Everything there is to a car that is right here. */
+  private whole(car: CarState): boolean {
+    if (!this.put(`${car.kind}:body`, this.frame.matrix, car)) return false
+    this.put(`${car.kind}:glass`, this.frame.matrix, car)
+    const model = this.models.get(car.kind)!
+    for (const z of [model.front, model.rear]) {
+      for (const side of [1, -1]) {
+        this.axle.position.set(side * model.track, model.radius, z)
+        this.axle.rotation.set(car.spin * -side, (side < 0 ? Math.PI : 0) + (z === model.front ? -car.steer : 0), 0)
+        this.axle.updateMatrix()
+        this.put(`${car.kind}:wheel`, this.out.multiplyMatrices(this.frame.matrix, this.axle.matrix), car)
+      }
+    }
+    if (car.v === undefined || car.empty) return true
+    let shirt = this.shirts.get(car)
+    if (!shirt) this.shirts.set(car, (shirt = SHIRTS[this.shirt++ % SHIRTS.length]))
+    this.put('driver', this.out.copy(this.frame.matrix).multiply(this.spare.makeTranslation(...model.seat)), car, shirt)
+    return true
   }
 
   /** How far `spot` is inside the sides of the view, in metres. Negative outside. */
@@ -257,32 +344,39 @@ export class Fleet {
     return this.put(`${car.kind}:${part}`, this.out.copy(this.frame.matrix).scale(SHRINK[part]), car)
   }
 
-  private put(key: string, matrix: THREE.Matrix4, car: CarState): boolean {
+  private put(key: string, matrix: THREE.Matrix4, car: CarState, paint = car.paint): boolean {
     const batch = this.batches.get(key)
     if (!batch || batch.n >= batch.mesh.capacity) return false
     batch.mesh.setMatrixAt(batch.n, matrix)
-    batch.paint?.setXYZW(batch.n, car.paint.r, car.paint.g, car.paint.b, car.v === undefined && !car.brake ? -1 : car.brake)
+    batch.paint?.setXYZW(batch.n, paint.r, paint.g, paint.b, car.v === undefined && !car.brake ? -1 : car.brake)
     batch.n += 1
     return true
   }
 }
 
-/** Colours as they turn up in a California car park: mostly white, grey and black. */
-const PAINTS = [0xe9eaea, 0xe9eaea, 0xd9dadb, 0x9a9da0, 0x6e7276, 0x3a3d41, 0x17181a, 0x1c1d20, 0x24344d, 0x6d1a1c, 0x2d4a41, 0x8a8371, 0x3f5f7d]
-const CLASSIC_PAINTS = [0x9fc4bd, 0xe8dcc0, 0x7f2a2a, 0x24302c, 0x5d7f99, 0xc9b277, 0xd8d5cc]
+/** Colors as they turn up in a California car park: mostly white, grey and black. */
+const PAINTS = [0xe9eaea, 0xe9eaea, 0xe2e1dc, 0xc3c6c8, 0x9a9da0, 0x6e7276, 0x4a4d52, 0x3a3d41, 0x17181a, 0x101113, 0x1c1d20, 0x1d2f52, 0x2a5688, 0x7c1518, 0xa31d1d, 0x2d4a41, 0x857c69, 0x5d6b70]
+const CLASSIC_PAINTS = [0x74b0a6, 0xe8dcc0, 0x7f2a2a, 0x24302c, 0x5d86a8, 0xc9a95e, 0xd8d5cc, 0x17181a]
+/** What a dirt road suits, and what a fleet orders. */
+const TRAIL_PAINTS = [0xb9a27c, 0x4c5a3d, 0xd1531f, 0x8fa3a8, 0xe9eaea, 0x17181a, 0x1f5fa0]
+const FLEET_PAINTS = [0xe9eaea, 0xe9eaea, 0xe9eaea, 0x24425e, 0xb8bbbd]
+/** The share of each kind on the street, adding up to 1. */
+const MIX: [CarKind, number][] = [['suv', 0.32], ['sedan', 0.17], ['ev', 0.14], ['hatch', 0.1], ['pickup', 0.09], ['minivan', 0.08], ['offroad', 0.06], ['van', 0.04]]
 
-/** Headlamps on the road ahead of a car. */
-export function beam(glow: GroundPatches, x: number, y: number, z: number, heading: number, pitch: number): void {
-  const reach = 8.6
+/** Headlamps on the road ahead of a car. `nose` is how far its front is from its middle. */
+export function beam(glow: GroundPatches, x: number, y: number, z: number, heading: number, pitch: number, nose = 2.3): void {
+  const reach = nose + 6.3
   glow.put(x + Math.sin(heading) * reach, y + Math.sin(pitch) * reach, z - Math.cos(heading) * reach, heading, 6.4, 14, carLamps.value * 9, pitch)
 }
 
 export function carLook(seed: number, year: number): { kind: CarKind; paint: THREE.Color } {
   const a = Math.abs(Math.sin(seed * 12.9898) * 43758.5453) % 1
   const b = Math.abs(Math.sin(seed * 78.233) * 12345.678) % 1
-  if (year < 1970) return { kind: 'classic', paint: new THREE.Color(CLASSIC_PAINTS[Math.floor(b * CLASSIC_PAINTS.length)]) }
-  const kind: CarKind = a < 0.4 ? 'suv' : a < 0.68 ? 'sedan' : a < 0.86 ? 'hatch' : 'pickup'
-  return { kind, paint: new THREE.Color(PAINTS[Math.floor(b * PAINTS.length)]) }
+  const pick = (paints: number[]) => new THREE.Color(paints[Math.floor(b * paints.length)])
+  if (year < 1970) return { kind: 'classic', paint: pick(CLASSIC_PAINTS) }
+  let upTo = 0
+  const kind = MIX.find(([, share]) => (upTo += share) > a)?.[0] ?? 'suv'
+  return { kind, paint: pick(kind === 'offroad' ? TRAIL_PAINTS : kind === 'van' ? FLEET_PAINTS : PAINTS) }
 }
 
 export function parkedCar(x: number, y: number, z: number, heading: number, seed: number, year: number): CarState {

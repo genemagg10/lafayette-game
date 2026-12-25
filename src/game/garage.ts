@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { loadCars, type CarKind, type CarModel, type CarState } from './cars.ts'
+import { loadCar, type CarKind, type CarModel, type CarState } from './cars.ts'
 import { rightFromHeading } from './math.ts'
 import { loadPerson, Person, type Look } from './people.ts'
 import type { Traffic } from './traffic.ts'
@@ -8,7 +8,7 @@ import type { World } from './world.ts'
 
 const KEY = 'lafayette-days-key'
 
-export const CAR_NAMES: Record<CarKind, string> = { hatch: 'hatchback', sedan: 'sedan', suv: 'SUV', pickup: 'pickup', classic: 'classic' }
+export const CAR_NAMES: Record<CarKind, string> = { hatch: 'hatchback', sedan: 'sedan', suv: 'SUV', pickup: 'pickup', ev: 'electric car', offroad: '4x4', minivan: 'minivan', van: 'delivery van', bus: 'bus', classic: 'classic' }
 
 const NEIGHBORS: { name: string; model: string; look: Look }[] = [
   { name: 'Ana', model: 'ana', look: { hair: 0x1c1512, shirt: 0x3c6f8c, pants: 0x33445c } },
@@ -23,6 +23,11 @@ const LINES: Record<CarKind, string[]> = {
   sedan: ['All yours. I was going to walk anyway.', 'It’s a nice day for a drive.'],
   suv: ['Plenty of room. Go see something good.', 'Watch her lean in the bends.'],
   pickup: ['Heavy as a hill. Nothing stops her.', 'If something falls out the back, wave at it.'],
+  ev: ['Quiet as a cat. Mind the pedal.', 'All charged up. Take the long way.'],
+  offroad: ['She likes dirt better than parking lots.', 'Bumpy, but she goes anywhere.'],
+  minivan: ['Snacks are under the back seat. Probably.', 'She’s carried two soccer teams. Not at once.'],
+  van: ['Deliveries are done for today.', 'Tall one. Lean into the bends early.'],
+  bus: ['Next stop, wherever you like.', 'Wide turns. Very wide turns.'],
   classic: ['She floats like a boat. Enjoy it.', 'Older than I am, and better on hills.'],
 }
 
@@ -35,7 +40,7 @@ export class Garage {
   private readonly traffic: Traffic
   private readonly world: World
   private readonly base: string
-  private models: Record<CarKind, CarModel> | null = null
+  private readonly models = new Map<CarKind, CarModel>()
   /** One of each kind to sit in. Between loans the street draws the car instead. */
   private readonly loaners = new Map<CarKind, Car>()
   private loan: { car: Car; kind: CarKind; paint: THREE.Color; home: { x: number; z: number } | null } | null = null
@@ -54,26 +59,28 @@ export class Garage {
     } catch {
       /* private mode */
     }
-    void loadCars(base).then((models) => {
-      this.models = models
-    }).catch(() => undefined)
   }
 
   /** The car within reach of somebody on foot. */
   offer(x: number, z: number, y: number): CarState | null {
-    return this.models ? this.traffic.reachable(x, z, y, 1.7) : null
+    const car = this.traffic.reachable(x, z, y, 1.7)
+    if (!car || this.models.has(car.kind)) return car
+    // On the street already, so this is a moment at most.
+    void loadCar(this.base, car.kind).then((model) => this.models.set(car.kind, model), () => undefined)
+    return null
   }
 
   /** Swap a car on the street for one that can be driven. `first` is true once ever. */
   borrow(state: CarState): { car: Car; line: string; first: boolean } | null {
-    if (!this.models) return null
+    const model = this.models.get(state.kind)
+    if (!model) return null
     const { kind, x, y, z, heading } = state
     const paint = state.paint.clone()
     const { home, driven } = this.traffic.lend(state)
     let car = this.loaners.get(kind)
     if (!car) {
       car = new Car({ name: CAR_NAMES[kind], eraRide: 'car' })
-      car.dress(kind, this.models[kind], paint)
+      car.dress(kind, model, paint)
       this.scene.add(car.group)
       this.loaners.set(kind, car)
     } else car.repaint(paint)
@@ -106,7 +113,7 @@ export class Garage {
     const { car, kind, paint, home } = this.loan
     this.loan = null
     car.group.visible = false
-    this.traffic.leave({ kind, paint, x: car.x, y: car.y, z: car.z, heading: car.heading, pitch: car.pitch, roll: 0, spin: 0, steer: 0, brake: 0 }, home)
+    this.traffic.leave({ kind, paint, x: car.x, y: car.y, z: car.z, heading: car.heading, pitch: car.pitch, roll: 0, spin: 0, steer: 0, brake: 0, empty: true }, home)
   }
 
   private async wave(who: (typeof NEIGHBORS)[number], x: number, z: number, heading: number, side: number): Promise<void> {

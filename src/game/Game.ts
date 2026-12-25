@@ -36,7 +36,7 @@ import { Garage, CAR_NAMES } from './garage.ts'
 import { Litter } from './litter.ts'
 import { forwardFromHeading, rightFromHeading } from './math.ts'
 import type { TileSet } from './tiles.ts'
-import { beam, loadCars } from './cars.ts'
+import { beam, loadCar, loadCraft } from './cars.ts'
 import { KIDS, loadKid, loadKids, saveKid, type KidId } from './kids.ts'
 import { MemoryPortals, loadSplatManifest } from './splats.ts'
 import { ERA_BY_ID, asToday, loadEra, loadEraCopy, saveEra, type EraId, type EraSpec, type ThenNow } from './eras.ts'
@@ -54,6 +54,8 @@ import { Tour } from './tour.ts'
 import { going, type Find, type Going, type Lead } from './trip.ts'
 import { feet, mph } from './units.ts'
 import { Colors } from './fun/colors.ts'
+import type { FixturesFile } from './fixtures.ts'
+import { loadDoors } from './numbers.ts'
 import { Fun } from './fun/fun.ts'
 import type { Who } from './fun/types.ts'
 import { finish, frameDone, lendScheduler, rest, type Work } from './slices.ts'
@@ -435,7 +437,13 @@ export class Game {
       this.walker.group.visible = false
       this.input.allowLock = false
       this.focus.set(START.x, 160, START.z)
-      this.furnish(height, water)
+      this.furnish(height)
+      void this.getJSON<FixturesFile>(`${base}data/fixtures.json`)
+        .then((file) => this.world.chore(this.world.equip(file)))
+        .catch((err) => console.warn('poles and docks unavailable', err))
+      void loadDoors(base)
+        .then((doors) => this.world.homes.address(doors))
+        .catch((err) => console.warn('house numbers unavailable', err))
       this.world.chore(this.weave(roads))
       this.world.later((stage) => this.openFun(stage, roads))
       this.hud.building(0.65)
@@ -448,10 +456,11 @@ export class Game {
       if (this.quality !== 'low') void loadGround(this.picture.renderer, base, 'full')
       void loadWear(base)
       void loadFarPhoto(this.picture.renderer, base)
-      void loadCars(base).then((cars) => {
-        this.car.dress('suv', cars.suv, new THREE.Color(0x2f5a4d))
-        this.vintage.dress('classic', cars.classic, new THREE.Color(0xe9d9b4))
-      })
+      for (const [car, kind, paint] of [[this.car, 'suv', 0x2f5a4d], [this.vintage, 'classic', 0x6fa9a0]] as const) {
+        void loadCar(base, kind).then((model) => car.dress(kind, model, new THREE.Color(paint)), (err) => console.warn('car unavailable', err))
+      }
+      void loadCraft(base, 'helicopter', ['body', 'glass', 'rotor', 'tail']).then((parts) => this.heli.dress(parts), (err) => console.warn('helicopter unavailable', err))
+      void loadCraft(base, 'wagon', ['body', 'pole', 'front', 'rear']).then((parts) => this.wagon.dress(parts), (err) => console.warn('wagon unavailable', err))
     } catch (err) {
       console.error(err)
       this.hud.building(null)
@@ -460,9 +469,9 @@ export class Game {
   }
 
   /** Scenery that can turn up after the streets. The world builds it between frames, in this order. */
-  private furnish(height: Heightfield, water: WaterFile): void {
+  private furnish(height: Heightfield): void {
     const { world } = this
-    world.furnish(water)
+    world.furnish()
     world.later((stage) => {
       addBanners(stage, height)
     })
@@ -904,9 +913,9 @@ export class Game {
     // The patch under your own feet fades as you leave the ground.
     const near = this.portals?.inside ? 0 : Math.max(0, 1 - pos.agl / 2.5)
     if (this.ride === 'foot') this.traffic.shade.put(pos.x, pos.y - pos.agl, pos.z, pos.heading, 0.62, 0.62, near * 0.55)
-    for (const car of [this.car, this.vintage]) this.traffic.shade.put(car.x, car.y, car.z, car.heading, 2.5, 5.3, this.portals?.inside ? 0 : 0.72)
+    for (const car of [this.car, this.vintage]) this.traffic.shade.put(car.x, car.y, car.z, car.heading, car.wide + 0.6, car.long + 0.55, this.portals?.inside ? 0 : 0.72, car.pitch)
     if (!this.portals?.inside) this.world.lamps?.shine(this.traffic.glow, this.camera.position)
-    if (this.active instanceof Car) beam(this.traffic.glow, pos.x, pos.y, pos.z, pos.heading, this.active.pitch)
+    if (this.active instanceof Car) beam(this.traffic.glow, pos.x, pos.y, pos.z, pos.heading, this.active.pitch, this.active.long / 2)
     this.traffic.hour = this.atmo.minutes / 60
     if (this.mode === 'play') this.traffic.update(dt, this.atmo.time, pos.x, pos.z, pos.y, this.ride === 'foot', this.mover())
     else this.traffic.hold()
@@ -1304,9 +1313,10 @@ export class Game {
     this.coach(ride)
     this.walker.sit(true, ride instanceof Bike ? ride.pedals : null)
     ride.seat.add(this.walker.group)
-    this.walker.group.position.set(0, -this.walker.hipY, 0)
-    // A closed car hides its driver behind the glass.
-    this.walker.group.visible = !(ride instanceof Car)
+    // A saddle comes up to the hips. On a seat they are a hand above the cushion and forward of the back.
+    if (ride instanceof Bike) this.walker.group.position.set(0, -this.walker.hipY, 0)
+    else this.walker.group.position.set(0, 0.09 - this.walker.hipY, -0.11)
+    this.walker.group.visible = true
     this.walker.group.rotation.set(0, 0, 0)
     if (cutCam) this.cam.snap(ride.heading)
   }

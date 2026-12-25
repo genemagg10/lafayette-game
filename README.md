@@ -57,7 +57,7 @@ Kitchens around downtown have food to deliver. Walk, ride, or drive onto the tur
 
 **Tour**, in the menu, leads turn by turn from one landmark to the nearest you haven't found yet. None of these can be failed. The corner map is a circle with the way ahead at the top. It pulls back as you speed up and while you’re in the air, and a tap opens the big one.
 
-Esc opens the town clock. Today is the town as it stands. 1955 is Mt. Diablo Boulevard before the freeway bypass: Highway 24 still runs along that street (the bypass comes about 1957–59 and is rebuilt about 1969–70), the Park Theater is the bright spot, and BART is not in the valley yet. A wagon and a cream coupe replace the modern car. The helicopter and on-foot flight stay in every year. The other years on the clock — the 1860s settlement, the orchard town with the electric railway (passengers 1913–41), and the 1970s — are listed from the history pack and locked, because those towns are not rebuilt to walk yet. A brass clock also stands on the downtown sidewalk; press E there. The year dissolves and the street rebuilds around you. Discovery cards in 1955 show the sourced year and what the same place is today. A line marked placeholder is an invented look. The orchard rows, wagon, and cream coupe are those stand-ins.
+Esc opens the town clock. Today is the town as it stands. 1955 is Mt. Diablo Boulevard before the freeway bypass: Highway 24 still runs along that street (the bypass comes about 1957–59 and is rebuilt about 1969–70), the Park Theater is the bright spot, and BART is not in the valley yet. A farm wagon and a two-tone sedan replace the modern car. The helicopter and on-foot flight stay in every year. The other years on the clock — the 1860s settlement, the orchard town with the electric railway (passengers 1913–41), and the 1970s — are listed from the history pack and locked, because those towns are not rebuilt to walk yet. A brass clock also stands on the downtown sidewalk; press E there. The year dissolves and the street rebuilds around you. Discovery cards in 1955 show the sourced year and what the same place is today. A line marked placeholder is an invented look. The orchard rows, wagon, and sedan are those stand-ins.
 
 ### Gamepad
 
@@ -94,6 +94,7 @@ Streets, buildings, trees and hills are measured from public laser scans and aer
 - Plaza Park follows the scan to about a third of a metre: the lawn, its two vine pergolas along Moraga Road, the walks, the planters, the statue and the flagpole. The medians of Mt. Diablo Boulevard and the islands in the parking lots are planted where the scan and the aerial photographs show planting, but which shrubs is a guess. The public art comes from the city's list, and the drawing on it is ours: the mural at Oak Hill Road shows the real one's panther, dragon, monarchs and flowers in an arrangement of our own, and the history boxes stand at their real crossings, on a corner that is a guess (`src/game/art.ts`).
 - The plan, height, roof shape and roof color of every house and downtown building are measured: all but about 30 of 6,500 houses and other buildings, and all 147 along the streets of downtown, from the 2018 USGS laser scan and two aerial surveys ([how](scripts/roofs/README.md)). Neither sees walls. A house's siding, windows, doors, garage and porch are stand-ins, chosen to suit its plan, its roof and the years its neighborhood was built. 35 downtown buildings follow photographs of their real fronts, and the rest wear a finish picked to suit the street (`src/game/blocks.ts` says which). Buildings put up since 2018 are not measured. To set one yourself, edit `style.wall` and `style.awning` on a business in `public/data/businesses.json`. The gas stations are the exception: a map draws a pump canopy as one more building, so `stations.ts` names them, and stands ordinary posts and pumps under the measured roof.
 - Outside downtown, 262 schools, churches, shops, offices and apartment buildings stand on their measured outlines with their real names on them, and the landmarks you steer by have their own shapes: the Park Hotel, the Crosses, the Memorial Gazebo, the welcome signs, the field at Acalanes and five sculptures. Wall colors there are stand-ins picked by the kind of building, and the sculptures follow written descriptions, so they are likenesses ([which is which](scripts/roofs/README.md#landmarks)). The line under the street name says which part of town you are in; the parts have no official edges, and `src/game/whereabouts.ts` says where the game draws them.
+- 665 wooden poles carry wires along the 42 streets where the laser scan saw some hanging, on the side and at the height it saw them. The 115,000 volt line from Moraga crosses the hills on its own towers. Bus stops, about 100 of the hydrants, the water tanks and the reservoir's docks stand where OpenStreetMap has them; the other 400 hydrants are spaced as a fire code would, and which boats are out is made up ([what is measured](scripts/fixtures/README.md)). The outlet tower in the reservoir is the lower one of summer 2026. The numbers on 5,335 houses and their letterboxes are the county's.
 - The map is drawn by the game from its own measurements of the town: hills, woods, streets with their paint, roofs, trees and parked cars ([how](scripts/map/README.md)). It is not a copy of any other map. The 155 shops, schools, parks and landmarks named on it were picked by hand from open data of December 2026, and shops come and go. House numbers are Contra Costa County's.
 - The trees are the town's own: 85,940 of them, each standing where the 2018 laser scan saw it, at its measured height and spread and in the color the aerial photographs show. The kind of tree is a guess from its shape. About 2,300 trunks were moved a step to the edge of a street or a wall, and anything planted since 2018 is missing.
 - The ground is colored from two aerial surveys with the trees, roofs, cars and shadows taken out, so a lawn, a dry hillside, a dirt lot or a school field is where it really is. One pixel covers 1.4 m, and the blades, soil and asphalt up close are textures.
@@ -116,6 +117,7 @@ Shapes and heights come from the USGS 3DEP laser scan of 2018, colors from USDA 
 | `public/data/atlas.json` | Places on the map with their badges, and the outlines of parks, fields and school grounds |
 | `public/data/addresses.json` | House numbers by street, for the map's search |
 | `public/data/posts.json` | Signals, stop signs, street name signs, lamps, benches and planters |
+| `public/data/fixtures.json` | Utility poles and their wires, hydrants, bus stops, docks and boats |
 | `public/data/walked-{n}.lft` | Carries walked streets over from an older road list |
 | `public/data/chunks.json` | Source bake for buildings and parking. The game streams the packed tiles instead. |
 | `public/data/tileset.json` | OpenMapTiles-style index: zoom, origin, which tiles exist |
@@ -211,7 +213,7 @@ Walls, roofs, and glass for the whole town stay in the scene. Doors, trim, drive
 
 ### Streets, ground, freeway and tracks
 
-[scripts/streets](scripts/streets/README.md) says where they come from, how they were measured and what each file holds. [scripts/forest](scripts/forest/README.md) does the same for the trees, and [scripts/map](scripts/map/README.md) for the map in the game. A script that needs the streets or the ground reads them with `scripts/town.py`.
+[scripts/streets](scripts/streets/README.md) says where they come from, how they were measured and what each file holds. [scripts/forest](scripts/forest/README.md) does the same for the trees, [scripts/map](scripts/map/README.md) for the map in the game, and [scripts/fixtures](scripts/fixtures/README.md) for poles, wires, hydrants, bus stops and docks. A script that needs the streets or the ground reads them with `scripts/town.py`.
 
 ### Rebuild the map
 
@@ -268,11 +270,14 @@ Terrain is one heightfield. Buildings stream by tile. Cars, crowds, trees, lamps
 
 ### Models
 
-The cars, the kids, and the people in town are made by scripts, so they can be changed and rebuilt. They run in Blender’s Python module:
+Everything is made by scripts, so it can be changed and rebuilt.
+
+`scripts/cars` makes the ten cars, the helicopter and the wagon from measurements, without a modelling program: `python3 scripts/cars/build.py public/assets/cars`. [Its README](scripts/cars/README.md) says how, and how to add another. `src/game/cars.ts` draws them, `src/game/carpaint.ts` is their paint and glass.
+
+The kids and the people in town run in Blender’s Python module:
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install bpy numpy pillow meshoptimizer
-.venv/bin/python scripts/blender/cars.py public/assets/cars
 ```
 
-`cars.py` builds four modern cars and a 1950s one, each with a body, a wheel, and a far model. `people.py` builds the kids and the townspeople from the CC0 MakeHuman body, skins, clothes and hair. Its header says where to get those and how to run it. Each person is one mesh with one 1024 picture, and the game dyes the clothes and hair per vertex, so five townspeople make a crowd of ten. Drawing somebody new means a new entry in `PEOPLE`.
+`scripts/blender/people.py` builds the kids and the townspeople from the CC0 MakeHuman body, skins, clothes and hair. Its header says where to get those and how to run it. Each person is one mesh with one 1024 picture, and the game dyes the clothes and hair per vertex, so five townspeople make a crowd of ten. Drawing somebody new means a new entry in `PEOPLE`.

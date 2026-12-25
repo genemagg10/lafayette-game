@@ -28,7 +28,9 @@ type Vec3 = ReturnType<typeof vec3>
 /** Colour of the ground at a place, with edges roughened so its one-metre pixels never show. */
 export function groundColour(xz: Vec2) {
   const wander = vec2(fineNoise(xz.mul(0.137)), fineNoise(xz.yx.mul(0.119))).sub(0.5).mul(2.2)
-  return photo.sample(xz.add(wander).sub(vec2(WEST, NORTH)).div(vec2(WIDE, DEEP)))
+  const seen = photo.sample(xz.add(wander).sub(vec2(WEST, NORTH)).div(vec2(WIDE, DEEP)))
+  // Shade in the survey can come out purple, which no soil or grass is.
+  return vec3(seen.r, max(seen.g, seen.r.add(seen.b).mul(0.495)), seen.b)
 }
 
 /** What a colour in an aerial photo stands for, as shares from 0 to 1. */
@@ -59,7 +61,11 @@ export function groundMaterial(): MeshStandardNodeMaterial {
   const base = groundColour(xz).rgb as unknown as Vec3
   const { lawn, paved, litter } = kindOf(base)
   // Two scales of the same photo, so the near ground has blades and the far hill has no grid.
-  const layered = (name: SurfaceName) => mix(grain(name, xz.mul(0.31)), broadGrain(name, turned.mul(0.047)), float(0.45))
+  // Mostly light and dark: the photo's own colors, twigs and petals, turn purple on the survey's.
+  const layered = (name: SurfaceName) => {
+    const both = mix(grain(name, xz.mul(0.31)), broadGrain(name, turned.mul(0.047)), float(0.45))
+    return mix(vec3(both.dot(vec3(0.3, 0.59, 0.11))), both, float(0.3))
+  }
   const wild = mix(layered('dryGrass'), layered('soil'), litter)
   const grown = mix(wild, layered('grass'), lawn)
   const slab = mix(grain('concrete', xz.mul(0.19)), grain('asphalt', turned.mul(0.31)), float(0.6))

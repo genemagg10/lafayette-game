@@ -254,19 +254,24 @@ def mend(i, j):
         filled = unary_union([poly.buffer(0), *[c.intersection(frame) for c in close if not c.within(frame) and c.intersects(frame)]])
         new = filled.difference(unary_union(hit))
         new = max(getattr(new, 'geoms', [new]), key=lambda g: g.area)
-        c = turned(np.array(new.exterior.coords)[:-1], 1)
-        d, near = cKDTree(v[r]).query(c)
-        # New points go when they crowd another; the old ones and those on the seam all stay.
-        held = (d < 0.011) | np.array([seam(p) for p in c])
-        crowded = np.hypot(*(c - np.roll(c, 1, axis=0)).T) < 0.3
-        ok = held | ~crowded
-        # Two that would round to the same place make a side of no length, which the mesher cannot take.
-        ok &= np.hypot(*(np.round(c * 50) - np.round(np.roll(c, 1, axis=0) * 50)).T) > 1.5
-        c, d, near = c[ok], d[ok], near[ok]
-        f = np.where(d < 0.011, t['flags'][r][near], [CURB | (SEAM if seam(p) else 0) for p in c])
-        cb = np.where(d < 0.011, t['curb'][r][near], 15)
-        base_p.append(c); base_f.append(f); base_c.append(cb); base_l.append(len(c))
-        print('  outer edge opened at the seam,', int((d >= 0.011).sum()), 'new points')
+        # The survey ran the outer edge round one whole block, joined on by a single point. The block gets
+        # an outline of its own, a step away from that point, or it would be paved over.
+        for ring, way in ((new.exterior, 1), *((r, -1) for r in new.interiors if Polygon(r).area > 3)):
+            c = turned(np.array(ring.coords)[:-1], way)
+            d, near = cKDTree(v[r]).query(c)
+            # New points go when they crowd another; the old ones and those on the seam all stay.
+            held = (d < 0.011) | np.array([seam(p) for p in c])
+            crowded = np.hypot(*(c - np.roll(c, 1, axis=0)).T) < 0.3
+            ok = held | ~crowded
+            if way < 0:
+                ok &= distance(points(c), new.exterior) > 0.3
+            # Two that would round to the same place make a side of no length, which the mesher cannot take.
+            ok &= np.hypot(*(np.round(c * 50) - np.round(np.roll(c, 1, axis=0) * 50)).T) > 1.5
+            c, d, near = c[ok], d[ok], near[ok]
+            f = np.where(d < 0.011, t['flags'][r][near], [CURB | (SEAM if seam(p) else 0) for p in c])
+            cb = np.where(d < 0.011, t['curb'][r][near], 15)
+            base_p.append(c); base_f.append(f); base_c.append(cb); base_l.append(len(c))
+            print('  outer edge opened at the seam,' if way > 0 else '  a block of its own,', int((d >= 0.011).sum()), 'new points of', len(c))
     ringed = base_p + P
     lens = base_l + L
     flags = np.concatenate(base_f + F)
