@@ -27,6 +27,8 @@ export interface Look {
   arcade?: { post: number; thick: number }
   /** Fronts that look onto their own car park instead of a street. */
   faces?: [number, number][]
+  /** Nothing above the shops but wall and sign. */
+  blind?: boolean
   /** A front built by hand in landmarks.ts, which is left bare here. */
   bare?: [number, number]
 }
@@ -58,7 +60,7 @@ const PLAZA: Partial<Look> = { skin: 'stucco', wall: 0xe9dabb, base: 0xdcc8a2, t
  */
 const KNOWN: Known[] = [
   // Safeway: a cream box behind a long tiled arcade on square columns.
-  { x: 486.2, z: -537.7, ...PLAZA, wall: 0xeadfc6, base: 0xe2d2b2, roof: 0xc27a52, cloth: 0xe2d2b2, sash: 0x3a3a3a, arcade: { post: 0xeadfc6, thick: 0.62 }, faces: [SOUTH] },
+  { x: 486.2, z: -537.7, ...PLAZA, wall: 0xeadfc6, base: 0xe2d2b2, roof: 0xc27a52, cloth: 0xe2d2b2, sash: 0x3a3a3a, arcade: { post: 0xeadfc6, thick: 0.62 }, faces: [SOUTH], blind: true },
   // La Fiesta Square and the shops east of it.
   { x: 438.1, z: -406.9, ...FIESTA },
   { x: 440, z: -387.7, ...FIESTA },

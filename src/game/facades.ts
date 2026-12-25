@@ -34,6 +34,8 @@ export interface FacadeStyle {
   sash?: number
   /** Directions that count as the street, for a store that looks onto its own car park. */
   faces?: [number, number][]
+  /** No windows above the shops. */
+  blind?: boolean
 }
 
 /** Rooms behind the glass are this wide and tall. The glass shader reads the same numbers. */
@@ -190,7 +192,7 @@ export function dressFacade(
       upFrom = floor + 3.55
       fronts.push({ x1, z1, x2, z2, nx, nz, base: floor, signY: floor + Math.min(SIGN_AT, rise - 0.37), taken: [], up: yTop - floor > 5 })
     }
-    windows(wall, len, upFrom, eaves ? yTop - 0.4 : yTop, salt, street, shop, frame, trimColor, street && style.flowers ? cloth : null)
+    if (!style.blind) windows(wall, len, upFrom, eaves ? yTop - 0.4 : yTop, salt, street, shop, frame, trimColor, street && style.flowers ? cloth : null)
 
     function wallAt(x: number, z: number): Wall {
       return new Wall(trim, glass, x, z, ux, uz, nx, nz)

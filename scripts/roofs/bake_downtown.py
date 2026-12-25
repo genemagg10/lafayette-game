@@ -40,6 +40,9 @@ for f in sorted(F, key=lambda f: f['k']):
 
     for w, rgb in zip(f['W'], f['cols']):
         x, z, ww, d, m, p, e = w
+        # A flat roof falls a little to its drains. Pale and nearly level, it is one of those and not a gable.
+        if m in (5, 10) and p < 0.15 and rgb and min(rgb) > 150 and max(rgb) - min(rgb) < 30:
+            e, m, p = e + p * (ww if m == 10 else d) / 4, 0, 0
         if m:
             run = min((ww / 2 if (m & 10) == 10 else ww) if m & 10 else 1e9, (d / 2 if (m & 5) == 5 else d) if m & 5 else 1e9)
             top = e + p * run

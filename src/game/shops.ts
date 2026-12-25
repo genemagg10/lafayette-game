@@ -206,13 +206,13 @@ export function raiseShop(
   for (const [x, z, w, d, h, at] of row.plant) f.box('trim', x - w / 2, x + w / 2, at - 0.1, at + h, z - d / 2, z + d / 2, metal)
   for (const wing of mass.wings) {
     if (!wing.body) {
-      posts(f, mass, wing, look)
+      posts(site, f, mass, wing, look)
       continue
     }
     const { x0, z0, x1, z1 } = wing.body
     site.block([[x0, z0], [x1, z0], [x1, z1], [x0, z1]].flatMap(([u, v]) => place(mass, u, v)), y + Math.max(wing.eave, roofAt(wing, (x0 + x1) / 2, (z0 + z1) / 2) * 0.6 + wing.eave * 0.4))
   }
-  const style = { wall: look.wall, base: look.base, awning: look.cloth, salt, trim: look.trim, stripe: look.stripe, flowers: look.flowers, sash: look.sash, faces: look.faces }
+  const style = { wall: look.wall, base: look.base, awning: look.cloth, salt, trim: look.trim, stripe: look.stripe, flowers: look.flowers, sash: look.sash, faces: look.faces, blind: look.blind }
   const runs = runsIn(mass, y).filter(({ x1, z1, x2, z2 }) => !look.bare || (x2 - x1) * look.bare[1] - (z2 - z1) * look.bare[0] < 0.8 * Math.hypot(x2 - x1, z2 - z1))
   return { fronts: dressFacade(facing, runs, style, site.ground, road), top: y + mass.wings[0].eave + (mass.wings[0].slopes ? 0 : mass.rim) }
 }
@@ -227,7 +227,7 @@ function membrane(seen: number): THREE.Color {
 }
 
 /** Columns along the low edge of a covered walk, and the beam they carry. */
-function posts(f: Frame, mass: Mass, wing: Wing, look: Look): void {
+function posts(site: Site, f: Frame, mass: Mass, wing: Wing, look: Look): void {
   const { post, thick } = look.arcade!
   const color = hex(post)
   const { edge } = wing
@@ -246,8 +246,9 @@ function posts(f: Frame, mass: Mass, wing: Wing, look: Look): void {
       const [x, z] = spot(i / n)
       if (!free(alongX ? x : x + out, alongX ? z + out : z)) continue
       const t = thick / 2
-      f.box(look.skin === 'stucco' ? 'stucco' : 'trim', x - t, x + t, -0.9, head, z - t, z + t, color)
-      f.box('trim', x - t - 0.07, x + t + 0.07, -0.9, 0.32, z - t - 0.07, z + t + 0.07, hex(post, 0.86))
+      const foot = site.ground(...place(mass, x, z)) - f.y
+      f.box(look.skin === 'stucco' ? 'stucco' : 'trim', x - t, x + t, foot - 0.5, head, z - t, z + t, color)
+      f.box('trim', x - t - 0.07, x + t + 0.07, foot - 0.5, foot + 0.32, z - t - 0.07, z + t + 0.07, hex(post, 0.86))
     }
     const [mx, mz] = spot(0.5)
     const half = (b - a) / 2

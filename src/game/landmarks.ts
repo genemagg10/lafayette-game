@@ -25,7 +25,7 @@ const KNOWN: Landmark[] = [
   { x: 818, z: -436.1, build: library },
   { x: 777.6, z: -456.5, build: communityHall },
   { x: 286.5, z: -365, accent: clocktower },
-  { x: 438.1, z: -406.9, accent: fiestaTower },
+  { x: 440, z: -387.7, accent: fiestaTower },
   { x: 675.5, z: -424.3, accent: pillar },
   { x: 486.2, z: -537.7, accent: safeway },
 ]
@@ -50,6 +50,7 @@ const OPEN: [x: number, z: number, r: number][] = [
   [328, -404, 7],
   [282, -398, 9],
   [434, -420, 7],
+  [434, -378, 7],
   [676, -455, 8],
   [640, -404, 14],
   [600, -408, 12],
