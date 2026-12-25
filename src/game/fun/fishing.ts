@@ -339,12 +339,10 @@ export class Fishing implements Pastime {
     host.audio.cheer()
     const gems = 2 + Math.round(this.length / 12) + (this.stars - had) * 10
     host.rewards.grant(gems, `+${gems} gems`)
-    const [lo, hi] = fish.size
-    const big = (this.length - lo) / (hi - lo)
     host.result({
       id: this.id,
       title: fish.name,
-      stars: big > 0.75 ? 3 : big > 0.35 ? 2 : 1,
+      stars: this.stars,
       best: beat,
       lines: [`${this.length} cm`, was ? (beat ? `Your longest yet, by ${this.length - was} cm` : `Your longest is ${was} cm`) : 'A new kind for your list', this.next],
     })

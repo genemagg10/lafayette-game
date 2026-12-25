@@ -238,7 +238,7 @@ export class World {
     this.bushMat = townLeafMaterial()
     this.reedMat = foliageMaterial(0x6a8f45, 0.9, 0.85)
     this.blocks = new Shops(shops)
-    this.homes = new Homes(homes, height, (x, z, max) => this.nearestRoad(x, z, max), this.finished)
+    this.homes = new Homes(homes, height, (x, z, max) => this.nearestRoad(x, z, max), (x, z) => this.onTrail(x, z), this.finished)
 
   }
 
@@ -541,6 +541,11 @@ export class World {
   /** Closest paved approach, used to keep a house off the asphalt. */
   nearestRoad(x: number, z: number, max = 72): { x: number; z: number; dx: number; dz: number; w: number } | null {
     return this.closestRoad(x, z, max, 2, () => true)
+  }
+
+  /** On a footpath or a cycle path, or right beside one. */
+  private onTrail(x: number, z: number): boolean {
+    return this.segsAround(x, z, 1).some((seg) => seg.trail && (this.segDistance(x, z, seg)?.dist ?? Infinity) < seg.w / 2 + 1.8)
   }
 
   /**

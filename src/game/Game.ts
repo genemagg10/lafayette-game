@@ -1439,7 +1439,7 @@ export class Game {
     const prompt = portal.prompt
       ? portal.prompt
       : todo
-      ? touch
+      ? touch || this.fun?.panel.speaking
         ? ''
         : `Press E: ${todo}`
       : near

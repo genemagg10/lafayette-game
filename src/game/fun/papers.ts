@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { makeBeam } from '../beams.ts'
 import { forwardFromHeading, headingFromForward } from '../math.ts'
 import { follow, type Line } from './line.ts'
 import { Book, limb, type Hands, type Host, type Pastime, type Who } from './types.ts'
@@ -21,6 +22,7 @@ interface Stop {
   along: number
   sign: THREE.Object3D
   ring: THREE.Mesh
+  glow: THREE.Object3D
   flag: THREE.Object3D
   /** Points, once a paper has landed. */
   got: number
@@ -34,11 +36,11 @@ interface Paper {
   flying: boolean
 }
 
-/** Morning papers for real houses on Moraga Boulevard, thrown from a moving bike. */
+/** Morning papers for real houses on Bickerstaff Road, thrown from a moving bike. */
 export class Papers implements Pastime {
   readonly id = 'papers'
   readonly name = 'Paper Route'
-  readonly where = 'Moraga Boulevard'
+  readonly where = 'Bickerstaff Road'
   readonly pitch = 'Twelve houses, sixteen papers. Throw from the bike and land them on the mat.'
   readonly kind = 'bike' as const
   readonly x: number
@@ -59,7 +61,7 @@ export class Papers implements Pastime {
   private aim: { stop: Stop; miss: number } | null = null
 
   static on(host: Host): Papers | null {
-    const line = follow(host.roads, 'Moraga Boulevard', [574, -235], [1118, -330])
+    const line = follow(host.roads, 'Bickerstaff Road', [133, -238], [-201, -160])
     return line && line.length > 300 ? new Papers(host, line) : null
   }
 
@@ -116,9 +118,13 @@ export class Papers implements Pastime {
       tag.position.set(0.34, 0.86, 0)
       sign.add(pole, new THREE.Mesh(board, face), tag)
       const mat = new THREE.Mesh(ring, new THREE.MeshBasicMaterial({ color: 0xffb52e, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide }))
+      // A little column of light, so a door shows from down the street.
+      const glow = makeBeam(0xffb52e, 5).children[0]
+      glow.scale.set(0.6, 1, 0.6)
+      mat.add(glow)
       sign.visible = mat.visible = false
       group.add(sign, mat)
-      this.stops.push({ x: 0, y: 0, z: 0, along: 0, sign, ring: mat, flag: tag, got: 0 })
+      this.stops.push({ x: 0, y: 0, z: 0, along: 0, sign, ring: mat, glow, flag: tag, got: 0 })
     }
     // The stand where the bundles are dropped off.
     const stand = new THREE.Group()
@@ -133,6 +139,10 @@ export class Papers implements Pastime {
     stand.position.set(at.x, this.host.world.surface(at.x, at.z, null), at.z)
     stand.rotation.y = -this.heading - Math.PI / 2
     group.add(stand)
+  }
+
+  get way(): number[] {
+    return this.line.pts
   }
 
   offer(who: Who): string | null {
@@ -150,7 +160,7 @@ export class Papers implements Pastime {
     const { world } = host
     const doors = world.homes.doorsNear(...middle(line), line.length / 2 + 60).flatMap((door) => {
       const { along, off } = line.near(door.x, door.z)
-      if (off < 7 || off > 34 || along < 45 || along > line.length - 15) return []
+      if (off < 7 || off > 34 || along < 28 || along > line.length - 4) return []
       const m = line.mark(along)
       // The door has to look at this street, not at a side street or the garden.
       const facing = (door.nx * (m.x - door.x) + door.nz * (m.z - door.z)) / off
@@ -177,6 +187,7 @@ export class Papers implements Pastime {
       stop.sign.position.set(px, world.surface(px, pz, null), pz)
       stop.sign.rotation.y = -this.heading + Math.PI
       stop.flag.rotation.x = 0
+      stop.glow.visible = true
       stop.sign.visible = stop.ring.visible = true
     })
     for (const item of this.papers) {
@@ -257,7 +268,7 @@ export class Papers implements Pastime {
     if (this.ending > 1.4) this.finish(who)
     else if (off > 260) {
       this.stop()
-      this.host.toast('The papers will keep. The stand is on Moraga Boulevard.')
+      this.host.toast('The papers will keep. The stand is on Bickerstaff Road.')
     }
   }
 
@@ -287,6 +298,7 @@ export class Papers implements Pastime {
     }
     stop.got = off < 1.5 ? 3 : off < 4.5 ? 2 : 1
     this.points += stop.got
+    stop.glow.visible = false
     ;(stop.ring.material as THREE.MeshBasicMaterial).color.set(stop.got === 3 ? 0x46c46a : 0xf4efe4)
     host.audio.ding(stop.got * 2)
     if (stop.got === 3) {
@@ -321,7 +333,7 @@ export class Papers implements Pastime {
     host.audio.cheer()
     this.stop()
     const told = this.stops.filter((stop) => stop.got).length
-    host.result({ id: this.id, title: 'Route delivered', stars, best: beat, lines: [`${points} of ${HOUSES * 3} points`, `${told} houses, ${mats} right on the mat`, stars < 3 ? `${stars === 1 ? 20 : 30} points for the next star` : 'Moraga Boulevard thanks you'] })
+    host.result({ id: this.id, title: 'Route delivered', stars, best: beat, lines: [`${points} of ${HOUSES * 3} points`, `${told} houses, ${mats} right on the mat`, stars < 3 ? `${stars === 1 ? 20 : 30} points for the next star` : 'Bickerstaff Road thanks you'] })
   }
 
   label(): string {

@@ -38,8 +38,6 @@ const STRAY = 45
 
 /** Everything there is to do in town: where it is, how to get there, and how well it went. */
 export class Fun {
-  /** Where the gold line on the map goes. Null when nobody asked. */
-  route: number[] | null = null
   readonly panel = new Panel()
   private readonly host: Host
   private readonly pastimes: Pastime[]
@@ -51,6 +49,8 @@ export class Fun {
   private readonly beam: THREE.Group
   private readonly find: (ax: number, az: number, bx: number, bz: number) => Route | null
   private guide: { id: string; name: string; x: number; z: number } | null = null
+  /** Where the guide leads. */
+  private path: number[] | null = null
   private left = 0
   private sinceRoute = 0
   private live = true
@@ -112,6 +112,11 @@ export class Fun {
   marks(): FunMark[] {
     if (!this.live) return []
     return this.pastimes.map(({ id, name, x, z, kind, stars }) => ({ id, name, x, z, kind, done: stars === 3 }))
+  }
+
+  /** The line to draw on the map. */
+  get route(): number[] | null {
+    return this.running?.way ?? this.path
   }
 
   private get running(): Pastime | undefined {
@@ -215,8 +220,8 @@ export class Fun {
     this.sinceRoute = 0
     const far = Math.hypot(guide.x - who.x, guide.z - who.z)
     const way = far > 60 ? this.find(who.x, who.z, guide.x, guide.z) : null
-    this.route = way?.points ?? [who.x, who.z, guide.x, guide.z]
-    this.trail.lay(this.route, this.host)
+    this.path = way?.points ?? [who.x, who.z, guide.x, guide.z]
+    this.trail.lay(this.path, this.host)
   }
 
   private steer(dt: number, who: Who): void {
@@ -228,7 +233,7 @@ export class Fun {
       this.unguide()
       return
     }
-    const { off, left } = progress(this.route!, who.x, who.z)
+    const { off, left } = progress(this.path!, who.x, who.z)
     this.left = left
     // From the air there is no wrong turn.
     if (off > STRAY && this.sinceRoute > 4 && who.agl < 12) this.plot(who)
@@ -236,7 +241,7 @@ export class Fun {
 
   private unguide(): void {
     this.guide = null
-    this.route = null
+    this.path = null
     this.beam.visible = false
     this.trail.clear()
   }

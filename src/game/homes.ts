@@ -175,6 +175,7 @@ class Frame {
 export class Homes {
   private readonly height: Heightfield
   private readonly nearestRoad: (x: number, z: number, max: number) => RoadSpot | null
+  private readonly onTrail: (x: number, z: number) => boolean
   /** Built pieces go here, to be warmed up and shown. */
   private readonly finished: { push(piece: Group): unknown }
   private readonly homes: Home[]
@@ -193,10 +194,12 @@ export class Homes {
     rows: HomeRow[],
     height: Heightfield,
     nearestRoad: (x: number, z: number, max: number) => RoadSpot | null,
+    onTrail: (x: number, z: number) => boolean,
     finished: { push(piece: Group): unknown },
   ) {
     this.height = height
     this.nearestRoad = nearestRoad
+    this.onTrail = onTrail
     this.finished = finished
     this.homes = rows.map((row) => this.settle(row))
     for (const home of this.homes) {
@@ -471,7 +474,7 @@ export class Homes {
       const steps = Math.ceil(Math.hypot(bx - ax, bz - az) / 2)
       for (let i = 0; i <= steps; i++) {
         const [x, z] = [ax + ((bx - ax) * i) / steps, az + ((bz - az) * i) / steps]
-        if (this.touches(x, z, 0.5)) return false
+        if (this.touches(x, z, 0.5) || this.onTrail(x, z)) return false
         const road = this.nearestRoad(x, z, 14)
         if (road && Math.hypot(road.x - x, road.z - z) < road.w / 2 + 2.4) return false
       }

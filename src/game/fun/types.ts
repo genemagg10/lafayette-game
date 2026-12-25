@@ -91,6 +91,8 @@ export interface Pastime {
   /** E was pressed while there was an offer. */
   use(who: Who): void
   update(dt: number, who: Who, hands: Hands): void
+  /** The way to go while busy, for the map: x, z, x, z. */
+  readonly way?: number[] | null
   /** One line for the top of the screen while busy. */
   label(): string
   stop(): void

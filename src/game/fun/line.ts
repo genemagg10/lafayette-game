@@ -12,7 +12,7 @@ export interface Mark {
 export class Line {
   readonly length: number
   private readonly at: number[] = [0]
-  private readonly pts: number[]
+  readonly pts: number[]
 
   constructor(pts: number[]) {
     this.pts = pts

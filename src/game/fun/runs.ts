@@ -24,7 +24,13 @@ interface Plan {
   par: [number, number]
   /** Raise this when the course or the handling changes, and old times are put away. */
   version: number
-  gates(host: Host): Gate[] | null
+  course(host: Host): Course | null
+}
+
+interface Course {
+  gates: Gate[]
+  /** The whole way: x, z, x, z. */
+  way: number[]
 }
 
 /** One place along a run. Time, then centimetres and hundredths of a radian, so a ghost packs small. */
@@ -41,13 +47,14 @@ const PRINT_EVERY = 0.2
 const WAITS = 'Your best run rides with you as a ghost.'
 
 /** Gates across a road or trail, evenly spaced. */
-function along(line: Line | null, host: Host, step: number, half: number): Gate[] | null {
+function along(line: Line | null, host: Host, step: number, half: number): Course | null {
   if (!line) return null
   const n = Math.round(line.length / step)
-  return Array.from({ length: n + 1 }, (_, i) => {
+  const gates = Array.from({ length: n + 1 }, (_, i) => {
     const m = line.mark((line.length * i) / n)
     return { x: m.x, z: m.z, y: host.world.surface(m.x, m.z, null), heading: headingFromForward(m.dx, m.dz), r: half }
   })
+  return { gates, way: line.pts }
 }
 
 /** Over the plaza, round the library, down the boulevard past both towers, across the station and up to the cross. */
@@ -56,17 +63,18 @@ const SKY: [x: number, z: number, up: number][] = [
   [430, -418, 27], [330, -422, 20], [200, -396, 15], [70, -432, 19], [18, -560, 17], [50, -690, 26], [118, -782, 15],
 ]
 
-function sky(host: Host): Gate[] {
+function sky(host: Host): Course {
   const { world } = host
   const curve = new THREE.CatmullRomCurve3(SKY.map(([x, z, up]) => new THREE.Vector3(x, world.surface(x, z, null) + up, z)))
   const n = 17
-  return Array.from({ length: n }, (_, i) => {
+  const gates = Array.from({ length: n }, (_, i) => {
     const p = curve.getPointAt(i / (n - 1))
     const t = curve.getTangentAt(i / (n - 1))
     // A straight line between two hills can pass through one.
     const y = Math.max(p.y, world.height.sample(p.x, p.z) + 11)
     return { x: p.x, y, z: p.z, heading: headingFromForward(t.x, t.z), r: 6 }
   })
+  return { gates, way: gates.flatMap((gate) => [gate.x, gate.z]) }
 }
 
 export const PLANS: Plan[] = [
@@ -78,7 +86,7 @@ export const PLANS: Plan[] = [
     kind: 'bike',
     par: [125, 155],
     version: 1,
-    gates: (host) => along(follow(host.roads, 'Lafayette-Moraga Trail', [2385, 203], [1056, -14]), host, 85, 2.6),
+    course: (host) => along(follow(host.roads, 'Lafayette-Moraga Trail', [2385, 203], [1056, -14]), host, 85, 2.6),
   },
   {
     id: 'valley',
@@ -88,7 +96,7 @@ export const PLANS: Plan[] = [
     kind: 'car',
     par: [125, 155],
     version: 1,
-    gates: (host) => along(follow(host.roads, 'Happy Valley Road', [-1849, -1994], [-159, -803]), host, 120, 4.6),
+    course: (host) => along(follow(host.roads, 'Happy Valley Road', [-1849, -1994], [-159, -803]), host, 120, 4.6),
   },
   {
     id: 'sky',
@@ -98,7 +106,7 @@ export const PLANS: Plan[] = [
     kind: 'fly',
     par: [62, 85],
     version: 1,
-    gates: sky,
+    course: sky,
   },
 ]
 
@@ -179,6 +187,7 @@ export class Run implements Pastime {
   z = 0
   private readonly plan: Plan
   private readonly host: Host
+  readonly way: number[]
   private readonly gates: Gate[]
   private readonly book: Book<Page>
   private readonly arches: Arch[] = []
@@ -196,12 +205,12 @@ export class Run implements Pastime {
 
   static all(host: Host): Run[] {
     return PLANS.flatMap((plan) => {
-      const gates = plan.gates(host)
-      return gates ? [new Run(plan, gates, host)] : []
+      const course = plan.course(host)
+      return course ? [new Run(plan, course, host)] : []
     })
   }
 
-  private constructor(plan: Plan, gates: Gate[], host: Host) {
+  private constructor(plan: Plan, { gates, way }: Course, host: Host) {
     this.plan = plan
     this.id = plan.id
     this.name = plan.name
@@ -210,6 +219,7 @@ export class Run implements Pastime {
     this.kind = plan.kind
     this.host = host
     this.gates = gates
+    this.way = way
     this.book = new Book<Page>(`run-${plan.id}`, { version: plan.version, time: 0, splits: [], prints: [] })
     if (this.book.data.version !== plan.version) Object.assign(this.book.data, { version: plan.version, time: 0, splits: [], prints: [] })
     // Set off a few metres before the first gate, so the clock starts at a roll.

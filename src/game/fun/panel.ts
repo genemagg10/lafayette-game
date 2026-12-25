@@ -1,6 +1,7 @@
 import './fun.css'
 import { KIDS, type KidId } from '../kids.ts'
 import { COLORS, type Colors } from './colors.ts'
+import { icon } from '../pieces.ts'
 import type { Result, Tone } from './types.ts'
 
 export interface Entry {
@@ -18,7 +19,7 @@ export interface Entry {
   guided: boolean
 }
 
-const WAYS: Record<string, string> = { bike: 'By bike', car: 'By car', fly: 'Flying', foot: 'On foot', any: 'Any ride' }
+const WAYS: Record<string, [icon: string, text: string]> = { bike: ['bike', 'By bike'], car: ['car', 'By car'], fly: ['bird', 'Flying'], foot: ['footprints', 'On foot'], any: ['map-pin', 'Any ride'] }
 
 const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = ''): HTMLElementTagNameMap[K] => {
   const el = document.createElement(tag)
@@ -30,7 +31,12 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, 
 const stars = (n: number): HTMLElement => {
   const row = make('span', 'fun-stars')
   row.setAttribute('aria-label', `${n} of 3 stars`)
-  for (let i = 0; i < 3; i++) row.append(make('i', i < n ? 'on' : '', '★'))
+  row.setAttribute('role', 'img')
+  for (let i = 0; i < 3; i++) {
+    const star = icon('star')
+    if (i < n) star.classList.add('won')
+    row.append(star)
+  }
   return row
 }
 
@@ -43,19 +49,21 @@ export class Panel {
   onStop = () => {}
   onColor = (_id: string) => {}
   onAgain = () => {}
-  private readonly sheet = make('section', 'fun-sheet')
-  private readonly button = make('button', 'fun-open')
-  private readonly shoutEl = make('p', 'fun-shout')
+  private readonly sheet = make('section', 'fun-sheet panel')
+  private readonly button = make('button', 'fun-open btn glass')
+  private readonly tally = make('span', 'numbers')
+  private readonly shoutEl = make('p', 'fun-shout numbers')
   private readonly meterEl = make('div', 'fun-meter')
   private readonly meterBar = make('i', '')
   private readonly meterText = make('span', '')
-  private readonly card = make('article', 'fun-result')
+  private readonly card = make('article', 'fun-result panel')
   private cardFor = 0
   private shoutTimer = 0
 
   constructor() {
     this.button.type = 'button'
     this.button.id = 'fun-btn'
+    this.button.append(icon('star'), this.tally)
     this.button.addEventListener('click', () => this.toggle())
     document.getElementById('menu-btn')?.before(this.button)
     this.sheet.hidden = true
@@ -73,9 +81,10 @@ export class Panel {
 
   /** The button says what it is until it has been opened once, then keeps score. */
   score(won: number, of: number, fresh: boolean): void {
-    const text = fresh ? 'Things to do' : `★ ${won}/${of}`
-    if (this.button.textContent !== text) this.button.textContent = text
-    this.button.classList.toggle('fresh', fresh)
+    const text = fresh ? 'Things to do' : `${won}/${of}`
+    if (this.tally.textContent !== text) this.tally.textContent = text
+    this.button.classList.toggle('primary', fresh)
+    this.button.classList.toggle('glass', !fresh)
     this.button.setAttribute('aria-label', `Things to do, ${won} of ${of} stars`)
   }
 
@@ -91,8 +100,9 @@ export class Panel {
     const scroll = this.sheet.scrollTop
     const head = make('header', 'fun-head')
     const title = make('div', '')
-    title.append(make('h2', '', 'Things to do'), make('p', '', `${entries.reduce((sum, item) => sum + (item.stars ?? 0), 0)} of ${entries.filter((item) => item.stars !== null).length * 3} stars · ${gems} gems`))
-    const close = make('button', 'fun-close', '✕')
+    title.append(make('h2', 'heading', 'Things to do'), make('p', 'numbers', `${entries.reduce((sum, item) => sum + (item.stars ?? 0), 0)} of ${entries.filter((item) => item.stars !== null).length * 3} stars · ${gems} gems`))
+    const close = make('button', 'btn only-icon')
+    close.append(icon('x'))
     close.type = 'button'
     close.setAttribute('aria-label', 'Close')
     close.addEventListener('click', () => this.toggle(false))
@@ -100,7 +110,7 @@ export class Panel {
     const list = make('ul', 'fun-list')
     if (busy) {
       const row = make('li', 'fun-now')
-      const stop = make('button', '', 'Stop')
+      const stop = make('button', 'btn', 'Stop')
       stop.type = 'button'
       stop.addEventListener('click', () => this.onStop())
       row.append(make('strong', '', `${busy} is under way`), stop)
@@ -112,13 +122,16 @@ export class Panel {
       top.append(make('h3', '', item.name))
       if (item.stars !== null) top.append(stars(item.stars))
       const far = item.far > 950 ? `${(item.far / 1000).toFixed(1)} km` : `${Math.round(item.far / 10) * 10} m`
-      row.append(top, make('p', 'fun-where', `${WAYS[item.kind]} · ${item.where} · ${far} away`), make('p', 'fun-pitch', item.pitch))
+      const [sign, how] = WAYS[item.kind]
+      const where = make('p', 'fun-where')
+      where.append(icon(sign), make('span', '', `${how} · ${item.where} · ${far} away`))
+      row.append(top, where, make('p', 'fun-pitch', item.pitch))
       const foot = make('div', 'fun-row')
       const note = [item.record, item.next].filter(Boolean).join('. ').replace(/\.\. /g, '. ')
-      const go = make('button', '', item.guided ? 'Stop guiding' : 'Show me the way')
+      const go = make('button', item.guided ? 'btn on' : 'btn', item.guided ? 'Stop guiding' : 'Show me the way')
       go.type = 'button'
       go.addEventListener('click', () => this.onGuide(item.id))
-      foot.append(make('p', 'fun-note', note), go)
+      foot.append(make('p', 'fun-note numbers', note), go)
       row.append(foot)
       list.append(row)
     }
@@ -127,7 +140,7 @@ export class Panel {
     const row = make('div', 'fun-swatches')
     for (const color of COLORS) {
       const owned = colors.owns(color.id)
-      const button = make('button', colors.worn(kid) === color.id ? 'on' : '')
+      const button = make('button', colors.worn(kid) === color.id ? 'btn on' : 'btn')
       button.type = 'button'
       button.disabled = !owned && gems < color.price
       const dot = make('i', '')
@@ -144,7 +157,7 @@ export class Panel {
   shout(text: string, tone: Tone): void {
     const el = this.shoutEl
     el.textContent = text
-    el.className = 'fun-shout'
+    el.className = 'fun-shout numbers'
     void el.offsetWidth
     el.classList.add(tone, 'show')
     window.clearTimeout(this.shoutTimer)
@@ -159,16 +172,21 @@ export class Panel {
     this.meterEl.classList.toggle('hot', value > 0.68)
   }
 
+  /** Something of its own is up and says what to press. */
+  get speaking(): boolean {
+    return !this.meterEl.hidden || (this.showing && this.card.querySelector('button') !== null)
+  }
+
   result(result: Result, again: string | null): void {
     const { card } = this
     const row = make('div', 'fun-row')
     row.append(make('h3', '', result.title), stars(result.stars))
     const [first, ...rest] = result.lines
-    const top = make('p', 'fun-big', first)
+    const top = make('p', 'fun-big numbers', first)
     if (result.best) top.append(make('em', '', 'Best yet'))
-    card.replaceChildren(row, top, ...rest.map((line) => make('p', 'fun-note', line)))
+    card.replaceChildren(row, top, ...rest.map((line) => make('p', 'fun-note numbers', line)))
     if (again) {
-      const button = make('button', '', again)
+      const button = make('button', 'btn primary wide', again)
       button.type = 'button'
       button.addEventListener('click', () => this.onAgain())
       card.append(button)
