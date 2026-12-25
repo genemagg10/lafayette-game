@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { World } from './world.ts'
 import { singleCar, type CarModel } from './cars.ts'
 import { damp, forwardFromHeading } from './math.ts'
@@ -68,51 +69,91 @@ abstract class Vehicle {
   abstract update(dt: number, input: VehicleInput, world: World): void
 }
 
+/** Where a rider's feet and hands go, seen from the hips: `y` up, `z` back. */
+export interface Pedals {
+  y: number
+  z: number
+  /** Length of the cranks, and how far they have turned. The right pedal is at the top at 0. */
+  arm: number
+  turn: number
+  grip: { y: number; z: number }
+}
+
 export class Bike extends Vehicle {
   readonly kind = 'bike' as const
+  readonly pedals: Pedals = { y: -0.52, z: -0.1, arm: 0.13, turn: 0.9, grip: { y: 0.18, z: -0.39 } }
   private spin = 0
+  private readonly cranks = new THREE.Group()
   private wheels: THREE.Object3D[] = []
   private frame: THREE.Group
 
   constructor() {
     super()
     this.frame = new THREE.Group()
-    const frameMat = new THREE.MeshStandardMaterial({ color: 0xf2c14e, roughness: 0.45, metalness: 0.2 })
+    const paint = new THREE.MeshStandardMaterial({ color: 0xe0a92e, roughness: 0.38, metalness: 0.25 })
     const dark = new THREE.MeshStandardMaterial({ color: 0x24282d, roughness: 0.7 })
-    const tube = (a: THREE.Vector3, b: THREE.Vector3, r = 0.035) => {
-      const dir = b.clone().sub(a)
-      const len = dir.length()
-      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 6), frameMat)
-      mesh.position.copy(a).add(b).multiplyScalar(0.5)
-      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize())
+    const steel = new THREE.MeshStandardMaterial({ color: 0xb9bec4, roughness: 0.35, metalness: 0.7 })
+    type Point = [x: number, y: number, z: number]
+    const rod = (from: Point, to: Point, r: number) => {
+      const a = new THREE.Vector3(...from)
+      const along = new THREE.Vector3(...to).sub(a)
+      const geo = new THREE.CylinderGeometry(r, r, along.length(), 8)
+      geo.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), along.clone().normalize()))
+      return geo.translate(a.x + along.x / 2, a.y + along.y / 2, a.z + along.z / 2)
+    }
+    const add = (on: THREE.Object3D, material: THREE.Material, parts: THREE.BufferGeometry[]) => {
+      const mesh = new THREE.Mesh(mergeGeometries(parts), material)
       mesh.castShadow = true
-      this.frame.add(mesh)
+      on.add(mesh)
     }
-    const wheel = (z: number) => {
-      const g = new THREE.Group()
-      const tire = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.045, 6, 12), dark)
-      tire.rotation.y = Math.PI / 2
-      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.08, 8), frameMat)
-      hub.rotation.z = Math.PI / 2
-      g.add(tire, hub)
-      g.position.set(0, 0.34, z)
-      this.frame.add(g)
-      this.wheels.push(g)
-      return g
+    // Forward is -z, the way everybody faces.
+    const [front, rear]: Point[] = [[0, 0.34, -0.6], [0, 0.34, 0.52]]
+    for (const [x, y, z] of [front, rear]) {
+      const wheel = new THREE.Group()
+      add(wheel, dark, [new THREE.TorusGeometry(0.32, 0.022, 8, 40).rotateY(Math.PI / 2)])
+      add(wheel, steel, [
+        new THREE.TorusGeometry(0.298, 0.009, 6, 40).rotateY(Math.PI / 2),
+        rod([-0.045, 0, 0], [0.045, 0, 0], 0.02),
+        ...Array.from({ length: 9 }, (_, i) => (i / 9) * Math.PI).map((t) => rod([0, Math.sin(t) * 0.3, Math.cos(t) * 0.3], [0, -Math.sin(t) * 0.3, -Math.cos(t) * 0.3], 0.0022)),
+      ])
+      wheel.position.set(x, y, z)
+      this.frame.add(wheel)
+      this.wheels.push(wheel)
     }
-    wheel(0.72)
-    wheel(-0.62)
-    tube(new THREE.Vector3(0, 0.34, 0.72), new THREE.Vector3(0, 0.72, 0.15))
-    tube(new THREE.Vector3(0, 0.72, 0.15), new THREE.Vector3(0, 0.34, -0.62))
-    tube(new THREE.Vector3(0, 0.34, -0.62), new THREE.Vector3(0, 0.95, -0.15))
-    tube(new THREE.Vector3(0, 0.95, -0.15), new THREE.Vector3(0, 0.72, 0.15))
-    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.46, 6), dark)
-    bar.rotation.z = Math.PI / 2
-    bar.position.set(0, 1.05, 0.42)
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.05, 0.28), dark)
-    seat.position.set(0, 0.98, -0.12)
-    this.frame.add(bar, seat)
-    this.seat.position.set(0, 0.98, -0.08)
+    const crank: Point = [0, 0.31, 0]
+    const fork = (x: number): THREE.BufferGeometry => rod([x, 0.72, -0.43], [x, 0.34, -0.6], 0.012)
+    const stay = (x: number): THREE.BufferGeometry[] => [rod([x, 0.31, 0.03], [x, 0.34, 0.52], 0.01), rod([x, 0.66, 0.08], [x, 0.34, 0.52], 0.009)]
+    add(this.frame, paint, [
+      rod([0, 0.86, -0.375], [0, 0.71, -0.435], 0.021),
+      rod([0, 0.82, -0.39], [0, 0.64, 0.076], 0.016),
+      rod([0, 0.75, -0.42], crank, 0.019),
+      rod(crank, [0, 0.7, 0.09], 0.017),
+      ...[-0.045, 0.045].flatMap((x) => [fork(x), ...stay(x)]),
+    ])
+    add(this.frame, steel, [
+      rod([0, 0.86, -0.375], [0, 1, -0.32], 0.013),
+      rod([-0.2, 1.01, -0.3], [0.2, 1.01, -0.3], 0.012),
+      rod([0, 0.7, 0.09], [0, 0.78, 0.108], 0.012),
+    ])
+    add(this.frame, dark, [
+      rod([-0.27, 1.01, -0.27], [-0.16, 1.01, -0.3], 0.017),
+      rod([0.27, 1.01, -0.27], [0.16, 1.01, -0.3], 0.017),
+      new THREE.SphereGeometry(1, 14, 8).scale(0.07, 0.028, 0.13).translate(0, 0.79, 0.1),
+    ])
+    const { arm } = this.pedals
+    add(this.cranks, steel, [
+      new THREE.TorusGeometry(0.07, 0.008, 6, 24).rotateY(Math.PI / 2).translate(0.045, 0, 0),
+      rod([-0.06, 0, 0], [0.06, 0, 0], 0.012),
+      rod([0.06, 0, 0], [0.06, arm, 0], 0.008),
+      rod([-0.06, 0, 0], [-0.06, -arm, 0], 0.008),
+    ])
+    add(this.cranks, dark, [
+      new THREE.BoxGeometry(0.085, 0.018, 0.07).translate(0.108, arm, 0),
+      new THREE.BoxGeometry(0.085, 0.018, 0.07).translate(-0.108, -arm, 0),
+    ])
+    this.cranks.position.set(...crank)
+    this.frame.add(this.cranks)
+    this.seat.position.set(0, crank[1] - this.pedals.y, crank[2] - this.pedals.z)
     this.group.add(this.frame)
   }
 
@@ -144,7 +185,10 @@ export class Bike extends Vehicle {
     this.frame.position.y = Math.sin(this.spin * 2.2) * Math.min(0.035, Math.abs(this.speed) * 0.003)
     this.frame.rotation.z = damp(this.frame.rotation.z, -input.steer * Math.min(0.38, Math.abs(this.speed) * 0.03), 8, dt)
     this.spin += this.speed * dt / 0.34
-    for (const w of this.wheels) w.rotation.x = this.spin
+    for (const w of this.wheels) w.rotation.x = -this.spin
+    // Feet rest while the bike coasts.
+    if (input.throttle > 0.05) this.pedals.turn += (this.speed * dt * 0.42) / 0.34
+    this.cranks.rotation.x = -this.pedals.turn
     this.sync()
   }
 }

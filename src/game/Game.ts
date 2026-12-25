@@ -1110,7 +1110,7 @@ export class Game {
   private mount(ride: Mount, cutCam: boolean): void {
     this.ride = ride.kind
     this.active = ride
-    this.walker.sit(true)
+    this.walker.sit(true, ride instanceof Bike ? ride.pedals : null)
     ride.seat.add(this.walker.group)
     this.walker.group.position.set(0, -this.walker.hipY, 0)
     // A closed car hides its driver behind the glass.

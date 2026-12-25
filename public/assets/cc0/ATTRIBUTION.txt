@@ -6,8 +6,10 @@ Poly Haven (https://polyhaven.com), CC0:
 
 Textures are stored as KTX2/Basis. The Basis Universal transcoder ships in public/basis from three.js.
 
-MakeHuman / MPFB2 (https://github.com/makehumancommunity/mpfb2), base mesh, targets and default skeleton, CC0:
-- public/assets/people/*.glb, dressed, posed and simplified by scripts/blender/people.py
+MakeHuman (http://www.makehumancommunity.org), CC0 since September 2020, by way of the npm package ara3d-data 1.4.0:
+- base mesh, targets, default skeleton, skins, eyes, brows, lashes, clothes, shoes, and the hair ponytail01, long01, short01, short02 and short04
+- toigo_blunt_bob hair, a CC0 community asset by Margaret Toigo
+- public/assets/people/*.glb, put together, posed and simplified by scripts/blender/people.py
 
 Made for this game:
 - public/assets/cars/*.glb, by scripts/blender/cars.py. They are not models of any real make.
