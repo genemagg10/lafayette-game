@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f4efe4" />
+    <meta name="description" content="Walk, ride, drive and fly around a real-map Lafayette, California, in the browser." />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Lafayette Days" />
+    <link rel="manifest" href="./site.webmanifest" />
+    <link rel="apple-touch-icon" href="./icon-180.png" />
+    <link rel="preload" as="image" href="./poster.webp" fetchpriority="high" />
+    <link rel="preload" as="fetch" crossorigin href="./data/meta.json" />
+    <link rel="preload" as="fetch" crossorigin href="./data/roads.json" />
+    <link rel="preload" as="fetch" crossorigin href="./data/water.json" />
+    <link rel="preload" as="fetch" crossorigin href="./data/tileset.json" />
+    <link rel="preload" as="fetch" crossorigin href="./data/terrain.bin" />
+    <link rel="preload" as="fetch" crossorigin href="./data/tiles/16/6/3.json" />
+    <title>Lafayette Days</title>
+    <script type="module" crossorigin src="./assets/index-CgVSmYqe.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/BufferGeometry-6Day1UG8.js">
+    <link rel="modulepreload" crossorigin href="./assets/Color-CSqm0hd0.js">
+    <link rel="stylesheet" crossorigin href="./assets/index-9jSJ_XWp.css">
+  </head>
+  <body class="building">
+    <canvas id="view"></canvas>
+    <img id="poster" src="./poster.webp" alt="" />
+    <div id="vignette"></div>
+    <div id="era-grade"></div>
+    <div id="speedlines"></div>
+    <div id="fringe"></div>
+    <p id="drift"></p>
+    <div id="pops"></div>
+    <div id="portal-veil"></div>
+    <div id="era-veil" aria-hidden="true"><p id="era-year"></p></div>
+
+    <div id="loading" hidden>
+      <p class="eyebrow">Lafayette, California</p>
+      <h1>Lafayette Days</h1>
+      <p id="load-msg">Unfolding the map…</p>
+    </div>
+
+    <div id="title">
+      <div class="card">
+        <p class="eyebrow">A ramble, not a race</p>
+        <h1>Lafayette Days</h1>
+        <p class="lede">Mt. Diablo Boulevard, the reservoir loop, and hills that go gold in summer, green in winter, and flower in spring.</p>
+        <button id="play" type="button">Pick a rambler</button>
+        <p class="facts">Pick Milo or Juniper on the boulevard. Landmarks keep their stories.</p>
+        <p class="raising"><i></i>Building the boulevard</p>
+      </div>
+      <p class="credit">Map data © OpenStreetMap contributors (ODbL). Elevation: USGS 3DEP / SRTM.</p>
+    </div>
+
+    <script>
+      // Keep a tap that comes before the game's own code does.
+      document.getElementById('play').addEventListener('pointerdown', () => { document.body.dataset.early = '1' }, { once: true })
+    </script>
+
+    <div id="cast" hidden>
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <p id="scroll-cue" class="scroll-cue" hidden>Scroll for the town clock</p>
+      <p id="cast-kicker" class="eyebrow">Pick a rambler</p>
+      <div class="cast-picks">
+        <button type="button" class="kid" data-kid="milo" aria-pressed="true">
+          <canvas class="kid-face" width="160" height="108" aria-hidden="true"></canvas>
+          <span class="kid-name">Milo</span>
+          <span class="kid-line">Nine. Bounces when he runs.</span>
+        </button>
+        <button type="button" class="kid" data-kid="juniper" aria-pressed="false">
+          <canvas class="kid-face" width="160" height="108" aria-hidden="true"></canvas>
+          <span class="kid-name">Juniper</span>
+          <span class="kid-line">Eleven. Light on the pedals.</span>
+        </button>
+      </div>
+      <button id="cast-go" type="button" hidden>Back to the boulevard</button>
+      <p class="raising"><i></i>Building the boulevard</p>
+      <div id="travel-panel">
+        <p class="eyebrow">Travel</p>
+        <p class="travel-note">Any place you’ve already found. You’re there at once.</p>
+        <ul id="travel-spots"></ul>
+        <button id="open-travel" type="button">Street map</button>
+      </div>
+      <div id="era">
+        <p class="eyebrow">Town clock</p>
+        <p id="era-face">Today</p>
+        <div id="era-list" class="era-row"></div>
+        <p id="era-note">Wind it. The boulevard rebuilds around you. 1955 is the pre-freeway street. The 1860s, the orchard years, and the 1970s are in the record and not a walkable town yet.</p>
+      </div>
+      <div class="sheet-fade" aria-hidden="true"></div>
+    </div>
+
+    <div id="hud" hidden>
+      <div class="top">
+        <div id="place-card">
+          <p id="place">Downtown Lafayette</p>
+          <p id="era-pill">Today</p>
+        </div>
+        <button id="menu-btn" type="button">Menu</button>
+      </div>
+      <div id="menu-sheet" hidden>
+        <button id="mute" type="button">Sound</button>
+        <button id="map-btn" type="button">Map</button>
+        <button id="tour" type="button">Tour</button>
+        <button id="daybook-btn" type="button">Daybook</button>
+        <button id="photo-btn" type="button" hidden>Photo</button>
+        <button id="pause-btn" type="button">Pause</button>
+      </div>
+      <p id="activity" hidden></p>
+      <p id="who" hidden>Milo</p>
+      <p id="found" hidden></p>
+      <p id="clock" hidden>2:40 PM</p>
+      <p id="weather" hidden>Clear</p>
+      <p id="prompt"></p>
+      <p id="hint" hidden></p>
+      <div class="bottom">
+        <div id="gem-stack">
+          <canvas id="mini" width="168" height="168"></canvas>
+          <p id="gems">0 gems</p>
+          <p id="distance">0 m</p>
+        </div>
+        <p id="speed" hidden></p>
+      </div>
+      <p class="osm">© OpenStreetMap</p>
+    </div>
+
+    <div id="toast"></div>
+    <p id="street-stamp" hidden></p>
+    <article id="card" hidden>
+      <p id="card-kicker" class="eyebrow">Found</p>
+      <h2 id="card-title"></h2>
+      <p id="card-history"></p>
+      <p id="card-approx" class="card-approx" hidden>Approximate location</p>
+      <p id="card-flag" class="card-flag" hidden>Placeholder. A marked line is an invented look, not a surveyed detail.</p>
+      <div id="card-credits" hidden>
+        <p class="card-made">Made possible by</p>
+        <ul id="card-people"></ul>
+      </div>
+      <p id="card-now" hidden></p>
+      <p id="card-line"></p>
+      <p class="card-close">Tap the card to close</p>
+    </article>
+    <div id="letterbox" hidden><span></span><span></span></div>
+
+    <div id="map" hidden>
+      <canvas id="mapc"></canvas>
+      <div id="map-zoom">
+        <button id="map-in" type="button" aria-label="Zoom in">+</button>
+        <button id="map-out" type="button" aria-label="Zoom out">−</button>
+      </div>
+      <div class="map-side">
+        <p class="eyebrow">Street map</p>
+        <h2>Lafayette</h2>
+        <p id="map-progress">0% of streets walked</p>
+        <p id="map-note">The whole town is penciled in. Streets you walk ink themselves. Tap a street, or a place you’ve found, then Travel.</p>
+        <div class="journal-tabs" role="tablist">
+          <button id="tab-places" type="button" role="tab" aria-selected="true" class="on">Places</button>
+          <button id="tab-hall" type="button" role="tab" aria-selected="false">Hall of Builders</button>
+        </div>
+        <div id="journal-places">
+          <h3>Places you’ve found</h3>
+          <ul id="found-list"></ul>
+        </div>
+        <div id="journal-hall" hidden>
+          <h3>Lafayette Hall of Builders</h3>
+          <p id="hall-note">The hall is quiet. Visit a landmark and the people who helped build it are entered here.</p>
+          <div id="hall-list"></div>
+        </div>
+        <button id="travel" type="button" disabled>Travel</button>
+        <button id="map-close" type="button">Back to town</button>
+        <p class="credit">© OpenStreetMap contributors, ODbL</p>
+      </div>
+    </div>
+
+    <aside id="debug" hidden>
+      <div class="daybook-head">
+        <h2>Daybook</h2>
+        <button id="daybook-close" type="button" aria-label="Close">✕</button>
+      </div>
+      <div id="dev-tools" hidden>
+        <label>Hour <input id="time" type="range" min="0" max="24" step="0.01" value="14.67" /></label>
+        <label>Time speed <input id="tscale" type="range" min="0" max="8" step="0.05" value="0.55" /></label>
+        <label class="check"><input id="bloom" type="checkbox" checked /> Bloom</label>
+        <p id="fps"></p>
+      </div>
+      <fieldset class="seg">
+        <legend>Light</legend>
+        <div class="seg-row" role="group" aria-label="Light">
+          <button type="button" data-quality="high">Vivid</button>
+          <button type="button" data-quality="medium">Balanced</button>
+          <button type="button" data-quality="low">Soft</button>
+        </div>
+      </fieldset>
+      <fieldset class="seg">
+        <legend>Time</legend>
+        <div class="seg-row" role="group" aria-label="Time">
+          <button type="button" data-hour="14.67" class="on">Afternoon</button>
+          <button type="button" data-hour="18.7">Golden</button>
+          <button type="button" data-hour="19.55">Dusk</button>
+          <button type="button" data-hour="20.15">Blue hour</button>
+          <button type="button" data-hour="21.4">Night</button>
+        </div>
+      </fieldset>
+      <fieldset class="seg">
+        <legend>Weather</legend>
+        <div class="seg-row" role="group" aria-label="Weather">
+          <button type="button" data-weather="clear">Clear</button>
+          <button type="button" data-weather="fog">Fog</button>
+          <button type="button" data-weather="overcast">Clouds</button>
+          <button type="button" data-weather="rain">Rain</button>
+          <button type="button" data-weather="auto" class="on">Auto</button>
+        </div>
+      </fieldset>
+      <fieldset class="seg">
+        <legend>Season</legend>
+        <div class="seg-row" role="group" aria-label="Season">
+          <button id="season" type="button">Winter hills</button>
+        </div>
+      </fieldset>
+      <p id="ease-note" hidden>Easing the detail so the town stays smooth.</p>
+      <p class="jump-label">Jump to</p>
+      <ul id="place-rows">
+        <li><button type="button" data-tp="downtown">Downtown</button></li>
+        <li><button type="button" data-tp="plaza">Plaza</button></li>
+        <li><button type="button" data-tp="reservoir">Reservoir</button></li>
+        <li><button type="button" data-tp="bart">Station</button></li>
+        <li><button type="button" data-tp="overlook">Overlook</button></li>
+        <li><button type="button" data-tp="rim">Rim trail</button></li>
+      </ul>
+      <p class="credit key-hint">F3 closes this. Weather drifts back on its own unless you pin it.</p>
+    </aside>
+
+    <div id="wheel" hidden>
+      <button type="button" data-travel="drone">Drone</button>
+      <button type="button" data-travel="fly">Fly</button>
+      <button type="button" data-travel="heli">Heli</button>
+      <button type="button" data-travel="car">Car</button>
+      <button type="button" data-travel="bike">Bike</button>
+      <button type="button" data-travel="walk">Walk</button>
+    </div>
+    <div id="touch" hidden>
+      <div id="stick" aria-hidden="true"><div id="knob"></div></div>
+      <div id="lookpad"></div>
+      <div id="touch-actions">
+        <button id="wheel-btn" type="button">Travel</button>
+        <button id="context-pill" type="button" data-act="use" hidden>Hop on</button>
+        <div id="pedals">
+          <button id="brake" type="button" data-act="brake" hidden>Brake</button>
+          <button id="context-btn" type="button" data-act="jump">Jump</button>
+          <button id="gas" type="button" data-act="gas" hidden>Go</button>
+        </div>
+      </div>
+    </div>
+
+  </body>
+</html>
