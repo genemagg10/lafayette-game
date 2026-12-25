@@ -294,7 +294,7 @@ function farMaterial(files: ForestFiles): MeshStandardNodeMaterial {
   const tint = varying(iTint.xyz.mul(TINT_MAX).mul(leafTone)) as unknown as Vec3
   const leaves = mix(texture(files.far, at.xy).rgb, texture(files.far, at.zw).rgb, blend).mul(tint)
   mat.colorNode = vec4(leaves, 1) as never
-  mat.emissiveNode = leaves.mul(vec3(1.05, 1.15, 0.45)).mul(glowThrough.mul(through).mul(0.8)) as never
+  mat.emissiveNode = leaves.mul(vec3(1.05, 1.15, 0.45)).mul(glowThrough.mul(through).mul(0.55)) as never
   mat.opacityNode = step(0.4, cover(shape.z as unknown as Float, at.xy as unknown as Vec2)).mul(step(grainAt, pastMid)) as never
   return mat
 }

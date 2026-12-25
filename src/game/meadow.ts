@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { F_BUILDING, F_PARKING, F_ROAD, F_WATER, type Heightfield } from './height.ts'
-import { Cover, groundColour } from './ground.ts'
+import { Cover, groundColour, seasonal } from './ground.ts'
 import { grassMaterial, flowerMaterial, meadowReach } from './materials.ts'
 import { hash01 } from './math.ts'
 import type { Work } from './slices.ts'
@@ -68,7 +68,7 @@ export class Meadow {
   constructor(scene: THREE.Object3D, height: Heightfield, quality: keyof typeof TIER) {
     this.height = height
     this.quality = quality
-    this.grass = new THREE.InstancedMesh(clump(1.05, 0.46), grassMaterial(groundColour), GRASS_MAX)
+    this.grass = new THREE.InstancedMesh(clump(1.05, 0.46), grassMaterial((xz) => seasonal(groundColour(xz).rgb as never)), GRASS_MAX)
     this.flowers = new THREE.InstancedMesh(clump(0.62, 0.42), flowerMaterial(), FLOWER_MAX)
     this.flowers.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(FLOWER_MAX * 3), 3)
     for (const mesh of [this.grass, this.flowers]) {

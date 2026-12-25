@@ -310,13 +310,11 @@ export function foliageMaterial(hex: number, roughness = 0.86, flex = 0.2): Mesh
   return material
 }
 
-/** 1 in summer, so dry-grass flecks show. Winter stays green. */
+/** 1 in summer, when the hills are gold. 0 in winter, when they are green. */
 export const hillDry = uniform(1)
 
-const GREEN = vec3(0.13, 0.19, 0.055)
 export const turn = (xz: ReturnType<typeof vec2>) => vec2(xz.x.mul(0.82).add(xz.y.mul(0.57)), xz.y.mul(0.82).sub(xz.x.mul(0.57)))
 export const macroNoise = (xz: ReturnType<typeof vec2>, turned: ReturnType<typeof vec2>) => noiseAt(xz.mul(0.0031)).r.mul(0.6).add(noiseAt(turned.mul(0.017)).r.mul(0.4))
-export const dryness = (macro: ReturnType<typeof noiseAt>['r']) => smoothstep(0.3, 0.56, macro.add(hillDry.mul(0.42)).sub(0.16))
 
 /** Metres of grass around the player. The last fifth sinks into the ground, so its edge never shows. */
 export const meadowReach = uniform(60)
@@ -326,16 +324,13 @@ function sinking() {
   return positionLocal.add(swayFromTip() as never).sub(vec3(0, smoothstep(meadowReach.mul(0.78), meadowReach, away).mul(0.6), 0))
 }
 
-/** Blades cut from a card, coloured by the same noise as the ground below, so the two read as one field. */
-export function grassMaterial(ground: (xz: ReturnType<typeof vec2>) => { rgb: unknown }): MeshStandardNodeMaterial {
+/** Blades cut from a card, in the colour of the ground they stand on, so the two read as one field. */
+export function grassMaterial(ground: (xz: ReturnType<typeof vec2>) => ReturnType<typeof vec3>): MeshStandardNodeMaterial {
   const material = new MeshStandardNodeMaterial({ color: 0xffffff, map: bladeTexture(), alphaTest: 0.4, roughness: 0.95, metalness: 0, side: DoubleSide, envMapIntensity: 0.6 })
   const xz = vec2(positionWorld.x, positionWorld.z)
-  const soil = ground(xz).rgb as ReturnType<typeof vec3>
-  const straw = smoothstep(0.14, 0.04, soil.g.mul(2).sub(soil.r).sub(soil.b).div(soil.r.add(soil.g).add(soil.b)))
-  const fresh = GREEN.mul(1.3).mul(float(1).sub(hillDry)).mul(straw).add(soil.mul(mix(float(1), hillDry, straw)))
   const rise = uv().y
   const patchy = noiseAt(xz.mul(0.11)).g.mul(0.7).add(0.68)
-  const field = fresh.mul(1.3).mul(patchy)
+  const field = ground(xz).mul(1.3).mul(patchy)
   material.colorNode = field.mul(texture(bladeTexture()).rgb).mul(rise.mul(0.55).add(0.72)) as never
   material.opacityNode = texture(bladeTexture()).a as never
   material.normalNode = transformNormalToView(normalLocal).normalize() as never
@@ -655,7 +650,7 @@ export function roadMaterial(): MeshStandardNodeMaterial {
     .mul(cloud.mul(0.34).add(1))
     .mul(worn.g.mul(0.62).add(1))
     .mul(worn.b.mul(0.2).add(smear.mul(0.16)).add(1))
-  const tar = smoothstep(0.25, 0.7, worn.r).mul(old.mul(0.8).add(0.12)).mul(seen)
+  const tar = smoothstep(0.25, 0.7, worn.r).mul(old.mul(0.62).add(0.06)).mul(seen)
   // Two sizes of the same stones, turned against each other, so the repeat never lines up.
   const stones = mix(grain('asphalt', xz.div(2.4)), grain('asphalt', turned.div(5.3)), float(0.35))
   material.colorNode = mix(materialColor.mul(stones).mul(tone), vec3(0.028, 0.028, 0.03), tar.mul(0.72)) as never

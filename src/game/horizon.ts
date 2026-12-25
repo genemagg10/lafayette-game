@@ -1,8 +1,9 @@
 import { BufferAttribute, BufferGeometry, DataTexture, Group, Mesh, MeshStandardNodeMaterial, RepeatWrapping, SRGBColorSpace, type Object3D, type WebGPURenderer } from 'three/webgpu'
-import { cameraPosition, exp, float, hash, max, min, mix, output, positionGeometry, smoothstep, texture, uv, varying, vec2, vec3, vec4 } from 'three/tsl'
+import { cameraPosition, exp, hash, mix, output, positionGeometry, smoothstep, texture, uv, varying, vec2, vec3, vec4 } from 'three/tsl'
 import { aerial, fogTint } from './grade.ts'
+import { kindOf, seasonal } from './ground.ts'
 import { loadKtx } from './ktx.ts'
-import { fineNoise, gradeNight, hillDry } from './materials.ts'
+import { fineNoise, gradeNight } from './materials.ts'
 import { unpack } from './unpack.ts'
 
 /**
@@ -34,19 +35,13 @@ function farMaterial(): MeshStandardNodeMaterial {
   const far = varying(dist)
   const at = varying(vec2(positionGeometry.x, positionGeometry.z))
 
-  const base = photo.sample(uv()).rgb
-  const light = base.dot(vec3(0.3, 0.59, 0.11))
-  const most = max(base.r, max(base.g, base.b))
-  const grey = float(1).sub(min(base.r, min(base.g, base.b)).div(most))
-  const straw = smoothstep(0.3, 0.42, grey).mul(smoothstep(0.98, 1.1, base.r.div(base.g))).mul(smoothstep(0.1, 0.17, light))
-  const fresh = vec3(0.115, 0.185, 0.05).mul(light.mul(2.4).add(0.35))
+  const base = photo.sample(uv()).rgb as unknown as ReturnType<typeof vec3>
   // Breaks up the picture's pixels on the nearest hills, where a tree is about one of them.
   const speck = fineNoise(at.mul(0.031)).sub(0.5).mul(smoothstep(9000, 2500, far)).mul(0.9)
-  const season = mix(base, fresh, straw.mul(float(1).sub(hillDry)).mul(0.85))
-  mat.colorNode = season.mul(speck.add(1)) as never
+  mat.colorNode = seasonal(base).mul(speck.add(1)) as never
 
   // Street lamps and windows of the next towns over, at night. Water is grey too, but bluer.
-  const town = smoothstep(0.3, 0.2, grey).mul(smoothstep(0.08, 0.15, light)).mul(smoothstep(1.02, 0.94, base.b.div(base.r)))
+  const town = kindOf(base).paved.mul(smoothstep(1.02, 0.94, base.b.div(base.r)))
   const cell = vec2(uv().x.mul(5200), uv().y.mul(860)).floor()
   const lamp = smoothstep(0.86, 1, hash(cell.x.add(cell.y.mul(5200)))).mul(town).mul(gradeNight)
   const tone = mix(vec3(1, 0.62, 0.28), vec3(0.95, 0.95, 0.9), hash(cell.x.add(cell.y.mul(5200)).add(77)))

@@ -197,14 +197,14 @@ export class Atmosphere {
     this.aimShadow(focus)
     // Key light carries the picture. Sky light fills the shade blue instead of a flat lift.
     const veil = (1 - this.overcast * 0.82) * (1 - this.fog * 0.4)
-    this.sun.intensity = day * (4.4 - golden * 1.1) * veil
+    this.sun.intensity = day * (5.4 - golden * 1.5) * veil
     this.sun.color.copy(this.sunNoon).lerp(this.sunGold, golden)
     this.moon.position.copy(focus).addScaledVector(this.sunDir, -140)
     this.moon.target.position.copy(focus)
     this.moon.intensity = this.night * 0.55
     this.hemi.color.copy(this.skyFill).lerp(this.grayFog, this.overcast)
     this.hemi.groundColor.set(0x8a7a5c)
-    this.hemi.intensity = 0.2 + day * (0.42 + this.overcast * 0.7) + golden * 0.32
+    this.hemi.intensity = 0.2 + day * (0.27 + this.overcast * 0.85) + golden * 0.34
     bounceTint.value.set(0xb89a68)
     this.shadowDepth = this.shadows ? 0.94 * THREE.MathUtils.smoothstep(day, 0.02, 0.14) : 0
 
@@ -214,7 +214,7 @@ export class Atmosphere {
     this.sky.uOvercast.value = this.overcast
     this.sky.uDrift.value.set(this.clock * 0.00042, this.clock * 0.00019)
     world.setSun(this.sunDir)
-    this.scene.environmentIntensity = 0.36 + day * 0.48
+    this.scene.environmentIntensity = 0.36 + day * (0.25 + this.overcast * 0.23)
     gradeGolden.value = golden
     gradeNight.value = this.night
     windTime.value = this.clock
@@ -233,7 +233,7 @@ export class Atmosphere {
     if (this.fog > 0.2) this.fogColor.lerp(this.bankFog, this.fog * 0.7)
     if (this.morning > 0.2) this.fogColor.lerp(this.morningFog, this.morning * 0.45)
     fogTint.value.copy(this.fogColor)
-    renderer.toneMappingExposure = 0.92 + golden * 0.12 + this.night * 0.5 + this.overcast * 0.12
+    renderer.toneMappingExposure = 0.88 + golden * 0.12 + this.night * 0.5 + this.overcast * 0.12
 
     wetness.value = this.wet
     carLamps.value = Math.min(1, this.night + golden * 0.35 + this.rain * 0.4)

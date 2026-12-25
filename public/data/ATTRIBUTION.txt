@@ -4,19 +4,23 @@ This extract is made available under the Open Database License (ODbL) 1.0.
 https://opendatacommons.org/licenses/odbl/
 
 Elevation: USGS 3DEP 1 m DEM, public domain.
-Mt. Diablo horizon: Mapzen/AWS Terrain Tiles (Terrarium), compositing USGS 3DEP, SRTM, and other public-domain elevation sources.
 Tiles CA_NoCAL_Wildfires_B5b_2018 x57y420 and x58y420, resampled to the playable grid.
 Where it has data, CA_AlamedaCounty_2021_B21 x57y420 is preferred.
 https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/
 
 Landmark histories and credits: data/LAFAYETTE_RESEARCH.md, compiled from the sources in data/data_sources.csv.
-Downtown buildings and trees in this slice: OpenStreetMap (ODbL).
+Downtown buildings in this slice: OpenStreetMap (ODbL).
 Houses outside downtown (homes.json): Overture Maps Foundation, overturemaps.org, release 2026-12-16.0, ODbL.
 It combines © OpenStreetMap contributors and Microsoft Global ML Building Footprints (ODbL).
 Building heights and roof shapes (homes.json, shops.json): USGS 3DEP lidar point cloud CA_NoCAL_Wildfires_B5b_2018, public domain.
 https://registry.opendata.aws/usgs-lidar/
 Roof colors: USDA NAIP aerial photography printed on the 2018 and 2021 USGS US Topo maps, public domain.
-Canopy reference, not sampled here: NLCD/USFS (public domain), Meta/WRI canopy height (CC BY 4.0), CAL FIRE urban canopy (license not verified).
+Trees: public/assets/forest/ATTRIBUTION.txt.
+Colors of the ground (public/assets/land/ground*.ktx2): the same USDA NAIP aerial photography, public domain.
+The hills and the bay beyond the map (public/assets/land/far.*):
+- Shape: Terrain Tiles on AWS (Mapzen/Tilezen), made here from USGS 3DEP and SRTM elevation, public domain. https://registry.opendata.aws/terrain-tiles/
+- Color: USDA NAIP aerial photography from six 2021 USGS US Topo maps, public domain, and
+  contains modified Copernicus Sentinel data 2022 and 2024. https://registry.opendata.aws/sentinel-2-l2a-cogs/
 Google Maps, Earth, and Street View are not used.
 CC0 textures, props, HDRI, and Kenney cars: public/assets/cc0/ATTRIBUTION.txt.
 

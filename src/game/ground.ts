@@ -1,7 +1,7 @@
 import { DataTexture, MeshStandardNodeMaterial, SRGBColorSpace, type WebGPURenderer } from 'three/webgpu'
 import { float, max, min, mix, positionWorld, smoothstep, texture, vec2, vec3 } from 'three/tsl'
 import { loadKtx } from './ktx.ts'
-import { broadGrain, dryness, fineNoise, grain, hillDry, macroNoise, turn, type SurfaceName } from './materials.ts'
+import { broadGrain, fineNoise, grain, hillDry, macroNoise, turn, type SurfaceName } from './materials.ts'
 import { unpack } from './unpack.ts'
 
 /**
@@ -23,6 +23,7 @@ function plain(): DataTexture {
 const photo = texture(plain())
 
 type Vec2 = ReturnType<typeof vec2>
+type Vec3 = ReturnType<typeof vec3>
 
 /** Colour of the ground at a place, with edges roughened so its one-metre pixels never show. */
 export function groundColour(xz: Vec2) {
@@ -30,27 +31,39 @@ export function groundColour(xz: Vec2) {
   return photo.sample(xz.add(wander).sub(vec2(WEST, NORTH)).div(vec2(WIDE, DEEP)))
 }
 
+/** What a colour in an aerial photo stands for, as shares from 0 to 1. */
+export function kindOf(colour: Vec3) {
+  const light = colour.dot(vec3(0.3, 0.59, 0.11))
+  const most = max(colour.r, max(colour.g, colour.b))
+  const least = min(colour.r, min(colour.g, colour.b))
+  // Watered grass is greener than it is red. Straw never is.
+  const lawn = smoothstep(0.95, 1.12, colour.g.div(colour.r))
+  const paved = smoothstep(0.44, 0.3, float(1).sub(least.div(most))).mul(smoothstep(0.09, 0.15, light))
+  const litter = smoothstep(0.25, 0.17, light)
+  return { light, lawn, paved, litter }
+}
+
+/** The winter rain turns straw green, and leaves lawns, bark and paving as they are. */
+export function seasonal(colour: Vec3): Vec3 {
+  const { light, lawn, paved, litter } = kindOf(colour)
+  const straw = float(1).sub(lawn).mul(float(1).sub(paved)).mul(float(1).sub(litter.mul(0.55)))
+  const fresh = vec3(0.1, 0.18, 0.036).mul(light.mul(2.4).add(0.4))
+  return mix(colour, fresh, straw.mul(float(1).sub(hillDry)).mul(0.9)) as unknown as Vec3
+}
+
 export function groundMaterial(): MeshStandardNodeMaterial {
   const mat = new MeshStandardNodeMaterial({ roughness: 0.97, metalness: 0 })
   const xz = vec2(positionWorld.x, positionWorld.z)
   const turned = turn(xz)
   const macro = macroNoise(xz, turned)
-  const base = groundColour(xz).rgb
-  const light = base.dot(vec3(0.3, 0.59, 0.11))
-  const most = max(base.r, max(base.g, base.b))
-  const least = min(base.r, min(base.g, base.b))
-  const lawn = smoothstep(0.04, 0.16, base.g.mul(2).sub(base.r).sub(base.b).div(base.r.add(base.g).add(base.b)))
-  const paved = smoothstep(0.44, 0.3, float(1).sub(least.div(most))).mul(smoothstep(0.09, 0.15, light))
-  const litter = smoothstep(0.25, 0.17, light)
+  const base = groundColour(xz).rgb as unknown as Vec3
+  const { lawn, paved, litter } = kindOf(base)
   // Two scales of the same photo, so the near ground has blades and the far hill has no grid.
   const layered = (name: SurfaceName) => mix(grain(name, xz.mul(0.31)), broadGrain(name, turned.mul(0.047)), float(0.45))
   const wild = mix(layered('dryGrass'), layered('soil'), litter)
   const grown = mix(wild, layered('grass'), lawn)
-  // Rain turns the straw green, and leaves lawns, bark and paving as they are.
-  const straw = float(1).sub(lawn).mul(float(1).sub(paved)).mul(float(1).sub(litter.mul(0.55)))
-  const fresh = vec3(0.115, 0.185, 0.05).mul(light.mul(2.4).add(0.35))
-  const seasonal = mix(base, fresh, straw.mul(float(1).sub(hillDry)).mul(float(1).sub(dryness(macro).mul(0.35))))
-  mat.colorNode = seasonal.mul(mix(grown, grain('concrete', xz.mul(0.37)), paved)).mul(macro.mul(0.34).add(0.85)) as never
+  const slab = mix(grain('concrete', xz.mul(0.19)), grain('asphalt', turned.mul(0.31)), float(0.6))
+  mat.colorNode = seasonal(base).mul(mix(grown, slab, paved)).mul(macro.mul(0.34).add(0.85)) as never
   return mat
 }
 
