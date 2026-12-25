@@ -6,6 +6,7 @@ import type { Heightfield } from './height.ts'
 import type { KidId } from './kids.ts'
 import { ERAS, type EraId } from './eras.ts'
 import type { StreetAtlas } from './streets.ts'
+import { UI_FONT, icon } from './pieces.ts'
 
 export class Hud {
   mapOpen = false
@@ -779,6 +780,19 @@ export class Hud {
     if (this.nibs.length > 6) this.nibs.shift()
   }
 
+  /** A few words at the side of the screen, gone in a moment. For rewards and small news. */
+  notice(text: string, mark?: string): void {
+    const host = document.getElementById('pops')
+    if (!host) return
+    const el = document.createElement('p')
+    el.className = 'notice pop'
+    if (mark) el.append(icon(mark))
+    el.append(text)
+    host.append(el)
+    while (host.childElementCount > 3) host.firstElementChild?.remove()
+    window.setTimeout(() => el.remove(), 2900)
+  }
+
   toast(text: string, seconds = 5.2): void {
     const el = document.getElementById('toast')
     if (!el) return
@@ -1173,7 +1187,7 @@ export class Hud {
     const colors = ['#2f5d34', '#1d4e89', '#9e2430', '#b8924a', '#7a4a36']
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    ctx.font = '600 12px Outfit, sans-serif'
+    ctx.font = `700 13px ${UI_FONT}`
     const unfound = pins.filter((pin) => !pin.found)
     const cluster = this.mapZoom < 2.2
     const drawn = new Set<number>()
@@ -1242,7 +1256,7 @@ export class Hud {
       ctx.arc(sx, sy - 16, 2.5, 0, Math.PI * 2)
       ctx.fill()
       if (this.pinName) {
-        ctx.font = '700 13px Outfit, sans-serif'
+        ctx.font = `800 14px ${UI_FONT}`
         ctx.textAlign = 'center'
         ctx.fillStyle = '#1c2430'
         ctx.fillText(this.pinName, sx, sy - 30)
