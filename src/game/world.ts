@@ -1,21 +1,28 @@
 import * as THREE from 'three'
-import { MeshBasicNodeMaterial } from 'three/webgpu'
+import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
 import { uniform } from 'three/tsl'
 import { WaterMesh } from 'three/addons/objects/WaterMesh.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Blockers, MeshBuilder, appendRibbon, drapePath, pointInPoly, tint } from './geom.ts'
 import { Heightfield, F_BUILDING, F_PARK, F_PARKING, F_ROAD, F_URBAN, F_WATER } from './height.ts'
-import { badgeTexture, battenMaterial, facadeMaterial, foliageMaterial, hillDry, hillMaterial, impostorMaterial, makeSignTexture, pillTexture, poiAccent, shared, streetNameTexture, townLeafMaterial, trunkMaterial, type Textures } from './materials.ts'
+import { badgeTexture, battenMaterial, facadeMaterial, foliageMaterial, glassMaterial, waterMaterial, pavingMaterial, hillDry, hillMaterial, makeSignTexture, pillTexture, poiAccent, streetNameTexture, townLeafMaterial, trunkMaterial, type Textures } from './materials.ts'
 import { dressTown } from './dress.ts'
+import { dressFacade, type Front } from './facades.ts'
+import { SignBoard } from './signs.ts'
+import { TerrainChunks } from './terrain.ts'
 import { addClassroomRows, dressDistricts, footprintSize, schoolDress } from './districts.ts'
 import { spanVisible } from './eras.ts'
 import { dressFifties } from './period.ts'
 import { forwardFromHeading, hash01, headingFromForward, wrapAngle } from './math.ts'
 import { addHouseLots } from './houses.ts'
 import { parseOsmColor, town } from './palette.ts'
-import { BATTEN_HEX, addHeroAccent, assignPhase, clusterCanopy, coreBoulevard, crownLift, facadeFor, greyIntersection, inDowntown, noteHero, plantBoulevard, punchFacade, shopSignTexture, storyHeight, treeTrunk, type BlvdTree, type Facade, type HeroId } from './downtown.ts'
+import { BATTEN_HEX, addHeroAccent, assignPhase, clusterCanopy, coreBoulevard, crownLift, facadeFor, greyIntersection, inDowntown, noteHero, plantBoulevard, storyHeight, treeTrunk, type BlvdTree, type Facade, type HeroId, crownDetail } from './downtown.ts'
 import { tileKey, tileOf, type TileSet, type VectorTile } from './tiles.ts'
+import { parkedCar, type CarState } from './cars.ts'
+import { signalGreen } from './traffic.ts'
+import { StreetLamps, type Lamp } from './lamps.ts'
 import type { Meta, Road, Season, WaterFile } from './types.ts'
+import type { Quality } from './pipeline.ts'
 
 interface TreeOccluder {
   x: number
@@ -44,16 +51,40 @@ interface Seg {
   cls: string
 }
 
+interface Oak {
+  x: number
+  z: number
+  n: number
+  s: number
+}
+
+/** A dozen thin stalks leaning out of one root. */
+function reedClump(): THREE.BufferGeometry {
+  const stalks: THREE.BufferGeometry[] = []
+  for (let i = 0; i < 12; i++) {
+    const tall = 0.75 + hash01(i * 7) * 0.65
+    const stalk = new THREE.ConeGeometry(0.022, tall, 3, 1, true)
+    stalk.translate(0, tall / 2, 0)
+    stalk.rotateZ((hash01(i * 3) - 0.5) * 0.5)
+    stalk.rotateY(i * 2.4)
+    stalk.translate(Math.cos(i * 2.4) * 0.05 * Math.sqrt(i), 0, Math.sin(i * 2.4) * 0.05 * Math.sqrt(i))
+    stalks.push(stalk)
+  }
+  return mergeGeometries(stalks) ?? stalks[0]
+}
+
 export class World {
   readonly height: Heightfield
   readonly blockers = new Blockers()
   readonly root = new THREE.Group()
   readonly roads: Road[]
   readonly waterLevel: number
-  readonly roadMat: THREE.MeshStandardMaterial
+  readonly roadMat: MeshStandardNodeMaterial
   readonly windowMat: THREE.MeshStandardMaterial
   readonly storeMat: THREE.MeshStandardMaterial
   readonly lampMat: THREE.MeshStandardMaterial
+  /** Lights along the main streets. Null until the roads are read. */
+  lamps: StreetLamps | null = null
   private readonly meta: Meta
   private readonly tileset: TileSet
   private readonly present = new Set<string>()
@@ -73,14 +104,22 @@ export class World {
   private readonly signs: THREE.Object3D[] = []
   private readonly shops: { x: number; z: number; wall: number }[] = []
   private readonly signalColor: THREE.InstancedMesh | null = null
-  private readonly signalPos: { x: number; z: number }[] = []
+  private readonly signalBase: number[] = []
+  private readonly signalPos: { x: number; z: number; dx: number; dz: number }[] = []
   private terrainColors: Float32Array | null = null
+  private terrainAttr: Record<'position' | 'normal' | 'color' | 'ground', THREE.BufferAttribute> | null = null
+  private terrain: TerrainChunks | null = null
+  /** Below 1, hills coarsen closer to the camera. */
+  private terrainReach = 1
   private groundCover: Float32Array | null = null
   private terrainCarved = false
+  /** Grid window lowered since the last normal pass. */
+  private carve = { i0: Infinity, i1: -1, j0: Infinity, j1: -1 }
   private season: Season = 'summer'
   private readonly canopies: THREE.InstancedMesh[] = []
+  /** Hillside crowns, which stay for good, unlike the ones that come and go with a tile. */
+  private readonly woods: THREE.InstancedMesh[] = []
   private readonly occluders: TreeOccluder[] = []
-  private readonly cardMats: THREE.MeshStandardMaterial[] = []
   private segCell = 40
   private readonly poles: { x: number; z: number; r: number }[] = []
   private readonly drivePolys: number[][] = []
@@ -88,25 +127,30 @@ export class World {
   private readonly tmpColor = new THREE.Color()
   private trunkGeo = treeTrunk()
   private canopyGeo = clusterCanopy(1)
-  private reedGeo = new THREE.ConeGeometry(0.12, 1.05, 4)
+  private readonly reedGeo = reedClump()
   private trunkMat: THREE.Material
   private canopyMat: THREE.Material
   private reedMat: THREE.Material
-  private impostorMat: THREE.Material
-  private impostorGeo: THREE.BufferGeometry
   private reservoir: THREE.Mesh | null = null
   private reflective: WaterMesh | null = null
   private readonly sunDir = new THREE.Vector3(0.2, 0.8, 0.3)
   private readonly paperMat: THREE.Material
+  private readonly brickMat: THREE.Material
   private readonly battenMat: THREE.Material
   private readonly roofMat: THREE.Material
   private readonly parkMat: THREE.MeshStandardMaterial
   private readonly lineMat: THREE.MeshBasicMaterial
-  private readonly walkMat: THREE.MeshStandardMaterial
+  private readonly walkMat: MeshStandardNodeMaterial
   private readonly trailMat: THREE.MeshStandardMaterial
   private eraYear = 2026
+  /** Rings of 512 m tiles kept around the player. */
+  private tileReach = 2
+  private readonly parkedCars = new Map<string, CarState[]>()
   private readonly heroesPlaced = new Set<string>()
-  readonly townGlassMat: THREE.MeshStandardMaterial
+  readonly townGlassMat: MeshStandardNodeMaterial
+  private readonly trimMat: MeshStandardNodeMaterial
+  private readonly waterMat: MeshStandardNodeMaterial
+  private readonly clothMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, vertexColors: true })
   private eraBits: { obj: THREE.Object3D; startYear: number | null; endYear: number | null }[] = []
 
   constructor(scene: THREE.Scene, meta: Meta, height: Heightfield, roads: Road[], water: WaterFile, tileset: TileSet, textures: Textures, baseUrl: string) {
@@ -120,7 +164,7 @@ export class World {
     this.waterLevel = height.waterLevel
     scene.add(this.root)
 
-    this.roadMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0.02, vertexColors: true })
+    this.roadMat = pavingMaterial('asphalt', 0.9, 0.34)
     this.windowMat = new THREE.MeshStandardMaterial({
       map: textures.wall,
       emissiveMap: textures.windows,
@@ -146,17 +190,12 @@ export class World {
       roughness: 0.35,
     })
     this.paperMat = facadeMaterial(0.9)
+    this.brickMat = facadeMaterial(0.88, 'brick', 1.1)
     this.battenMat = battenMaterial()
-    this.townGlassMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      emissive: 0xffc98a,
-      emissiveIntensity: 0,
-      roughness: 0.2,
-      metalness: 0.15,
-      envMapIntensity: 0.15,
-      vertexColors: true,
-    })
-    this.roofMat = facadeMaterial(0.9)
+    this.townGlassMat = glassMaterial()
+    this.trimMat = facadeMaterial(0.82)
+    this.waterMat = waterMaterial(textures.waterNormals)
+    this.roofMat = pavingMaterial('concrete', 0.92, 0.25)
     this.parkMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, vertexColors: true })
     this.lineMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
@@ -165,7 +204,7 @@ export class World {
       polygonOffsetFactor: -4,
       polygonOffsetUnits: -4,
     })
-    this.walkMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, vertexColors: true })
+    this.walkMat = pavingMaterial('concrete', 0.92, 0.3)
     this.trailMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, vertexColors: true })
     this.roadMat.polygonOffset = true
     this.roadMat.polygonOffsetFactor = -4
@@ -173,15 +212,9 @@ export class World {
     this.walkMat.polygonOffset = true
     this.walkMat.polygonOffsetFactor = -2
     this.walkMat.polygonOffsetUnits = -2
-    this.reedGeo.translate(0, 0.5, 0)
     this.trunkMat = trunkMaterial()
     this.canopyMat = townLeafMaterial()
     this.reedMat = foliageMaterial(0x6a8f45, 0.9, 0.85)
-    this.impostorMat = impostorMaterial(textures.oak)
-    const card = new THREE.PlaneGeometry(4.4, 5.4)
-    card.translate(0, 2.7, 0)
-    const crossed = card.clone().rotateY(Math.PI / 2)
-    this.impostorGeo = mergeGeometries([card, crossed]) ?? card
 
     this.indexRoads()
     this.root.add(this.buildTerrain())
@@ -192,7 +225,7 @@ export class World {
     this.addMemorial()
     dressDistricts(this.root, this.height, water, this.roads)
     this.poles.push({ x: 1124, z: 130, r: 1.15 }, { x: 1140, z: 118, r: 1.15 })
-    dressTown(this.root, this.roads, this.height, meta.spawn)
+    this.parkedCars.set('curb', dressTown(this.root, this.roads, this.height, meta.spawn, (x, z, dx, dz, name) => this.sibling(x, z, dx, dz, name), (x, z, name, slack) => this.nearJunction(x, z, name, slack)))
     dressFifties(this)
   }
 
@@ -277,6 +310,68 @@ export class World {
         this.insertSeg(seg)
       }
     }
+  }
+
+  /** How far the hills stay fine and the town stays built, by quality tier. */
+  setQuality(quality: Quality): void {
+    this.terrainReach = quality === 'high' ? 1 : quality === 'medium' ? 0.7 : 0.45
+    this.tileReach = quality === 'low' ? 1 : 2
+  }
+
+  /**
+   * Signed gap to the other half of a divided road, measured to the right of travel along
+   * (dx, dz). 0 when the road is not divided. The map stores each direction as its own line.
+   */
+  sibling(x: number, z: number, dx: number, dz: number, name: string): number {
+    if (!name) return 0
+    let best = 0
+    for (const seg of this.segsAround(x, z, 1)) {
+      if (seg.name !== name || !seg.paved) continue
+      const sx = seg.bx - seg.ax
+      const sz = seg.bz - seg.az
+      const len = Math.hypot(sx, sz)
+      if (len < 1 || Math.abs((sx * dx + sz * dz) / len) < 0.94) continue
+      const t = ((x - seg.ax) * sx + (z - seg.az) * sz) / (len * len)
+      if (t < -0.02 || t > 1.02) continue
+      const gap = (seg.ax + sx * t - x) * -dz + (seg.az + sz * t - z) * dx
+      if (Math.abs(gap) < 7 || Math.abs(gap) > 24) continue
+      if (!best || Math.abs(gap) < Math.abs(best)) best = gap
+    }
+    return best
+  }
+
+  /** True within `slack` metres of the edge of a street with another name. */
+  private nearJunction(x: number, z: number, name: string, slack: number): boolean {
+    for (const seg of this.segsAt(x, z)) {
+      if (!seg.paved || seg.name === name || seg.w < 5 || seg.cls === 'service') continue
+      const d = this.segDistance(x, z, seg)
+      if (d && d.dist < seg.w * 0.5 + slack) return true
+    }
+    return false
+  }
+
+  /** Split a road where another street crosses it, so paint and medians stop at the junction. */
+  private betweenJunctions(pts: { x: number; y: number; z: number }[], name: string, slack: number): { x: number; y: number; z: number }[][] {
+    const runs: { x: number; y: number; z: number }[][] = []
+    let run: { x: number; y: number; z: number }[] = []
+    for (const p of pts) {
+      if (!this.nearJunction(p.x, p.z, name, slack)) run.push(p)
+      else if (run.length) {
+        runs.push(run)
+        run = []
+      }
+    }
+    if (run.length) runs.push(run)
+    return runs.filter((part) => part.length > 1)
+  }
+
+  /** Cars standing in lots and along the curb, in every loaded tile. */
+  *parked(): Iterable<CarState> {
+    for (const cars of this.parkedCars.values()) yield* cars
+  }
+
+  signals(): readonly { x: number; z: number; dx: number; dz: number }[] {
+    return this.signalPos
   }
 
   private insertSeg(seg: Seg): void {
@@ -631,10 +726,22 @@ export class World {
       sunDirection: this.sunDir,
     })
     water.position.copy(mesh.position)
+    water.rotation.copy(mesh.rotation)
     water.resolutionScale = scale
     mesh.parent?.add(water)
-    mesh.removeFromParent()
+    water.visible = false
     this.reflective = water
+  }
+
+  /** The mirror draws the scene a second time, so it only runs beside the reservoir. */
+  private pickWater(eye: THREE.Vector3): void {
+    const mesh = this.reservoir
+    if (!mesh || !this.reflective) return
+    mesh.geometry.boundingSphere ?? mesh.geometry.computeBoundingSphere()
+    const ball = mesh.geometry.boundingSphere
+    const near = ball !== null && Math.hypot(eye.x - ball.center.x, eye.z + ball.center.y) < ball.radius + 120 && eye.y < mesh.position.y + 90
+    this.reflective.visible = near
+    mesh.visible = !near
   }
 
   /** Drop the reservoir reflector and put the flat water mesh back. */
@@ -642,8 +749,7 @@ export class World {
     const water = this.reflective
     const mesh = this.reservoir
     if (!water || !mesh) return
-    water.parent?.add(mesh)
-    mesh.position.copy(water.position)
+    mesh.visible = true
     water.removeFromParent()
     const material = water.material
     if (Array.isArray(material)) material.forEach((item) => item.dispose())
@@ -678,18 +784,12 @@ export class World {
 
   setSeason(season: Season): void {
     this.season = season
-    const mesh = this.root.getObjectByName('terrain') as THREE.Mesh | undefined
-    const attr = mesh?.geometry.getAttribute('color') as THREE.BufferAttribute | undefined
-    if (!attr || !this.terrainColors) return
+    if (!this.terrainAttr || !this.terrainColors) return
     this.paint(this.terrainColors, season)
-    attr.needsUpdate = true
-    const ground = mesh?.geometry.getAttribute('ground') as THREE.BufferAttribute | undefined
-    if (ground) ground.needsUpdate = true
-    hillDry.value = season === 'summer' ? 1 : season === 'spring' ? 0.45 : 0
+    this.terrainAttr.color.needsUpdate = true
+    this.terrainAttr.ground.needsUpdate = true
+    hillDry.value = season === 'summer' ? 1 : season === 'spring' ? 0.12 : 0
     for (const canopy of this.canopies) this.paintCanopy(canopy)
-    const tintHex = season === 'summer' ? 0xc6b15a : season === 'spring' ? 0x9ed07a : 0x6aaa78
-    ;(this.impostorMat as THREE.MeshStandardMaterial).color.setHex(tintHex)
-    for (const cards of this.cardMats) cards.color.setHex(tintHex)
   }
 
   /** Fetch and build the tiles around a point before the first frame. */
@@ -827,7 +927,10 @@ export class World {
   }
 
   update(x: number, z: number, airborne: boolean, camera: THREE.Camera, time: number): void {
-    const radius = airborne ? 3 : 2
+    this.terrain?.update(camera.position, this.terrainReach)
+    this.pickWater(camera.position)
+    this.lamps?.update(camera.position)
+    const radius = this.tileReach + (airborne ? 1 : 0)
     this.forTiles(x, z, radius, (key, tx, tz) => {
       if (this.built.has(key) || this.empty.has(key) || this.inflight.has(key)) return
       void this.fetchTile(tx, tz, key)
@@ -842,15 +945,10 @@ export class World {
     const [cx, cz] = tileOf(x, z, this.tileset.originX, this.tileset.originZ, this.tileset.tileMeters)
     for (const [key, group] of this.built) {
       const [ix, iz] = key.split(',').map(Number)
-      const lod = group.userData.lod as
-        | { detail: THREE.Object3D[]; far: THREE.Object3D; mat?: THREE.MeshStandardMaterial }
-        | undefined
-      if (lod) {
-        lod.far.visible = false
-        for (const mesh of lod.detail) mesh.visible = true
-      }
+      for (const child of group.children) if (child instanceof THREE.InstancedMesh) crownDetail(child, camera.position)
       if (Math.abs(ix - cx) > radius + 1 || Math.abs(iz - cz) > radius + 1) this.unloadTile(key, group)
     }
+    for (const wood of this.woods) crownDetail(wood, camera.position)
     const camX = camera.position.x
     const camZ = camera.position.z
     const ranked = this.labels.map((sprite) => ({
@@ -882,10 +980,13 @@ export class World {
     if (this.signalColor?.instanceColor) {
       for (let i = 0; i < this.signalPos.length; i++) {
         const p = this.signalPos[i]
-        this.tmpColor.setHex(signalGreen(p.x, p.z, time) ? 0x3ddc6e : 0xe23b3b)
+        this.tmpColor.setHex(signalGreen(p.x, p.z, time, p.dx, p.dz) ? 0x3ddc6e : 0xe23b3b)
         this.signalColor.setColorAt(i, this.tmpColor)
+        // Red is the top lens and green the bottom one.
+        this.signalColor.instanceMatrix.array[i * 16 + 13] = this.signalBase[i] + (signalGreen(p.x, p.z, time, p.dx, p.dz) ? -0.31 : 0.31)
       }
       this.signalColor.instanceColor.needsUpdate = true
+      this.signalColor.instanceMatrix.needsUpdate = true
     }
   }
 
@@ -930,14 +1031,8 @@ export class World {
       if (obj.userData.label) drop.add(obj)
     })
     if (drop.size) this.labels.splice(0, this.labels.length, ...this.labels.filter((sprite) => !drop.has(sprite)))
-    const lod = group.userData.lod as { mat?: THREE.Material } | undefined
-    if (lod?.mat) {
-      lod.mat.dispose()
-      const mats = this.cardMats
-      const at = mats.indexOf(lod.mat as THREE.MeshStandardMaterial)
-      if (at >= 0) mats.splice(at, 1)
-    }
     this.blockers.clear(key)
+    this.parkedCars.delete(key)
     this.streetNames.splice(
       0,
       this.streetNames.length,
@@ -972,7 +1067,8 @@ export class World {
       const mesh = obj as THREE.Mesh
       if (mesh.userData.unique) mesh.geometry?.dispose()
       if (mesh.userData.label && mesh.material) {
-        const mat = mesh.material as THREE.Material
+        const mat = mesh.material as THREE.MeshStandardMaterial
+        if (mesh.userData.label === 'sign') mat.map?.dispose()
         mat.dispose()
       }
     })
@@ -1038,7 +1134,7 @@ export class World {
     return false
   }
 
-  private buildTerrain(): THREE.Mesh {
+  private buildTerrain(): THREE.Object3D {
     const { sub, cols, rows } = this.terrainDims()
     const positions = new Float32Array(cols * rows * 3)
     const colors = new Float32Array(cols * rows * 3)
@@ -1054,38 +1150,34 @@ export class World {
       }
     }
     this.paint(colors, this.season)
-    const indices = new Uint32Array((rows - 1) * (cols - 1) * 6)
-    let t = 0
-    for (let j = 0; j < rows - 1; j++) {
-      for (let i = 0; i < cols - 1; i++) {
-        const a = j * cols + i
-        const b = a + 1
-        const c = a + cols
-        const d = c + 1
-        indices[t++] = a
-        indices[t++] = c
-        indices[t++] = b
-        indices[t++] = b
-        indices[t++] = c
-        indices[t++] = d
-      }
+    const normals = new Float32Array(positions.length)
+    this.terrainNormals(positions, normals, 0, cols - 1, 0, rows - 1)
+    this.terrainAttr = {
+      position: new THREE.BufferAttribute(positions, 3),
+      normal: new THREE.BufferAttribute(normals, 3),
+      color: new THREE.BufferAttribute(colors, 3),
+      ground: new THREE.BufferAttribute(this.groundCover, 1),
     }
-    const geo = new THREE.BufferGeometry()
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
-    geo.setAttribute('ground', new THREE.BufferAttribute(this.groundCover ?? new Float32Array(cols * rows), 1))
-    geo.setIndex(new THREE.BufferAttribute(indices, 1))
-    geo.computeVertexNormals()
-    const normals = geo.getAttribute('normal')
-    const pos = geo.getAttribute('position')
-    for (let i = 0; i < pos.count; i++) {
-      if (inDowntown(pos.getX(i), pos.getZ(i))) normals.setXYZ(i, 0, 1, 0)
-    }
-    const mat = hillMaterial()
-    const mesh = new THREE.Mesh(geo, mat)
-    mesh.name = 'terrain'
-    mesh.receiveShadow = true
-    return mesh
+    this.terrain = new TerrainChunks(this.terrainAttr, cols, rows, hillMaterial())
+    return this.terrain.root
+  }
+
+  /** Ground cover at a point: 0 paving or town soil, 1 open hill, 2 lawn. */
+  coverAt(x: number, z: number): number {
+    if (!this.groundCover) return 1
+    const h = this.height
+    const { cols, rows } = this.terrainDims()
+    const i = Math.round(((x - h.originX) / h.sizeX) * (cols - 1))
+    const j = Math.round(((z - h.originZ) / h.sizeZ) * (rows - 1))
+    if (i < 0 || j < 0 || i >= cols || j >= rows) return 1
+    return this.groundCover[j * cols + i]
+  }
+
+  /** Reservoir park land, which nobody waters. It goes gold with the hills. */
+  private unwatered(x: number, z: number): boolean {
+    const dx = Math.max(-2014 - x, x + 841, 0)
+    const dz = Math.max(316 - z, z - 1118, 0)
+    return Math.hypot(dx, dz) < 330
   }
 
   private paint(colors: Float32Array, season: Season): void {
@@ -1112,15 +1204,18 @@ export class World {
         if (inDowntown(x, z) && (f & F_WATER) === 0) {
           const nearBuilding = this.buildingNear(ii, jj)
           const park = (f & F_PARK) !== 0 && (f & F_BUILDING) === 0 && !nearBuilding
-          hex = park ? 0x82945f : 0xd9d0c2
+          hex = park ? 0x6f8f4e : 0x7d9458
           vary = 1
           cover = park ? 2 : 0
         } else if (f & F_WATER) {
           hex = 0x8a7a58
           vary = 1
-          cover = 0
-        } else if (this.hwyValley(x, z) || elev >= h.waterLevel + 18) {
-          hex = hillHex
+          cover = 1
+        } else if (this.hwyValley(x, z)) {
+          hex = season === 'summer' ? (n > 0.78 ? 0xb7a56a : n > 0.4 ? 0x6f8a4e : 0x8a7350) : 0x5f7d45
+          cover = 2
+        } else if (elev >= h.waterLevel + 18 || this.unwatered(x, z)) {
+          hex = season === 'summer' ? (n > 0.7 ? 0xc4b07a : 0x8a9a58) : hillHex
           cover = 1
           if (season === 'spring' && n > 0.9) hex = n > 0.96 ? 0xe7a0b8 : 0xf2d36b
           else if (season === 'winter' && n > 0.92) hex = 0x6d8a48
@@ -1141,66 +1236,20 @@ export class World {
 
   private buildWater(water: WaterFile): THREE.Group {
     const group = new THREE.Group()
+    let widest = 0
     for (const body of water.bodies) {
-      const shape = new THREE.Shape()
       const n = body.p.length / 2
       if (n < 3) continue
-      let cx = 0
-      let cz = 0
-      shape.moveTo(body.p[0], body.p[1])
-      for (let i = 0; i < n; i++) {
-        const x = body.p[i * 2]
-        const z = body.p[i * 2 + 1]
-        cx += x
-        cz += z
-        if (i > 0) shape.lineTo(x, z)
-      }
-      cx /= n
-      cz /= n
-      let radius = 8
-      for (let i = 0; i < n; i++) radius = Math.max(radius, Math.hypot(body.p[i * 2] - cx, body.p[i * 2 + 1] - cz))
-      const geo = new THREE.ShapeGeometry(shape)
-      geo.rotateX(Math.PI / 2)
-      const mat = new THREE.MeshPhysicalMaterial({
-        color: 0x1c7c86,
-        roughness: 0.18,
-        metalness: 0.06,
-        transparent: true,
-        opacity: 0.9,
-        side: THREE.DoubleSide,
-      })
-      const center = new THREE.Vector2(cx, cz)
-      mat.onBeforeCompile = (shader) => {
-        shader.uniforms.uTime = shared.time
-        shader.uniforms.uCenter = { value: center }
-        shader.uniforms.uRadius = { value: radius }
-        shader.vertexShader =
-          'uniform float uTime;\nvarying vec3 vWorldPos;\n' +
-          shader.vertexShader
-            .replace(
-              '#include <begin_vertex>',
-              `vec3 transformed = vec3( position );
-               transformed.y += sin(position.x * 0.07 + uTime * 1.2) * sin(position.z * 0.06 + uTime * 0.8) * 0.08;`,
-            )
-            .replace('#include <project_vertex>', '#include <project_vertex>\n vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;')
-        shader.fragmentShader =
-          'uniform float uTime;\nuniform vec2 uCenter;\nuniform float uRadius;\nvarying vec3 vWorldPos;\n' +
-          shader.fragmentShader.replace(
-            '#include <opaque_fragment>',
-            `float inland = uRadius - length(vWorldPos.xz - uCenter);
-             float shallows = smoothstep(26.0, 1.5, inland);
-             float foamBand = shallows * (0.42 + 0.58 * smoothstep(0.35, 0.85, sin(vWorldPos.x * 0.35 + vWorldPos.z * 0.28 - uTime * 1.6)));
-             outgoingLight = mix(outgoingLight, vec3(0.62, 0.86, 0.84), shallows * 0.72);
-             outgoingLight = mix(outgoingLight, vec3(0.96, 0.98, 0.97), foamBand * 0.85);
-             diffuseColor.a = mix(0.94, 0.58, shallows);
-             #include <opaque_fragment>`,
-          )
-      }
-      const mesh = new THREE.Mesh(geo, mat)
+      // Drawn flat in x and y, then laid down by the mesh, which is how the mirror finds its plane.
+      const shape = new THREE.Shape()
+      shape.moveTo(body.p[0], -body.p[1])
+      for (let i = 1; i < n; i++) shape.lineTo(body.p[i * 2], -body.p[i * 2 + 1])
+      const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), this.waterMat)
+      mesh.rotation.x = -Math.PI / 2
       mesh.position.y = (body.level || this.waterLevel) + 0.12
-      mesh.userData.unique = true
-      if (!this.reservoir || body.p.length > ((this.reservoir.userData.span as number) || 0)) {
-        mesh.userData.span = body.p.length
+      mesh.name = 'water'
+      if (body.p.length > widest) {
+        widest = body.p.length
         this.reservoir = mesh
       }
       group.add(mesh)
@@ -1230,12 +1279,15 @@ export class World {
   }
 
   private addLamps(): void {
-    const poles: number[] = []
+    const poles: Lamp[] = []
     for (const road of this.roads) {
       if (!road.s || road.b > 0) continue
+      // The hill streets are dark at night. Lamps belong to downtown and the through roads.
+      const through = /primary|secondary|tertiary/.test(road.t)
+      if (!through && Math.hypot(road.p[0] - this.meta.spawn.x, road.p[1] - this.meta.spawn.z) > 650) continue
       const n = road.p.length / 3
       let carry = 12
-      for (let i = 0; i < n - 1 && poles.length < 1400; i++) {
+      for (let i = 0; i < n - 1; i++) {
         const ax = road.p[i * 3]
         const az = road.p[i * 3 + 1]
         const bx = road.p[(i + 1) * 3]
@@ -1246,73 +1298,77 @@ export class World {
         const dz = (bz - az) / len
         const off = road.w * 0.5 + 1.5
         let d = carry
-        while (d < len && poles.length < 1400) {
+        while (d < len) {
           const x = ax + dx * d
           const z = az + dz * d
-          const side = hash01((x * 10) | 0) > 0.5 ? 1 : -1
+          const gap = this.sibling(x, z, dx, dz, road.n)
+          const side = gap ? -Math.sign(gap) : hash01((x * 10) | 0) > 0.5 ? 1 : -1
           const px = x - dz * off * side
           const pz = z + dx * off * side
-          poles.push(px, pz)
+          // The arm reaches back over the road.
+          poles.push({ x: px, z: pz, heading: headingFromForward(dz * side, -dx * side) })
           this.poles.push({ x: px, z: pz, r: 1.15 })
           d += 32
         }
         carry = d - len
       }
     }
-    const count = poles.length / 2
-    if (!count) return
-    const poleGeo = new THREE.CylinderGeometry(0.06, 0.08, 5.2, 5)
-    poleGeo.translate(0, 2.6, 0)
-    const poleMat = new THREE.MeshStandardMaterial({ color: 0x2b3138, roughness: 0.7 })
-    const poleMesh = new THREE.InstancedMesh(poleGeo, poleMat, count)
-    const bulbGeo = new THREE.SphereGeometry(0.16, 8, 6)
-    const bulbMesh = new THREE.InstancedMesh(bulbGeo, this.lampMat, count)
-    const dummy = new THREE.Object3D()
-    for (let i = 0; i < count; i++) {
-      const x = poles[i * 2]
-      const z = poles[i * 2 + 1]
-      const y = this.height.sample(x, z)
-      dummy.position.set(x, y, z)
-      dummy.scale.set(1, 1, 1)
-      dummy.rotation.set(0, 0, 0)
-      dummy.updateMatrix()
-      poleMesh.setMatrixAt(i, dummy.matrix)
-      dummy.position.set(x, y + 5.15, z)
-      dummy.updateMatrix()
-      bulbMesh.setMatrixAt(i, dummy.matrix)
-    }
-    poleMesh.castShadow = false
-    this.root.add(poleMesh, bulbMesh)
+    this.lamps = new StreetLamps(this.root, poles, this.height, this.lampMat)
   }
 
+  /** Mast-arm signals on the far corner of each approach. Returns the lit lens, which `update` moves and tints. */
   private addSignals(): THREE.InstancedMesh | null {
     const list = this.meta.signals
     if (!list.length) return null
-    const poleGeo = new THREE.CylinderGeometry(0.07, 0.09, 4.4, 5)
-    poleGeo.translate(0, 2.2, 0)
-    const headGeo = new THREE.BoxGeometry(0.28, 0.7, 0.22)
-    const poleMat = new THREE.MeshStandardMaterial({ color: 0x22262b, roughness: 0.6 })
-    const headMat = new THREE.MeshBasicMaterial({ color: 0xffffff })
-    const poles = new THREE.InstancedMesh(poleGeo, poleMat, list.length)
-    const heads = new THREE.InstancedMesh(headGeo, headMat, list.length)
-    heads.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(list.length * 3), 3)
+    const pole = new THREE.CylinderGeometry(0.09, 0.13, 6, 8)
+    pole.translate(0, 3, 0)
+    // The arm reaches back over the lanes along local -x.
+    const arm = new THREE.CylinderGeometry(0.05, 0.08, 5.4, 6)
+    arm.rotateZ(Math.PI / 2)
+    arm.translate(-2.7, 5.75, 0)
+    const heads = [-5.2, -2.6].map((x) => {
+      const box = new THREE.BoxGeometry(0.36, 1.02, 0.26)
+      box.translate(x, 5.6, 0)
+      return box
+    })
+    const postGeo = mergeGeometries([pole, arm, ...heads]) ?? pole
+    const lensGeo = mergeGeometries(
+      [-5.2, -2.6].flatMap((x) =>
+        [0.145, -0.145].map((z) => {
+          const lens = new THREE.CircleGeometry(0.12, 12)
+          if (z < 0) lens.rotateY(Math.PI)
+          lens.translate(x, 5.6, z)
+          return lens
+        }),
+      ),
+    ) ?? pole
+    const posts = new THREE.InstancedMesh(postGeo, new THREE.MeshStandardMaterial({ color: 0x24292c, roughness: 0.55, metalness: 0.3 }), list.length)
+    const lenses = new THREE.InstancedMesh(lensGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }), list.length)
+    lenses.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(list.length * 3), 3)
     const dummy = new THREE.Object3D()
     for (let i = 0; i < list.length; i++) {
       const s = list[i]
-      const y = this.surface(s.x, s.z, null)
-      dummy.position.set(s.x, y, s.z)
-      dummy.rotation.set(0, 0, 0)
-      dummy.scale.set(1, 1, 1)
+      const road = this.nearestRoad(s.x, s.z, 20)
+      const dx = road?.dx ?? 1
+      const dz = road?.dz ?? 0
+      const gap = road ? this.sibling(s.x, s.z, dx, dz, this.roadName(s.x, s.z)) : 0
+      const side = gap ? -Math.sign(gap) : hash01(i * 7) > 0.5 ? 1 : -1
+      const off = (road?.w ?? 8) * 0.5 + 1.5
+      const x = s.x - dz * off * side
+      const z = s.z + dx * off * side
+      dummy.position.set(x, this.surface(x, z, null), z)
+      // Local +x points from the lane to the pole.
+      dummy.rotation.set(0, Math.atan2(-dx * side, -dz * side), 0)
       dummy.updateMatrix()
-      poles.setMatrixAt(i, dummy.matrix)
-      this.poles.push({ x: s.x, z: s.z, r: 1.2 })
-      dummy.position.set(s.x, y + 4.3, s.z)
-      dummy.updateMatrix()
-      heads.setMatrixAt(i, dummy.matrix)
-      this.signalPos.push(s)
+      posts.setMatrixAt(i, dummy.matrix)
+      lenses.setMatrixAt(i, dummy.matrix)
+      this.poles.push({ x, z, r: 0.5 })
+      this.signalPos.push({ x: s.x, z: s.z, dx, dz })
+      this.signalBase.push(dummy.position.y)
     }
-    this.root.add(poles, heads)
-    return heads
+    posts.castShadow = true
+    this.root.add(posts, lenses)
+    return lenses
   }
 
 
@@ -1372,6 +1428,7 @@ export class World {
     const walls = new MeshBuilder()
     const shops = new MeshBuilder()
     const paper = new MeshBuilder()
+    const brick = new MeshBuilder()
     const battens = new MeshBuilder()
     const roofs = new MeshBuilder()
     const bartWalls = new MeshBuilder()
@@ -1381,6 +1438,9 @@ export class World {
     const bartRoofs = new MeshBuilder()
     const glass = new MeshBuilder()
     const awnings = new MeshBuilder()
+    const trim = new MeshBuilder()
+    const fronts: Front[] = []
+    const signs = new SignBoard()
     const blvdTrees: BlvdTree[] = []
     const bart = this.bartAt()
     const homes: number[][] = []
@@ -1427,9 +1487,16 @@ export class World {
         this.blockers.add(key, poly, this.roofOf(poly, dress.height), null)
         continue
       }
-      if (facade && inDowntown(sx, sz) && !later && facade.stories > 2) facade = { ...facade, stories: 2 }
+      // Mt Diablo Blvd is mostly one- and two-story retail. A baked height near
+      // 11 m is the apartments default, and that is the only downtown block that
+      // keeps a third story. Everything else stays low even if the extract guessed tall.
+      const boulevard = inDowntown(sx, sz) && !later
+      if (facade && boulevard) {
+        const stories = height >= 10.2 ? 3 : height >= 7.15 ? 2 : 1
+        facade = { ...facade, stories }
+      }
       let builtHeight = facade ? storyHeight(facade.stories) : height
-      if (inDowntown(sx, sz) && !later) builtHeight = Math.min(builtHeight, storyHeight(2))
+      if (boulevard) builtHeight = height >= 10.2 ? Math.min(9.6, Math.max(height, 8.8)) : height >= 7.15 ? 6.2 : 4.2
       else if (later) builtHeight = Math.min(16, Math.max(builtHeight, height))
       let wallPaint = facade ? facade.wall : wallHex
       let roofPaint = facade ? facade.roof : roofHex
@@ -1449,16 +1516,21 @@ export class World {
       const shop = kind === 'c' || kind === 's' || (name.length > 2 && height > 4)
       let target = home || dress ? paper : facade ? (later ? bartPaper : paper) : later ? (rich ? (shop ? bartShops : bartWalls) : bartPaper) : rich ? (shop ? shops : walls) : paper
       if (wallPaint === BATTEN_HEX) target = later ? bartBattens : battens
+      else if (facade && !later && (facade.wall === 0x9a5a44 || facade.wall === 0x8e4e3c || facade.wall === 0xa46652)) target = brick
       this.extrude(poly, builtHeight, kind, target, later ? bartRoofs : roofs, rich, roofWanted, wallPaint, roofPaint, facade)
-      let minY = Infinity
-      for (let i = 0; i < n; i++) {
-        const sample = this.height.sample(poly[i * 2], poly[i * 2 + 1])
-        if (sample < minY) minY = sample
+      let maxY = -Infinity
+      for (let i = 0; i < n; i++) maxY = Math.max(maxY, this.height.sample(poly[i * 2], poly[i * 2 + 1]))
+      const style = {
+        wall: wallPaint ?? 0xe6dccb,
+        base: facade?.base ?? 0xc5beb4,
+        awning: facade?.awning ?? (shop || boulevard ? 0x7a4a36 : 0),
+        salt: ((poly[0] * 10 + poly[1] * 3) | 0),
       }
-      punchFacade(glass, awnings, poly, minY - 0.2, builtHeight, facade?.awning ?? 0)
+      const lay = dressFacade(trim, glass, awnings, poly, maxY + builtHeight + (rich ? 0.42 : 0), style, (x, z) => this.height.sample(x, z), (x, z) => this.nearestRoad(x, z, 40))
+      for (const front of lay) fronts.push(front)
       if (facade?.hero && !this.heroesPlaced.has(facade.hero)) {
         this.heroesPlaced.add(facade.hero)
-        addHeroAccent(group, facade.hero, sx, sz, this.height.sample(sx, sz))
+        addHeroAccent(group, facade.hero, lay)
       }
     }
     if (homes.length) {
@@ -1487,11 +1559,12 @@ export class World {
     this.addMesh(group, walls, this.windowMat, true)
     this.addMesh(group, shops, this.storeMat, true)
     this.addMesh(group, paper, this.paperMat, true)
+    this.addMesh(group, brick, this.brickMat, true)
     this.addMesh(group, battens, this.battenMat, true)
     this.addMesh(group, roofs, this.roofMat, true)
+    this.addMesh(group, trim, this.trimMat, false, true)
     this.addMesh(group, glass, this.townGlassMat, false)
-    const awningMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.75, vertexColors: true, flatShading: true })
-    this.addMesh(group, awnings, awningMat, true)
+    this.addMesh(group, awnings, this.clothMat, true)
     const station = new THREE.Group()
     station.name = 'bart-era'
     this.addMesh(station, bartWalls, this.windowMat, true)
@@ -1512,7 +1585,9 @@ export class World {
     }
     this.addLanduse(group, data.landuse ?? [])
     this.addCrossings(group, data.crossing ?? [])
-    this.addLabels(group, data, rich)
+    this.addLabels(group, data, rich, signs, fronts)
+    const board = signs.mesh()
+    if (board) group.add(board)
     if (data.tree?.length) this.addTrees(group, data.tree)
     if (data.reed?.length) this.addReeds(group, data.reed)
     if (data.parking?.length) this.addParking(group, data.parking)
@@ -1536,10 +1611,8 @@ export class World {
    * The ribbon was already sampled from the uncarved heightfield.
    */
   private carveCorridor(pts: { x: number; y: number; z: number }[], width: number, lift: number): void {
-    const mesh = this.root.getObjectByName('terrain') as THREE.Mesh | undefined
-    if (!mesh || pts.length < 2 || width <= 0) return
-    const pos = mesh.geometry.getAttribute('position') as THREE.BufferAttribute
-    const arr = pos.array as Float32Array
+    if (!this.terrainAttr || pts.length < 2 || width <= 0) return
+    const arr = this.terrainAttr.position.array as Float32Array
     const { cols, rows } = this.terrainDims()
     const h = this.height
     const skirt = 11
@@ -1594,28 +1667,64 @@ export class World {
           if (arr[o + 1] > cap) {
             arr[o + 1] = cap
             this.terrainCarved = true
+            if (i < this.carve.i0) this.carve.i0 = i
+            if (i > this.carve.i1) this.carve.i1 = i
+            if (j < this.carve.j0) this.carve.j0 = j
+            if (j > this.carve.j1) this.carve.j1 = j
           }
         }
       }
     }
   }
 
+  /**
+   * Central-difference normals on the regular terrain grid, for a window of it.
+   * `computeVertexNormals` walked every triangle in town each time a tile landed.
+   */
+  private terrainNormals(pos: Float32Array, out: Float32Array, i0: number, i1: number, j0: number, j1: number): void {
+    const { cols, rows } = this.terrainDims()
+    for (let j = j0; j <= j1; j++) {
+      const up = Math.max(0, j - 1) * cols
+      const down = Math.min(rows - 1, j + 1) * cols
+      for (let i = i0; i <= i1; i++) {
+        const o = (j * cols + i) * 3
+        if (inDowntown(pos[o], pos[o + 2])) {
+          out[o] = 0
+          out[o + 1] = 1
+          out[o + 2] = 0
+          continue
+        }
+        const l = (j * cols + Math.max(0, i - 1)) * 3
+        const r = (j * cols + Math.min(cols - 1, i + 1)) * 3
+        const u = (up + i) * 3
+        const d = (down + i) * 3
+        const nx = -(pos[r + 1] - pos[l + 1]) / (pos[r] - pos[l])
+        const nz = -(pos[d + 1] - pos[u + 1]) / (pos[d + 2] - pos[u + 2])
+        const inv = 1 / Math.sqrt(nx * nx + 1 + nz * nz)
+        out[o] = nx * inv
+        out[o + 1] = inv
+        out[o + 2] = nz * inv
+      }
+    }
+  }
+
   /** One normal pass after every corridor in the tile has been lowered. */
   private finishTerrain(): void {
-    if (!this.terrainCarved) return
-    const mesh = this.root.getObjectByName('terrain') as THREE.Mesh | undefined
-    if (!mesh) return
-    const geo = mesh.geometry
-    const pos = geo.getAttribute('position')
-    pos.needsUpdate = true
-    geo.computeVertexNormals()
-    geo.computeBoundingBox()
-    geo.computeBoundingSphere()
-    const normals = geo.getAttribute('normal')
-    for (let i = 0; i < pos.count; i++) {
-      if (inDowntown(pos.getX(i), pos.getZ(i))) normals.setXYZ(i, 0, 1, 0)
+    if (!this.terrainCarved || !this.terrainAttr) return
+    const { cols, rows } = this.terrainDims()
+    const i0 = Math.max(0, this.carve.i0 - 1)
+    const i1 = Math.min(cols - 1, this.carve.i1 + 1)
+    const j0 = Math.max(0, this.carve.j0 - 1)
+    const j1 = Math.min(rows - 1, this.carve.j1 + 1)
+    const pos = this.terrainAttr.position
+    const normals = this.terrainAttr.normal
+    this.terrainNormals(pos.array as Float32Array, normals.array as Float32Array, i0, i1, j0, j1)
+    // Only the rows this tile touched go back to the GPU.
+    for (const attr of [pos, normals]) {
+      attr.addUpdateRange(j0 * cols * 3, (j1 - j0 + 1) * cols * 3)
+      attr.needsUpdate = true
     }
-    normals.needsUpdate = true
+    this.carve = { i0: Infinity, i1: -1, j0: Infinity, j1: -1 }
     this.terrainCarved = false
   }
 
@@ -1699,6 +1808,7 @@ export class World {
         laneCount = 4
         sidewalk = true
       }
+      const paired = !dirt && !freeway && cls !== 'service' && big ? this.pairSide(pts, name) : 0
       const trailWidth = dirt ? Math.max(width, cls === 'steps' ? 2.05 : 2.65) : drawWidth
       if (shorePath) {
         this.carveCorridor(pts, 3.6, 0.08)
@@ -1706,20 +1816,8 @@ export class World {
       } else if (dirt) {
         this.carveCorridor(pts, trailWidth, 0.05)
         this.groundRibbon(trail, pts, trailWidth, trailColor, 0.05)
-      } else if (boulevard) {
-        const paver = new THREE.Color(0xcfc6b6)
-        const band = new THREE.Color(0xcfc6b6)
-        const median = new THREE.Color(0x7d9a52)
-        const half = 6.4
-        this.carveCorridor(pts, half * 2 + 7.2, 0.04)
-        this.groundRibbon(walk, pts, half * 2 + 7.2, paver, 0.04)
-        this.groundRibbon(casing, pts, half * 2 + 4.4, band, 0.055)
-        this.groundRibbon(asphalt, this.shiftLine(pts, half * 0.55), half - 0.3, asphaltColor, 0.1)
-        this.groundRibbon(asphalt, this.shiftLine(pts, -half * 0.55), half - 0.3, salt ? paved : pavedAlt, 0.1)
-        this.groundRibbon(walk, pts, 2.2, median, 0.12)
-        this.lanePaint(paint, this.shiftLine(pts, half * 0.55), half - 0.5, 2, false, white, yellow)
-        this.lanePaint(paint, this.shiftLine(pts, -half * 0.55), half - 0.5, 2, false, white, yellow)
-        this.scatterTrees(blvdTrees, pts)
+      } else if (paired) {
+        this.dividedRoad(pts, name, paired, { walk, casing, asphalt, paint }, { asphalt: asphaltColor, walk: walkColor, curb, white }, blvdTrees, boulevard)
       } else if (freeway) {
         this.carveCorridor(pts, width + 1.15, 0.05)
         this.groundRibbon(freewayCasing, pts, width + 1.15, curb, 0.05)
@@ -1731,7 +1829,9 @@ export class World {
         if (sidewalk) this.groundRibbon(walk, pts, drawWidth + 3.4, walkColor, 0.04)
         this.groundRibbon(casing, pts, drawWidth + 0.85, curb, 0.065)
         this.groundRibbon(asphalt, pts, drawWidth, asphaltColor, 0.1)
-        if (cls !== 'service' && drawWidth >= 3.2) this.lanePaint(paint, pts, drawWidth, laneCount, oneway, white, yellow)
+        if (cls !== 'service' && drawWidth >= 3.2) {
+          for (const run of this.betweenJunctions(pts, name, 1.4)) this.lanePaint(paint, run, drawWidth, laneCount, oneway, white, yellow)
+        }
         if (/^school street$/i.test(name)) {
           const lot = this.shiftLine(pts, drawWidth * 0.5 + 2.8)
           this.carveCorridor(lot, 3.05, 0.08)
@@ -1833,30 +1933,100 @@ export class World {
   }
 
   /** Planes down the median, sweetgums on the pavers, pears at the grey crossings [S, SIMP]. */
-  private scatterTrees(out: BlvdTree[], pts: { x: number; y: number; z: number }[]): void {
-    let carry = 6
-    for (let i = 0; i < pts.length - 1; i++) {
-      const a = pts[i]
-      const b = pts[i + 1]
-      const dx = b.x - a.x
-      const dz = b.z - a.z
-      const len = Math.hypot(dx, dz)
-      if (len < 2) continue
-      const ux = dx / len
-      const uz = dz / len
-      let d = carry
-      while (d < len) {
-        const x = a.x + ux * d
-        const z = a.z + uz * d
-        if (inDowntown(x, z)) {
-          const pear = greyIntersection(x, z)
-          out.push({ x, z, kind: 'plane' })
-          out.push({ x: x - uz * 8.2, z: z + ux * 8.2, kind: pear ? 'pear' : 'gum' })
-          out.push({ x: x + uz * 8.2, z: z - ux * 8.2, kind: pear ? 'pear' : 'gum' })
-        }
-        d += 16
+  /** Which side the other carriageway is on, -1 or 1, when most of this road has one. */
+  private pairSide(pts: { x: number; y: number; z: number }[], name: string): number {
+    let votes = 0
+    for (let i = 0; i < pts.length; i++) {
+      const [dx, dz] = heading(pts, i)
+      votes += Math.sign(this.sibling(pts[i].x, pts[i].z, dx, dz, name))
+    }
+    return Math.abs(votes) > pts.length * 0.55 ? Math.sign(votes) : 0
+  }
+
+  /**
+   * One direction of a divided street: two lanes, parking at the outer curb, a sidewalk, and
+   * this side's half of the planted median. The other carriageway draws the rest.
+   */
+  private dividedRoad(
+    pts: { x: number; y: number; z: number }[],
+    name: string,
+    inward: number,
+    out: { walk: MeshBuilder; casing: MeshBuilder; asphalt: MeshBuilder; paint: MeshBuilder },
+    colors: { asphalt: THREE.Color; walk: THREE.Color; curb: THREE.Color; white: THREE.Color },
+    trees: BlvdTree[],
+    planted: boolean,
+  ): void {
+    const inner = 3.35
+    const outer = 5.65
+    const mid = (outer - inner) / 2
+    this.carveCorridor(this.shiftLine(pts, -inward * 2.2), 16.5, 0.04)
+    this.groundRibbon(out.walk, this.shiftLine(pts, -inward * (outer + 2)), 4, colors.walk, 0.05)
+    this.groundRibbon(out.casing, this.shiftLine(pts, -inward * mid), inner + outer + 0.5, colors.curb, 0.075)
+    this.groundRibbon(out.asphalt, this.shiftLine(pts, -inward * mid), inner + outer, colors.asphalt, 0.1)
+    const grass = new THREE.Color(0x6f8a48)
+    let carry = 5
+    for (const run of this.betweenJunctions(pts, name, 3.2)) {
+      this.offsetRibbon(out.paint, run, 0.12, colors.white, 0.16, inward * (inner - 0.25))
+      this.offsetRibbon(out.paint, run, 0.12, colors.white, 0.16, -inward * (inner + 0.05))
+      this.dashes(out.paint, run, colors.white, 0)
+      // Parking bays along the outer curb.
+      for (let i = 1; i < run.length; i += 2) {
+        const [dx, dz] = heading(run, i)
+        const at = (o: number, s: number) => ({ x: run[i].x - dz * o + dx * s, z: run[i].z + dx * o + dz * s })
+        const a = at(-inward * (inner + 0.05), -0.05)
+        const b = at(-inward * (outer - 0.1), -0.05)
+        const y = this.height.sample(a.x, a.z) + 0.16
+        const y2 = this.height.sample(b.x, b.z) + 0.16
+        out.paint.tri(a.x, y, a.z, b.x, y2, b.z, a.x + dx * 0.1, y, a.z + dz * 0.1, colors.white)
+        out.paint.tri(b.x, y2, b.z, b.x + dx * 0.1, y2, b.z + dz * 0.1, a.x + dx * 0.1, y, a.z + dz * 0.1, colors.white)
       }
-      carry = d - len
+      const rim: { x: number; y: number; z: number }[] = []
+      const heart: { x: number; y: number; z: number }[] = []
+      const flush = () => {
+        if (rim.length > 1) {
+          this.band(out.walk, rim, heart, grass, 0.085)
+          this.groundRibbon(out.casing, rim, 0.3, colors.curb, 0.12)
+        }
+        rim.length = 0
+        heart.length = 0
+      }
+      for (let i = 0; i < run.length; i++) {
+        const [dx, dz] = heading(run, i)
+        const gap = this.sibling(run[i].x, run[i].z, dx, dz, name)
+        if (Math.sign(gap) !== inward || Math.abs(gap) / 2 < inner + 0.45) {
+          flush()
+          continue
+        }
+        rim.push({ x: run[i].x - dz * inward * (inner + 0.15), y: 0, z: run[i].z + dx * inward * (inner + 0.15) })
+        heart.push({ x: run[i].x - (dz * gap) / 2, y: 0, z: run[i].z + (dx * gap) / 2 })
+      }
+      flush()
+      if (!planted) continue
+      for (let i = 1; i < run.length; i++) {
+        const [dx, dz] = heading(run, i)
+        const step = Math.hypot(run[i].x - run[i - 1].x, run[i].z - run[i - 1].z)
+        carry -= step
+        if (carry > 0) continue
+        carry += 15
+        const p = run[i]
+        const side = -inward * (outer + 1.1)
+        const x = p.x - dz * side
+        const z = p.z + dx * side
+        trees.push({ x, z, kind: greyIntersection(x, z) ? 'pear' : 'gum' })
+        // The two halves share a median, so only the northern one plants it.
+        const gap = this.sibling(p.x, p.z, dx, dz, name)
+        if (gap && Math.abs(gap) / 2 > inner + 0.8 && dx * gap > 0) trees.push({ x: p.x - (dz * gap) / 2, z: p.z + (dx * gap) / 2, kind: 'plane' })
+      }
+    }
+  }
+
+  /** Ground between two lines with matching points. */
+  private band(out: MeshBuilder, a: { x: number; z: number }[], b: { x: number; z: number }[], color: THREE.Color, lift: number): void {
+    const y = (p: { x: number; z: number }) => this.height.sample(p.x, p.z) + lift
+    for (let i = 1; i < a.length; i++) {
+      const [p, q, r, s] = [a[i - 1], b[i - 1], a[i], b[i]]
+      out.tri(p.x, y(p), p.z, q.x, y(q), q.z, r.x, y(r), r.z, color)
+      out.tri(q.x, y(q), q.z, s.x, y(s), s.z, r.x, y(r), r.z, color)
     }
   }
 
@@ -1995,8 +2165,8 @@ export class World {
   }
 
   private dashes(builder: MeshBuilder, pts: { x: number; y: number; z: number }[], color: THREE.Color, offset = 0): void {
-    const dash = 2.4
-    const gap = 2.8
+    const dash = 3
+    const gap = 6
     let carry = 0
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i]
@@ -2020,7 +2190,7 @@ export class World {
           const c1z = a.z + uz * t1 + rz * offset
           const y0 = this.height.sample(c0x, c0z) + 0.2
           const y1 = this.height.sample(c1x, c1z) + 0.2
-          const hw = 0.2
+          const hw = 0.06
           builder.tri(c0x - rx * hw, y0, c0z - rz * hw, c0x + rx * hw, y0, c0z + rz * hw, c1x - rx * hw, y1, c1z - rz * hw, color)
           builder.tri(c0x + rx * hw, y0, c0z + rz * hw, c1x + rx * hw, y1, c1z + rz * hw, c1x - rx * hw, y1, c1z - rz * hw, color)
         }
@@ -2059,44 +2229,38 @@ export class World {
     this.addMesh(group, pads, this.parkMat, false)
   }
 
+  /** Continental crosswalks: bars along the lane, from curb to curb. */
   private addCrossings(group: THREE.Group, rows: number[][]): void {
     const stripe = new MeshBuilder()
     const white = new THREE.Color(town.crosswalk)
     for (const cross of rows) {
       if (cross.length < 3) continue
-      const ang = cross[2]
-      const fwdX = Math.sin(ang)
-      const fwdZ = -Math.cos(ang)
+      const [x, z, ang] = cross
+      const fx = Math.sin(ang)
+      const fz = -Math.cos(ang)
       const rx = Math.cos(ang)
       const rz = Math.sin(ang)
-      const y = this.surface(cross[0], cross[1], null) + 0.22
-      const core = inDowntown(cross[0], cross[1])
-      const bars = core ? 4 : 5
-      const gap = core ? 1.35 : 0.9
-      for (let s = 0; s < bars; s++) {
-        const offset = (s - (bars - 1) / 2) * gap
-        const ox = cross[0] + fwdX * offset
-        const oz = cross[1] + fwdZ * offset
-        const len = core ? 4.6 : 5.4
-        const color = white
-        stripe.tri(
-          ox - rx * len, y, oz - rz * len,
-          ox + rx * len, y, oz + rz * len,
-          ox - rx * len + fwdX * 0.34, y, oz - rz * len + fwdZ * 0.34,
-          color,
-        )
-        stripe.tri(
-          ox + rx * len, y, oz + rz * len,
-          ox + rx * len + fwdX * 0.34, y, oz + rz * len + fwdZ * 0.34,
-          ox - rx * len + fwdX * 0.34, y, oz - rz * len + fwdZ * 0.34,
-          color,
-        )
+      const half = Math.min(8, (this.nearestRoad(x, z, 12)?.w ?? 9) * 0.5) - 0.35
+      const count = Math.max(3, Math.floor((half * 2) / 1.15))
+      const at = (across: number, along: number) => {
+        const px = x + rx * across + fx * along
+        const pz = z + rz * across + fz * along
+        return [px, this.height.sample(px, pz) + 0.17, pz] as const
+      }
+      for (let k = 0; k < count; k++) {
+        const c = -half + ((k + 0.5) * half * 2) / count
+        const a = at(c - 0.26, -1.5)
+        const b = at(c + 0.26, -1.5)
+        const d = at(c - 0.26, 1.5)
+        const e = at(c + 0.26, 1.5)
+        stripe.tri(...a, ...b, ...d, white)
+        stripe.tri(...b, ...e, ...d, white)
       }
     }
     this.addMesh(group, stripe, this.lineMat, false)
   }
 
-  private addLabels(group: THREE.Group, data: VectorTile, rich: boolean): void {
+  private addLabels(group: THREE.Group, data: VectorTile, rich: boolean, signs: SignBoard, fronts: Front[]): void {
     const seen = new Set<string>()
     const pois = (data.poi ?? []).filter((raw) => Array.isArray(raw) && raw.length >= 4)
     const ranked = pois
@@ -2110,7 +2274,7 @@ export class World {
       const station = this.bartAt()
       const nearStation = Math.hypot(poi.x - station.x, poi.z - station.z) < 75
       if (inDowntown(poi.x, poi.z)) {
-        this.addShopSign(group, poi.n, poi.x, poi.z)
+        signs.add(poi.n, poi.x, poi.z, fronts, this.height.sample(poi.x, poi.z), this.nearestRoad(poi.x, poi.z))
         continue
       }
       if (poi.k === 'place') {
@@ -2148,26 +2312,6 @@ export class World {
   }
 
   /** A small blade sign on the street side, readable looking along the boulevard. */
-  private addShopSign(group: THREE.Group, text: string, x: number, z: number): void {
-    const toward = Math.sign(-432 - z) || -1
-    const sz = z + toward * Math.min(3.2, Math.max(1.4, Math.abs(-432 - z) * 0.25))
-    const y = this.height.sample(x, sz) + 3.35
-    const w = Math.min(4.4, 1.5 + text.length * 0.16)
-    const board = new THREE.Mesh(
-      new THREE.BoxGeometry(0.1, 0.62, w),
-      new THREE.MeshStandardMaterial({ color: 0xf4efe4, roughness: 0.6 }),
-    )
-    board.position.set(x, y, sz)
-    const face = new THREE.Mesh(
-      new THREE.PlaneGeometry(w * 0.92, 0.48),
-      new THREE.MeshBasicMaterial({ map: shopSignTexture(text), side: THREE.DoubleSide }),
-    )
-    face.rotation.y = Math.PI / 2
-    face.position.set(x + 0.06, y, sz)
-    board.userData.unique = true
-    face.userData.unique = true
-    group.add(board, face)
-  }
 
   private addPin(group: THREE.Group, x: number, z: number, accent: string, landmark = false): THREE.Sprite {
     const mat = new THREE.SpriteMaterial({
@@ -2450,10 +2594,12 @@ export class World {
 
   /** A few round live oaks on each open slope. No cone shrubs. */
   private addHillCover(): void {
+    const group = new THREE.Group()
+    group.name = 'hill-cover'
     const h = this.height
-    const oaks: { x: number; z: number; n: number; s: number }[] = []
+    const oaks: Oak[] = []
     const keep = (x: number, z: number, n: number, roadPad: number, scale = 1) => {
-      if (oaks.length >= 470) return
+      if (oaks.length >= 700) return
       if (inDowntown(x, z) || this.onFreeway(x, z)) return
       if (!h.inBounds(x, z, 4)) return
       const f = h.flag(x, z)
@@ -2483,6 +2629,24 @@ export class World {
     }
     sow(-120, 760, -880, -360, 100, 158, 32, 0.8, 1.7)
     sow(-280, 820, -980, -280, 104, 168, 62, 0.66, 1.45)
+    // Oak woodland around the reservoir, down to the rim trail.
+    const woodland = oaks.splice(0)
+    for (let j = 3; j < h.rows - 3; j += 3) {
+      for (let i = 3; i < h.cols - 3; i += 3) {
+        const x = h.originX + (i / (h.cols - 1)) * h.sizeX
+        const z = h.originZ + (j / (h.rows - 1)) * h.sizeZ
+        const n = hash01(i * 23 + j * 5)
+        // Groves, not an orchard: the slower noise opens glades between them.
+        if (n > 0.18 + 0.5 * hash01(Math.floor(x / 130) * 7 + Math.floor(z / 130) * 3) || !this.unwatered(x, z)) continue
+        const jx = x + (hash01(i * 3 + j) - 0.5) * 30
+        const jz = z + (hash01(i + j * 11) - 0.5) * 30
+        if (h.sample(jx, jz) < h.waterLevel + 2.5) continue
+        keep(jx, jz, n, 3, 0.8 + hash01(i * 5 + j) * 0.5)
+      }
+    }
+    // A mesh of their own, so the whole wood can be skipped from town.
+    this.plantOaks(group, oaks.splice(0))
+    oaks.push(...woodland)
     const step = 8
     for (let j = step; j < h.rows - step; j += step) {
       for (let i = step; i < h.cols - step; i += step) {
@@ -2494,7 +2658,7 @@ export class World {
         const z = h.originZ + (j / (h.rows - 1)) * h.sizeZ
         if (inDowntown(x, z)) continue
         const n = hash01(i * 19 + j * 7)
-        if (n > 0.42 || oaks.length >= 420) continue
+        if (n > 0.42 || oaks.length >= 650) continue
         const jx = x + (hash01(i * 3 + j) - 0.5) * 28
         const jz = z + (hash01(i + j * 11) - 0.5) * 28
         if (!h.inBounds(jx, jz, 4)) continue
@@ -2537,13 +2701,23 @@ export class World {
         }
       }
     }
-    const group = new THREE.Group()
-    group.name = 'hill-cover'
     if (oaks.length) this.plantOaks(group, oaks)
     if (group.children.length) this.root.add(group)
   }
 
-  private plantOaks(group: THREE.Group, spots: { x: number; z: number; n: number; s: number }[]): void {
+  /** Plant oaks in square districts, so a hillside out of view or far away can be skipped or drawn light. */
+  private plantOaks(group: THREE.Group, spots: Oak[]): void {
+    const plots = new Map<string, Oak[]>()
+    for (const spot of spots) {
+      const key = `${Math.floor(spot.x / 700)},${Math.floor(spot.z / 700)}`
+      const plot = plots.get(key)
+      if (plot) plot.push(spot)
+      else plots.set(key, [spot])
+    }
+    for (const plot of plots.values()) this.plantWood(group, plot)
+  }
+
+  private plantWood(group: THREE.Group, spots: Oak[]): void {
     const count = spots.length
     const trunkGeo = this.trunkGeo.clone()
     const canopyGeo = this.canopyGeo.clone()
@@ -2568,10 +2742,10 @@ export class World {
       color.setRGB(0.96, 0.94, 0.9)
       trunks.setColorAt(i, color)
       const crown = (2.5 + hash01(i * 9) * 1.15) * spot.s
-      const canopySY = crown * 0.5
+      const canopySY = crown * 0.82
       const lift = crownLift(trunkSY, canopySY)
       dummy.position.set(spot.x, y + lift, spot.z)
-      dummy.scale.set(crown * 1.55, canopySY, crown * 1.55)
+      dummy.scale.set(crown * 1.4, canopySY, crown * 1.4)
       dummy.updateMatrix()
       canopy.setMatrixAt(i, dummy.matrix)
       // Vertex foliage is brighter than #4f5e36. This multiplier keeps the crown on that oak in shade.
@@ -2579,10 +2753,11 @@ export class World {
       canopy.setColorAt(i, color)
       this.noteTree(group, spot.x, spot.z, y, 0.22, crown * 1.3, y + lift, i, trunkFade, canopyFade)
     }
-    trunks.castShadow = false
-    canopy.castShadow = false
-    canopy.receiveShadow = false
+    trunks.castShadow = true
+    canopy.castShadow = true
+    canopy.receiveShadow = true
     canopy.userData.canopy = true
+    this.woods.push(canopy)
     group.add(trunks, canopy)
   }
 
@@ -2645,40 +2820,16 @@ export class World {
       else dummy.scale.set(crown * 0.9, canopySY, crown * 0.9)
       dummy.updateMatrix()
       canopy.setMatrixAt(i, dummy.matrix)
-      color.setRGB(oak ? 0.42 : 1, oak ? 0.5 : 1, oak ? 0.3 : 1)
+      color.setRGB(oak ? 0.72 : 1, oak ? 0.82 : 1, oak ? 0.48 : 1)
       canopy.setColorAt(i, color)
       this.noteTree(group, x, z, y, 0.28, crown * 1.45, y + lift, i, trunkFade, canopyFade)
     }
     trunks.castShadow = true
-    canopy.castShadow = false
-    canopy.receiveShadow = false
+    canopy.castShadow = true
+    canopy.receiveShadow = true
     canopy.userData.canopy = true
     this.canopies.push(canopy)
-    const cardMat = (this.impostorMat as THREE.MeshStandardMaterial).clone()
-    cardMat.transparent = true
-    cardMat.opacity = 0
-    this.cardMats.push(cardMat)
-    const cards = new THREE.InstancedMesh(this.impostorGeo, cardMat, count)
-    for (let i = 0; i < count; i++) {
-      const x = kept[i * 3]
-      const z = kept[i * 3 + 1]
-      const y = this.height.sample(x, z)
-      dummy.position.set(x, y, z)
-      dummy.rotation.set(0, hash01(i * 3) * Math.PI, 0)
-      dummy.scale.set(1, 0.9 + hash01(i + 4) * 0.35, 1)
-      dummy.updateMatrix()
-      cards.setMatrixAt(i, dummy.matrix)
-    }
-    cards.visible = false
-    group.add(trunks, canopy, cards)
-    const lod: { detail: THREE.Object3D[]; far: THREE.Object3D; mat?: THREE.MeshStandardMaterial } = group.userData.lod ?? {
-      detail: [],
-      far: cards,
-    }
-    lod.detail.push(trunks, canopy)
-    lod.far = cards
-    lod.mat = cardMat
-    group.userData.lod = lod
+    group.add(trunks, canopy)
   }
 
   private paintCanopy(mesh: THREE.InstancedMesh): void {
@@ -2783,7 +2934,7 @@ export class World {
     }
     const geo = b.geometry()
     if (!geo) return
-    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.94, metalness: 0 }))
+    const mesh = new THREE.Mesh(geo, this.roadMat)
     mesh.receiveShadow = true
     mesh.userData.unique = true
     group.add(mesh)
@@ -2901,76 +3052,40 @@ export class World {
 
   /** A few cars in the stalls, so a lot is not only paint. */
   private addLotCars(group: THREE.Group, lots: number[][]): void {
-    const places: { x: number; z: number; rot: number; hex: number }[] = []
-    const colors = [0xd4564e, 0xf2f4f6, 0x355f8a, 0xe6c15a, 0x2f2f33, 0x7aa0a6]
+    const cars: CarState[] = []
     for (const lot of lots) {
       let minX = Infinity
       let maxX = -Infinity
       let minZ = Infinity
       let maxZ = -Infinity
       for (let i = 0; i < lot.length; i += 2) {
-        const x = lot[i]
-        const z = lot[i + 1]
-        if (x < minX) minX = x
-        if (x > maxX) maxX = x
-        if (z < minZ) minZ = z
-        if (z > maxZ) maxZ = z
+        minX = Math.min(minX, lot[i])
+        maxX = Math.max(maxX, lot[i])
+        minZ = Math.min(minZ, lot[i + 1])
+        maxZ = Math.max(maxZ, lot[i + 1])
       }
       const w = maxX - minX
       const depth = maxZ - minZ
       if (w * depth < 280 || Math.min(w, depth) < 9) continue
-      const rot = w >= depth ? Math.PI / 2 : 0
+      // Rows of stalls along the long side, about half of them taken.
+      const long = w >= depth
+      const run = long ? w : depth
+      const across = long ? depth : w
       let placed = 0
-      const want = Math.min(6, Math.max(3, Math.floor(Math.sqrt(w * depth) / 6)))
-      for (let ix = 1; ix < 8 && placed < want; ix++) {
-        for (let iz = 1; iz < 6 && placed < want; iz++) {
-          const x = minX + (w * ix) / 8
-          const z = minZ + (depth * iz) / 6
-          if (!this.insideLot(x, z, lot)) continue
-          if (Math.hypot(x - 452, z + 426) < 12) continue
-          if (places.some((p) => Math.hypot(p.x - x, p.z - z) < 11)) continue
-          places.push({ x, z, rot, hex: colors[(placed + (minX | 0)) % colors.length] })
+      for (let row = 3; row < across - 2.5 && placed < 26; row += row % 2 === 1 ? 5.4 : 11.6) {
+        for (let s = 1.8; s < run - 1.4 && placed < 26; s += 2.85) {
+          const x = long ? minX + s : minX + row
+          const z = long ? minZ + row : minZ + s
+          const seed = Math.round(x * 7 + z * 13)
+          if (hash01(seed) > 0.5) continue
+          if (!this.insideLot(x, z, lot) || Math.hypot(x - 452, z + 426) < 12 || this.blockers.roofAt(x, z) != null) continue
+          const nose = (long ? 0 : Math.PI / 2) + (hash01(seed + 5) > 0.7 ? Math.PI : 0)
+          cars.push(parkedCar(x, this.height.sample(x, z) + 0.08, z, nose + (hash01(seed + 9) - 0.5) * 0.05, seed))
           placed += 1
         }
       }
     }
-    if (!places.length) return
-    const bodyGeo = new THREE.BoxGeometry(1.65, 0.48, 3.7)
-    bodyGeo.translate(0, 0.55, 0)
-    const cabinGeo = new THREE.BoxGeometry(1.45, 0.38, 1.7)
-    cabinGeo.translate(0, 0.95, -0.15)
-    const bodies = new THREE.InstancedMesh(
-      bodyGeo,
-      new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.12 }),
-      places.length,
-    )
-    const cabins = new THREE.InstancedMesh(
-      cabinGeo,
-      new THREE.MeshStandardMaterial({ color: 0x243038, roughness: 0.25, metalness: 0.2 }),
-      places.length,
-    )
-    bodies.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(places.length * 3), 3)
-    const dummy = new THREE.Object3D()
-    const tint = new THREE.Color()
-    for (let i = 0; i < places.length; i++) {
-      const spot = places[i]
-      dummy.position.set(spot.x, this.height.sample(spot.x, spot.z), spot.z)
-      dummy.rotation.set(0, spot.rot, 0)
-      dummy.updateMatrix()
-      bodies.setMatrixAt(i, dummy.matrix)
-      cabins.setMatrixAt(i, dummy.matrix)
-      tint.setHex(spot.hex)
-      bodies.setColorAt(i, tint)
-    }
-    bodies.castShadow = false
-    bodies.receiveShadow = false
-    cabins.castShadow = false
-    cabins.receiveShadow = false
-    bodies.frustumCulled = false
-    cabins.frustumCulled = false
-    bodies.userData.unique = true
-    cabins.userData.unique = true
-    group.add(bodies, cabins)
+    if (cars.length) this.parkedCars.set(group.name, cars)
   }
 
   private addLotTrees(group: THREE.Group, spots: { x: number; z: number }[]): void {
@@ -3010,15 +3125,18 @@ export class World {
       this.noteTree(group, x, z, y, 0.25, crown * 1.15, y + lift, i, trunkFade, canopyFade)
     }
     trunks.castShadow = true
-    canopy.castShadow = false
-    canopy.receiveShadow = false
+    canopy.castShadow = true
+    canopy.receiveShadow = true
     trunks.userData.unique = true
     canopy.userData.unique = true
     group.add(trunks, canopy)
   }
 }
 
-export function signalGreen(x: number, z: number, time: number): boolean {
-  const phase = hash01((Math.round(x) * 13 + Math.round(z) * 17) | 0)
-  return (time * 0.13 + phase) % 1 > 0.42
+/** Unit direction of travel at a point of a line. */
+function heading(pts: { x: number; z: number }[], i: number): [number, number] {
+  const a = pts[Math.max(0, i - 1)]
+  const b = pts[Math.min(pts.length - 1, i + 1)]
+  const len = Math.hypot(b.x - a.x, b.z - a.z) || 1
+  return [(b.x - a.x) / len, (b.z - a.z) / len]
 }

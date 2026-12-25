@@ -1,4 +1,6 @@
 import * as THREE from 'three'
+import { MeshBasicNodeMaterial } from 'three/webgpu'
+import { uv } from 'three/tsl'
 import type { Discover } from './discover.ts'
 import type { World } from './world.ts'
 
@@ -20,6 +22,9 @@ export class Activities {
   private carrying: 'surfboard' | 'book' | null = null
   private hunt: { x: number; z: number; left: number } | null = null
   private huntReady = true
+  private plazaNoted = false
+  private duskNoted = false
+  private readonly plaza: Pin
   private readonly greeted = new Set<string>()
   private readonly huntStart: Pin
   private readonly board: Pin
@@ -37,6 +42,7 @@ export class Activities {
     this.library = stand(world, library.x, library.z + 12)
     this.board = shore(world, reservoir.x, reservoir.z)
     this.book = stand(world, plaza.x + 8, plaza.z + 6)
+    this.plaza = stand(world, plaza.x, plaza.z)
     this.huntStart = stand(world, 508, -360)
     for (let i = 0; i < 2; i++) {
       const column = makeBeam(0xf2c14e, 8)
@@ -69,7 +75,7 @@ export class Activities {
     return ''
   }
 
-  update(dt: number, x: number, y: number, z: number, world: World, discover: Discover): ActivityNote | null {
+  update(dt: number, x: number, y: number, z: number, world: World, discover: Discover, dusk = false): ActivityNote | null {
     this.pulse += dt
     const bob = 1 + Math.sin(this.pulse * 2.2) * 0.04
     let note: ActivityNote | null = null
@@ -123,6 +129,14 @@ export class Activities {
     if (this.carrying) this.boardBeam.visible = true
     this.boardBeam.scale.set(1, bob, 1)
     this.bookBeam.scale.set(1, bob, 1)
+
+    if (!this.plazaNoted && close(world, x, y, z, this.plaza)) {
+      this.plazaNoted = true
+      note = { text: 'Plaza lawn. Stay as long as you like.', gems: 2 }
+    } else if (!this.duskNoted && dusk && Math.hypot(x - 118.6, z + 795.9) < 48) {
+      this.duskNoted = true
+      note = { text: 'Geese over the overlook.', gems: 3 }
+    }
 
     if (this.tour && open.length) {
       const spot = open.find((item) => Math.hypot(item.x - x, item.z - z) > 28) ?? open[0]
@@ -183,19 +197,19 @@ function close(world: World, x: number, y: number, z: number, pin: Pin): boolean
   return Math.abs(y - world.surface(pin.x, pin.z, null)) < 5
 }
 
-function makeBeam(color: number, height: number): THREE.Group {
+/** A ring on the ground under a soft column of light that fades out as it rises. */
+export function makeBeam(color: number, height: number): THREE.Group {
   const group = new THREE.Group()
-  const shaft = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.28, 0.85, height, 8, 1, true),
-    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide }),
-  )
+  const light = new MeshBasicNodeMaterial({ color, transparent: true, depthWrite: false, side: THREE.DoubleSide })
+  light.opacityNode = uv().y.oneMinus().pow(2.4).mul(0.42)
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, height, 28, 1, true), light)
   shaft.position.y = height * 0.5
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(1.15, 1.85, 22),
-    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false }),
+    new THREE.RingGeometry(1.4, 1.62, 40),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false }),
   )
   ring.rotation.x = -Math.PI / 2
-  ring.position.y = 0.18
+  ring.position.y = 0.14
   group.add(shaft, ring)
   return group
 }

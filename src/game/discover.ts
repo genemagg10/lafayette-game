@@ -132,7 +132,7 @@ export class Discover {
       {
         id: 'plaza',
         name: 'Lafayette Plaza',
-        line: 'Elam and Margaret Brown Plaza. Lawn, benches, and the pergolas. No fountain is on record.',
+        line: 'Elam and Margaret Brown Plaza. Lawn, cedar colonnades, the mill wheel, and the Lafayette statue.',
         x: 536,
         z: -428,
         radius: 36,

@@ -17,17 +17,25 @@ import { blurAmount, createTextures, eraFilm, gradeGolden } from './materials.ts
 import { Picture, prefersMobile, type Quality } from './pipeline.ts'
 import { Meadow } from './meadow.ts'
 import { Horizon } from './horizon.ts'
+import { loadDiablo } from './diablo.ts'
+import { streamSurfaces } from './cc0.ts'
+import { buildFreeway } from './freeway.ts'
+import { dressLandmarks } from './landmarks.ts'
+import { Wildlife } from './wildlife.ts'
 import { addBanners } from './banners.ts'
 import { projectSun, shaftGain, valleyFog } from './wind.ts'
 import { Wash } from './wash.ts'
 import { forwardFromHeading, rightFromHeading } from './math.ts'
 import type { TileSet } from './tiles.ts'
-import { KIDS, loadKid, saveKid, type KidId } from './kids.ts'
+import { beam, loadCars } from './cars.ts'
+import { KIDS, loadKid, loadKids, saveKid, type KidId } from './kids.ts'
 import { MemoryPortals, loadSplatManifest } from './splats.ts'
 import { ERA_BY_ID, asToday, loadEra, loadEraCopy, saveEra, type EraId, type EraSpec, type ThenNow } from './eras.ts'
 import { loadHistory } from './history.ts'
 import { Juice, Rewards } from './arcade.ts'
 import { Activities } from './beams.ts'
+import { Deliveries } from './deliveries.ts'
+import { RoadGraph } from './route.ts'
 import { createTownClock } from './period.ts'
 import { StreetAtlas } from './streets.ts'
 import type { CamKind, CamMode, Meta, RideKind, Road, WaterFile } from './types.ts'
@@ -142,10 +150,20 @@ function dingBubble(): THREE.Sprite {
   return sprite
 }
 
+/** What to give up, in order, when frames run slow. */
+const PACE = [
+  { scale: 1, trim: false, drop: false },
+  { scale: 0.84, trim: false, drop: false },
+  { scale: 0.7, trim: false, drop: false },
+  { scale: 0.7, trim: true, drop: false },
+  { scale: 0.7, trim: true, drop: true },
+]
+
 export class Game {
   private picture!: Picture
   private meadow!: Meadow
   private horizon!: Horizon
+  private wildlife: Wildlife | null = null
   private readonly look = new THREE.Vector3()
   private readonly scene = new THREE.Scene()
   private readonly camera: THREE.PerspectiveCamera
@@ -176,6 +194,7 @@ export class Game {
   private juice!: Juice
   private rewards!: Rewards
   private activities!: Activities
+  private deliveries!: Deliveries
   private meta!: Meta
   private ride: RideKind = 'foot'
   private active: Mount | null = null
@@ -190,10 +209,15 @@ export class Game {
   private last = 0
   private fps = 60
   private ema = 16.7
-  private adaptSteps = 0
+  /** Rung of the PACE ladder. */
+  private pace = 0
+  private paceHeld = false
+  private stepFrom = 0
+  private idleSteps = 0
   private fastFor = 0
   private sinceStep = 0
   private qualityLock = false
+  private lastBump = -1
   private sawPresent = 0
   private halted = false
   private sunBucket = ''
@@ -212,6 +236,8 @@ export class Game {
   private bird = 2
   private readonly coarse = matchMedia('(pointer: coarse)').matches
   private quality: Quality = prefersMobile() ? 'medium' : 'high'
+  /** The tier before any slow frames pulled it down. */
+  private chosen: Quality = this.quality
   private streets: StreetAtlas | null = null
   private readonly dev = new URLSearchParams(location.search).has('debug')
   private filmFrom = 0
@@ -221,6 +247,7 @@ export class Game {
     const canvas = document.querySelector('#view') as HTMLCanvasElement
     this.camera = new THREE.PerspectiveCamera(58, 1, 0.25, 9000)
     this.input = new Input(canvas)
+    if (this.dev) (window as unknown as { lafayette: Game }).lafayette = this
     this.wash = new Wash(this.scene)
     window.addEventListener('resize', () => this.resize())
     const params = new URLSearchParams(window.location.search)
@@ -272,7 +299,7 @@ export class Game {
         reservoir: { x: place.x - 400, z: place.z },
         rim: { x: place.x + 420, z: place.z - 40 },
         overlook: { x: 480, z: -420 },
-        bart: { x: 420, z: -430 },
+        bart: { x: 120, z: -610 },
       }
       const at = look[id]
       if (at) this.pendingFace = { x: at.x, z: at.z }
@@ -281,6 +308,8 @@ export class Game {
     this.hud.onBloom = (on) => this.picture?.setBloom(on)
     this.hud.onQuality = (quality) => {
       this.qualityLock = true
+      this.chosen = quality
+      this.pace = 0
       this.picture?.setEconomy(false)
       this.applyQuality(quality)
     }
@@ -305,7 +334,6 @@ export class Game {
       this.picture = new Picture(canvas, this.scene, this.camera, this.atmo.sun, this.quality, gpu)
       this.picture.onCanvas = (next) => this.input.retarget(next)
       this.picture.onRecovered = () => {
-        this.meadow?.releaseGpu()
         this.portals?.releaseGpu()
         this.resize()
         this.syncWater()
@@ -318,6 +346,8 @@ export class Game {
         this.hud.holdToast('The picture needs a reload', () => location.reload())
       }
       const pictureReady = this.picture.init(this.atmo.sky)
+      // The kids are on the first screen after the title, so they come down with the map.
+      void loadKids(base).catch(() => undefined)
       this.hud.loading('Fetching Mt. Diablo Boulevard…')
       const [meta, roads, water, tileset, stories, storefronts, terrainBuf, splats, eraLines, history] = await Promise.all([
         this.getJSON<Meta>(`${base}data/meta.json`),
@@ -341,21 +371,27 @@ export class Game {
       this.hud.loading('Raising the hills and the reservoir…')
       const height = new Heightfield(terrainBuf, meta.terrain)
       this.world = new World(this.scene, meta, height, roads, water, tileset, textures, base)
+      this.world.setQuality(this.quality)
       this.world.setStorefronts(storefronts)
+      this.scene.add(buildFreeway(BART_MEDIAN, (x, z) => height.sample(x, z)))
       this.hud.loading('Streaming downtown tiles…')
       await this.world.preload(meta.spawn.x, meta.spawn.z, 1)
       this.meadow = new Meadow(this.scene, height, this.quality)
       this.meadow.keepOff = (x, z) => this.world.paved(x, z)
+      this.meadow.cover = (x, z) => this.world.coverAt(x, z)
       this.horizon = new Horizon(this.scene, height, textures.oak)
+      dressLandmarks(this.scene, height)
+      this.wildlife = new Wildlife(this.scene)
+      this.wildlife.onHonk = () => this.audio.honkGoose()
       addBanners(this.scene, height)
       this.buildTrain()
       this.resize()
       this.syncWater()
       this.sunBucket = this.lightBucket()
-      this.walker = new Walker(this.kidId)
+      this.walker = new Walker(await loadKids(base), this.kidId)
       this.scene.add(this.walker.group)
-      this.milo = new Walker('milo')
-      this.juniper = new Walker('juniper')
+      this.milo = new Walker(await loadKids(base), 'milo')
+      this.juniper = new Walker(await loadKids(base), 'juniper')
       this.milo.group.visible = false
       this.juniper.group.visible = false
       this.scene.add(this.milo.group, this.juniper.group)
@@ -368,7 +404,7 @@ export class Game {
       this.cam.snap(stand.heading)
       this.bike = new Bike()
       this.car = new Car()
-      this.vintage = new Car({ paint: 0xf3e6c4, name: 'vintage car', eraRide: 'vintage' })
+      this.vintage = new Car({ name: 'vintage car', eraRide: 'vintage' })
       this.wagon = new Wagon()
       this.heli = new Helicopter()
       this.bike.place(stand.bikeX, stand.bikeZ, stand.heading, this.world)
@@ -386,7 +422,9 @@ export class Game {
       this.townClock.position.set(clockAt.x, clockY, clockAt.z)
       this.scene.add(this.townClock)
       const lake = this.lakeCenter(water)
-      this.traffic = new Traffic(this.scene, roads, this.world, lake)
+      this.traffic = new Traffic(this.scene, roads, this.world, lake, this.camera, base)
+      this.traffic.setQuality(this.quality)
+      this.traffic.onHorn = (distance) => this.audio.passingHorn(distance)
       this.collect = new Collectibles(this.scene, meta.collectibles, this.world)
       this.discover = new Discover(this.scene, this.world, meta)
       this.discover.useStories(stories, meta.origin)
@@ -400,6 +438,12 @@ export class Game {
         spotAt('library', 818, -436),
         spotAt('reservoir', -813, 845),
         spotAt('plaza', 536, -428),
+      )
+      this.deliveries = new Deliveries(
+        this.scene,
+        this.world,
+        new RoadGraph(roads, (x, z, dx, dz, name) => this.world.sibling(x, z, dx, dz, name) > 0),
+        meta.pois,
       )
       this.juice.onStyle = (points) => {
         this.rewards.grant(1, `+${points} style`)
@@ -427,6 +471,15 @@ export class Game {
       this.focus.set(stand.x, 160, stand.z)
       requestAnimationFrame((t) => this.frame(t))
       void this.warmFarther(meta, water)
+      // Dressing. The town is already playable, so none of it holds the title back.
+      void streamSurfaces(this.picture.renderer, base)
+      void loadDiablo(base).then((grid) => {
+        if (grid) this.horizon.useDiablo(grid)
+      })
+      void loadCars(base).then((cars) => {
+        this.car.dress(cars.suv, 0x2f5a4d)
+        this.vintage.dress(cars.classic, 0xe9d9b4)
+      })
     } catch (err) {
       console.error(err)
       this.hud.loading('The map didn’t load. Run npm run bake if the data files are missing.')
@@ -501,10 +554,9 @@ export class Game {
     const w = window.innerWidth
     const h = window.innerHeight
     const long = Math.max(w, h)
-    const trimmed = this.quality === 'low' || this.picture.economy
-    const cap = trimmed ? 0.75 : this.quality === 'medium' ? 1.25 : 1.5
-    const limit = trimmed ? long : this.quality === 'high' ? 1600 : this.quality === 'medium' ? 1280 : long
-    const pr = Math.min(window.devicePixelRatio || 1, cap, limit / Math.max(1, long), trimmed ? 0.75 : 8)
+    // A phone packs three pixels into each of ours. Past these edges the eye gains nothing.
+    const [cap, edge] = { high: [2, 1920], medium: [1.75, 1440], low: [1.25, 1024] }[this.quality]
+    const pr = Math.min(window.devicePixelRatio || 1, cap, edge / Math.max(1, long)) * PACE[this.pace].scale
     this.picture.renderer.setPixelRatio(pr)
     this.picture.renderer.setSize(w, h, false)
     this.camera.aspect = w / Math.max(1, h)
@@ -515,6 +567,8 @@ export class Game {
     this.quality = quality
     this.atmo.shadows = quality !== 'low' && !this.picture.economy
     this.meadow?.setQuality(quality)
+    this.traffic?.setQuality(quality)
+    this.world?.setQuality(quality)
     this.picture.setQuality(quality)
     this.syncWater()
     this.resize()
@@ -636,7 +690,14 @@ export class Game {
     const streamZ = this.mode === 'title' ? this.camera.position.z : memory && portals ? portals.holdZ : pos.z
     const airborne = this.mode === 'title' || this.ride === 'heli' || this.walker.flying
     this.world.update(streamX, streamZ, airborne, this.camera, this.atmo.time)
-    if (this.mode === 'play') this.traffic.update(dt, this.atmo.time, pos.x, pos.z, this.world)
+    // The patch under your own feet fades as you leave the ground.
+    const near = this.portals?.inside ? 0 : Math.max(0, 1 - pos.agl / 2.5)
+    if (this.ride === 'foot') this.traffic.shade.put(pos.x, pos.y - pos.agl, pos.z, pos.heading, 0.62, 0.62, near * 0.55)
+    for (const car of [this.car, this.vintage]) this.traffic.shade.put(car.x, car.y, car.z, car.heading, 2.5, 5.3, this.portals?.inside ? 0 : 0.72)
+    if (!this.portals?.inside) this.world.lamps?.shine(this.traffic.glow, this.camera.position)
+    if (this.active instanceof Car) beam(this.traffic.glow, pos.x, pos.y, pos.z, pos.heading, this.active.pitch)
+    if (this.mode === 'play') this.traffic.update(dt, this.atmo.time, pos.x, pos.z, pos.y, this.ride === 'foot', pos.speed)
+    else this.traffic.hold()
     if (this.mode === 'title' && !this.picking) {
       this.milo.group.visible = false
       this.juniper.group.visible = false
@@ -652,7 +713,6 @@ export class Game {
         this.hud.toast(done ? `${note} That’s every keepsake.` : note)
       })
       this.mixAudio(pos)
-      this.car.setNight(this.atmo.night)
       this.present(pos)
       this.maybeAdapt(dt)
     } else if (this.photo) {
@@ -705,10 +765,11 @@ export class Game {
     const agl = this.mode === 'title' ? this.camera.position.y - ground : pos.agl
     projectSun(this.camera, this.atmo.sunDir)
     this.horizon?.update(this.camera)
+    this.wildlife?.update(dt, this.atmo.time, this.atmo.sunAlt, { x: pos.x, z: pos.z })
     const watch = this.townClock?.getObjectByName('watch')
     if (watch) watch.rotation.y = Math.sin(now / 900) * 0.35
     if (!this.picture.busy) {
-      this.meadow?.update(anchorX, anchorZ, agl, this.camera, this.picture.renderer, this.picture.webgpu, dt)
+      this.meadow?.update(anchorX, anchorZ, agl, dt)
       if (this.portals && this.mode !== 'boot') {
         const view = this.mode === 'title' ? this.camera.position : pos
         this.portals.update(dt, view.x, view.y, view.z, this.mode === 'play' || this.mode === 'pause', this.picture.renderer, this.camera, this.quality)
@@ -801,13 +862,18 @@ export class Game {
         }
       }
     }
+    if (!this.portals?.inside) this.bumpCars()
     if (this.juice && this.activities && this.rewards && !this.portals?.inside) {
       const here = this.position()
       this.juice.update(dt, this.active instanceof Car ? this.active : null)
-      const note = this.activities.update(dt, here.x, here.y, here.z, this.world, this.discover)
-      if (note) {
-        if (note.gems > 0) this.rewards.grant(note.gems, note.text)
-        else this.hud.toast(note.text)
+      const dusk = this.atmo.sunAlt < 0.22 && this.atmo.sunAlt > -0.12
+      if (this.eraId !== 'today') this.deliveries.clear()
+      const run = this.eraId === 'today' ? this.deliveries.update(dt, here.x, here.y, here.z, this.world) : null
+      const note = this.activities.update(dt, here.x, here.y, here.z, this.world, this.discover, dusk)
+      for (const item of [note, run]) {
+        if (!item) continue
+        if (item.gems > 0) this.rewards.grant(item.gems, item.text)
+        else this.hud.toast(item.text)
       }
       this.rewards.step(here.x, here.z, this.discover.placeCount().found)
     }
@@ -819,6 +885,30 @@ export class Game {
         this.audio.chirp()
         this.bird = 4 + Math.random() * 7
       }
+    }
+  }
+
+  /** Cars are solid, whether they are parked or driving. */
+  private bumpCars(): void {
+    const ride = this.active
+    if (this.ride === 'heli' && this.heli.agl > 2) return
+    const pos = this.position()
+    const long = this.ride === 'car' ? 1.25 : 0
+    let hard = false
+    // A car is tested at its nose and its tail.
+    for (const end of long ? [long, -long] : [0]) {
+      const at = this.position()
+      const f = forwardFromHeading(at.heading)
+      const push = this.traffic.collide(at.x + f.x * end, at.z + f.z * end, at.y, ride ? (long ? 0.85 : 0.45) : 0.32)
+      if (!push.hit) continue
+      hard = true
+      if (ride) ride.ease(push.dx, push.dz)
+      else this.walker.ease(push.dx, push.dz)
+    }
+    if (hard && ride && pos.speed > 5 && this.atmo.time - this.lastBump > 0.8) {
+      this.lastBump = this.atmo.time
+      this.audio.thud()
+      navigator.vibrate?.(24)
     }
   }
 
@@ -927,7 +1017,9 @@ export class Game {
     this.active = ride
     this.walker.sit(true)
     ride.seat.add(this.walker.group)
-    this.walker.group.position.set(0, -0.74, 0)
+    this.walker.group.position.set(0, -this.walker.hipY, 0)
+    // A closed car hides its driver behind the glass.
+    this.walker.group.visible = !(ride instanceof Car)
     this.walker.group.rotation.set(0, 0, 0)
     if (cutCam) this.cam.snap(ride.heading)
   }
@@ -944,6 +1036,7 @@ export class Game {
     }
     const resolved = this.world.blockers.resolve(x, z, 0.4)
     this.scene.add(this.walker.group)
+    this.walker.group.visible = true
     this.walker.sit(false)
     this.walker.place(resolved.x, this.world.surface(resolved.x, resolved.z, null), resolved.z, ride.heading)
     this.ride = 'foot'
@@ -1130,7 +1223,8 @@ export class Game {
     // A train hold frames the consist from the look target. Street heading
     // would turn down the freeway and stack the cars into one.
     const sideOn = face != null && new URLSearchParams(location.search).get('egg') === 'train'
-    const heading = sideOn ? prefer : this.world.streetHeading(sx, sz, prefer)
+    const heading = sideOn || (face && Math.hypot(sx - 32, sz + 577) < 80) ? prefer : this.world.streetHeading(sx, sz, prefer)
+    if (face && Math.hypot(sx - 32, sz + 577) < 80) this.cam.dist = 28
     if (sideOn) this.cam.dist = 22
     this.walker.place(sx, y, sz, heading)
     this.walker.heading = heading
@@ -1150,6 +1244,14 @@ export class Game {
     this.audio.engine(engine, pos.speed)
     this.camera.getWorldDirection(this.ear)
     this.audio.hear(this.camera.position, this.ear, this.heli, this.car)
+    const lake = this.meta?.places.find((place) => place.id === 'reservoir')
+    const station = this.meta?.places.find((place) => place.id === 'bart')
+    const waterNear = lake ? Math.max(0, 1 - Math.hypot(pos.x - lake.x, pos.z - lake.z) / 280) : 0
+    const stationNear = station ? Math.max(0, 1 - Math.hypot(pos.x - station.x, pos.z - station.z) / 220) : 0
+    const townNear = Math.max(0, 1 - Math.hypot(pos.x - 453, pos.z + 430) / 420)
+    const kind = waterNear > 0.35 ? 'water' : stationNear > 0.4 ? 'station' : townNear > 0.25 ? 'town' : 'hills'
+    const near = Math.max(waterNear, stationNear, townNear, 0.35)
+    this.audio.placeBed(kind, this.atmo.night, near)
   }
 
   private swapMemory(swap: { kind: 'enter' | 'exit'; x: number; y: number; z: number; heading: number; title: string; blurb: string; credit: string }): void {
@@ -1177,7 +1279,9 @@ export class Game {
     const portal = this.portals?.hint(this.ride === 'foot' && !flying, touch) ?? { prompt: null, use: null }
     const pill = portal.use ?? (clock ? 'Town clock' : near ? `Hop on ${this.rideName(near)}` : swap ? 'Hop out' : this.ride !== 'foot' ? 'Hop out' : null)
     this.hud.setUseLabel(pill)
-    this.hud.setContext(flying ? 'Up' : 'Jump')
+    const wheels = this.ride !== 'foot' && this.ride !== 'heli'
+    this.hud.setContext(flying || this.ride === 'heli' ? 'Up' : this.ride === 'car' ? 'Drift' : wheels ? null : 'Jump')
+    this.hud.setPedals(wheels ? 'Go' : null, wheels ? 'Brake' : flying || this.ride === 'heli' ? 'Down' : null)
     const prompt = portal.prompt
       ? portal.prompt
       : near
@@ -1244,47 +1348,67 @@ export class Game {
       heading: pos.heading,
       gems: this.rewards?.gemsLabel() ?? '0 gems',
       distance: this.rewards?.distanceLabel() ?? '0 m',
-      activity: this.activities?.label() ?? '',
+      activity: this.deliveries?.label() || this.activities?.label() || '',
+      route: this.deliveries?.route?.points ?? null,
       miniSpan: flying || this.ride === 'heli' ? 700 : 220,
     })
   }
 
+  /**
+   * Hold the frame rate by giving up sharpness first, then shadows and glow, then a tier.
+   * A phone in low power mode draws 30 frames whatever we do. When two steps down change
+   * nothing at 30, take the picture back and leave it alone.
+   */
   private maybeAdapt(dt: number): void {
-    if (this.photo || this.qualityLock || !this.picture) return
+    if (this.photo || this.qualityLock || !this.picture || this.paceHeld) return
     const presented = this.picture.presented
     if (presented === this.sawPresent) return
     this.sawPresent = presented
     if (presented < 120) return
     const ms = Math.min(80, Math.max(1, dt * 1000))
-    this.ema = this.ema * 0.9 + ms * 0.1
-    const fps = 1000 / this.ema
     this.sinceStep += dt
-    const canDrop = !this.picture.economy || this.quality === 'high'
-    if (fps < 34 && this.adaptSteps < 2 && canDrop && this.sinceStep > 1.2) {
-      this.adaptSteps += 1
-      this.sinceStep = 0
-      this.fastFor = 0
-      if (!this.picture.economy) this.picture.setEconomy(true)
-      else this.applyQuality('medium')
-      this.atmo.shadows = this.quality !== 'low' && !this.picture.economy
-      this.resize()
-      this.noteSoftened()
-    } else if (fps > 55 && this.adaptSteps > 0 && (this.picture.economy || this.quality !== 'high')) {
-      this.fastFor += dt
-      if (this.fastFor > 5) {
-        this.adaptSteps -= 1
-        this.fastFor = 0
-        this.sinceStep = 0
-        if (this.quality !== 'high') this.applyQuality('high')
-        else {
-          this.picture.setEconomy(false)
-          this.atmo.shadows = true
-          this.resize()
-        }
+    // The first frames after a step pay for new buffers and say nothing about the new pace.
+    if (this.sinceStep < 0.6) return
+    this.ema = this.ema ? this.ema * 0.94 + ms * 0.06 : ms
+    if (this.sinceStep < 2.2) return
+    const fps = 1000 / this.ema
+    if (this.stepFrom > 0) {
+      const stuck = Math.abs(fps - 30) < 1.6 && Math.abs(this.stepFrom - 30) < 1.6
+      this.stepFrom = 0
+      this.idleSteps = stuck ? this.idleSteps + 1 : 0
+      if (this.idleSteps >= 2) {
+        this.paceHeld = true
+        this.setPace(0)
+        return
       }
-    } else if (fps <= 55) {
+    }
+    if (fps < 38 && this.pace < PACE.length - 1) {
+      this.stepFrom = fps
+      this.fastFor = 0
+      this.setPace(this.pace + 1)
+      if (this.pace >= 3) this.noteSoftened()
+    } else if (fps > 56 && this.pace > 0) {
+      this.fastFor += dt
+      if (this.fastFor > 6) {
+        this.fastFor = 0
+        this.setPace(this.pace - 1)
+      }
+    } else {
       this.fastFor = 0
     }
+  }
+
+  private setPace(pace: number): void {
+    this.pace = pace
+    this.sinceStep = 0
+    this.ema = 0
+    const step = PACE[pace]
+    const lower = this.chosen === 'high' ? 'medium' : 'low'
+    const tier = step.drop ? lower : this.chosen
+    if (this.picture.economy !== step.trim) this.picture.setEconomy(step.trim)
+    if (this.quality !== tier) this.applyQuality(tier)
+    this.atmo.shadows = this.quality !== 'low' && !step.trim
+    this.resize()
   }
 
   private toldSoft = false
@@ -1364,7 +1488,7 @@ export class Game {
     }
     this.discover.setYear(spec.year)
     this.world.setEra(spec.year)
-    this.traffic.setPeriod(id === 'fifties' ? 'fifties' : 'today')
+    this.traffic.setYear(spec.year)
     this.discover.setMarquee(id === 'fifties')
     this.showEraRides(spec)
     this.audio.setEraBed(id === 'fifties')
@@ -1726,9 +1850,28 @@ export class Game {
     deck.frustumCulled = false
     roof.frustumCulled = false
     posts.frustumCulled = false
+    const laneMat = new THREE.MeshStandardMaterial({ color: 0x3f3e3b, roughness: 0.88 })
+    const paintMat = new THREE.MeshBasicMaterial({ color: 0xece7dc })
+    const lanes = new THREE.InstancedMesh(new THREE.BoxGeometry(10, 0.08, 7.2), laneMat, deckCount * 2)
+    const dashes = new THREE.InstancedMesh(new THREE.BoxGeometry(0.18, 0.02, 2.2), paintMat, deckCount * 2)
+    for (let i = 0; i < deckCount; i++) {
+      const spot = place(deckStart + i * step)
+      for (const side of [-1, 1]) {
+        dummy.rotation.set(0, spot.at.yaw, 0)
+        dummy.scale.set(1, 1, 1)
+        dummy.position.set(spot.at.x + spot.ox * side * 16, spot.ground + 0.06, spot.at.z + spot.oz * side * 16)
+        dummy.updateMatrix()
+        lanes.setMatrixAt(i * 2 + (side > 0 ? 1 : 0), dummy.matrix)
+        dummy.position.set(spot.at.x + spot.ox * side * 16, spot.ground + 0.12, spot.at.z + spot.oz * side * 16)
+        dummy.updateMatrix()
+        dashes.setMatrixAt(i * 2 + (side > 0 ? 1 : 0), dummy.matrix)
+      }
+    }
+    lanes.frustumCulled = false
+    dashes.frustumCulled = false
     const group = new THREE.Group()
     group.name = 'bart-platform'
-    group.add(deck, roof, posts)
+    group.add(deck, roof, posts, lanes, dashes)
     this.scene.add(group)
     this.bartPlatform = group
   }

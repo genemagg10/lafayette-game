@@ -1,0 +1,15 @@
+CC0 assets used in Lafayette Days
+
+Poly Haven (https://polyhaven.com), CC0:
+- asphalt_02, leafy_grass, withered_grass, brown_mud_leaves_01
+- plastered_wall_02, brick_wall_02, wood_planks, concrete_wall_006
+
+Textures are stored as KTX2/Basis. The Basis Universal transcoder ships in public/basis from three.js.
+
+MakeHuman / MPFB2 (https://github.com/makehumancommunity/mpfb2), base mesh, targets and default skeleton, CC0:
+- public/assets/people/*.glb, dressed, posed and simplified by scripts/blender/people.py
+
+Made for this game:
+- public/assets/cars/*.glb, by scripts/blender/cars.py. They are not models of any real make.
+
+Elevation for the Mount Diablo horizon remains public-domain Terrarium tiles compositing USGS 3DEP.

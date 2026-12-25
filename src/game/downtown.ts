@@ -1,36 +1,98 @@
+import type { Front } from './facades.ts'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { MeshBuilder } from './geom.ts'
 import type { Heightfield } from './height.ts'
 import { hash01 } from './math.ts'
 
-const LEAF_LO = [0x62 / 255, 0x78 / 255, 0x3e / 255]
-const LEAF_HI = [0x8a / 255, 0xaa / 255, 0x62 / 255]
-
 /**
- * Five lobes, each offset by up to 0.4 of the crown radius.
- * Body sits near #6e8a4a. The top facet is the lighter mix.
+ * A crown built from leaf sprays on six overlapping lobes. Every vertex carries the
+ * normal of the rounded crown rather than of its card, so the sun wraps the whole
+ * tree, and the inside of the crown is painted darker than the rim.
+ *
+ * Two crowns share the buffers: the full one, then one of a few large sprays for the
+ * distance. `crownDetail` picks between them with the draw range.
  */
 export function clusterCanopy(radius = 1): THREE.BufferGeometry {
-  const blobs: THREE.BufferGeometry[] = []
   const lobes: [number, number, number, number][] = [
-    [0, 0.08, 0, 0.86],
-    [0.4, -0.02, 0.12, 0.72],
-    [-0.36, 0.04, -0.18, 0.64],
-    [0.14, 0.12, -0.4, 0.58],
-    [-0.22, -0.08, 0.38, 0.55],
+    [0, 0.86, 0, 0.72],
+    [0.52, 0.72, 0.18, 0.5],
+    [-0.46, 0.78, 0.3, 0.52],
+    [0.1, 0.7, -0.54, 0.5],
+    [-0.28, 1.16, -0.2, 0.46],
+    [0.26, 1.2, 0.16, 0.44],
   ]
-  for (const [ox, oy, oz, scale] of lobes) {
-    const r = radius * Math.min(0.9, Math.max(0.55, scale))
-    const geo = new THREE.IcosahedronGeometry(r, 1)
-    geo.translate(ox * radius, oy * radius * 0.35, oz * radius)
-    blobs.push(geo)
+  const pos: number[] = []
+  const nor: number[] = []
+  const uvs: number[] = []
+  const col: number[] = []
+  const index: number[] = []
+  const q = new THREE.Quaternion()
+  const tilt = new THREE.Quaternion()
+  const out = new THREE.Vector3()
+  const v = new THREE.Vector3()
+  const forward = new THREE.Vector3(0, 0, 1)
+  let salt = 3
+  const rnd = () => hash01(++salt * 7)
+  const spray = ([lx, ly, lz, lr]: [number, number, number, number], cards: number, spread: number) => {
+    for (let i = 0; i < cards; i++) {
+      // Fibonacci sphere: even cover with no pole.
+      const y = 1 - ((i + 0.5) / cards) * 2
+      const ring = Math.sqrt(1 - y * y)
+      const ang = i * 2.399963 + lr * 9
+      out.set(Math.cos(ang) * ring, y, Math.sin(ang) * ring)
+      const size = lr * (0.62 + rnd() * 0.24) * spread
+      q.setFromUnitVectors(forward, out)
+      tilt.setFromAxisAngle(forward, rnd() * Math.PI * 2)
+      q.multiply(tilt)
+      tilt.setFromEuler(new THREE.Euler((rnd() - 0.5) * 1.3, (rnd() - 0.5) * 1.3, 0))
+      q.multiply(tilt)
+      const cx = lx + out.x * lr * 0.74
+      const cy = ly + out.y * lr * 0.62
+      const cz = lz + out.z * lr * 0.74
+      const at = pos.length / 3
+      const shade = 0.86 + rnd() * 0.26
+      for (const [u, w] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        v.set(u * size, w * size, 0).applyQuaternion(q)
+        const x = cx + v.x
+        const yy = cy + v.y
+        const z = cz + v.z
+        pos.push(x * radius, yy * radius, z * radius)
+        v.set(x * 0.9, yy - 0.72, z * 0.9)
+        const depth = Math.min(1, v.length() / 0.95)
+        v.normalize()
+        v.y += 0.22
+        v.normalize()
+        nor.push(v.x, v.y, v.z)
+        uvs.push((u + 1) / 2, (w + 1) / 2)
+        const ao = (0.34 + depth * 0.5 + Math.max(0, v.y) * 0.24) * shade
+        col.push(ao, ao, ao * 0.94)
+      }
+      index.push(at, at + 1, at + 2, at, at + 2, at + 3)
+    }
   }
-  const merged = mergeGeometries(blobs) ?? blobs[0]
-  paintFoliage(merged)
-  const phase = new Float32Array(merged.getAttribute('position').count)
-  merged.setAttribute('phase', new THREE.BufferAttribute(phase, 1))
-  return merged
+  for (const lobe of lobes) spray(lobe, Math.round(26 * lobe[3] + 4), 1)
+  const full = index.length
+  for (const lobe of lobes) spray(lobe, 5, 1.45)
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3))
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
+  geo.setAttribute('phase', new THREE.BufferAttribute(new Float32Array(pos.length / 3), 1))
+  geo.setIndex(index)
+  geo.userData.crown = { full, far: index.length - full }
+  geo.setDrawRange(0, full)
+  return geo
+}
+
+/** Show the light crown once the nearest tree of an instanced wood is this far off. */
+export function crownDetail(mesh: THREE.InstancedMesh, eye: THREE.Vector3, reach = 130): void {
+  const parts = mesh.geometry.userData.crown as { full: number; far: number } | undefined
+  if (!parts) return
+  if (!mesh.boundingSphere) mesh.computeBoundingSphere()
+  const ball = mesh.boundingSphere
+  const far = ball !== null && ball.center.distanceTo(eye) - ball.radius > reach
+  mesh.geometry.setDrawRange(far ? parts.full : 0, far ? parts.far : parts.full)
 }
 
 /** Per-instance phase so the 4s sway does not lock a whole row. */
@@ -43,7 +105,7 @@ export function assignPhase(geo: THREE.BufferGeometry, count: number, seed: numb
 /** Top of the bole in local space. Crowns seat on this, not above it. */
 export const TRUNK_TOP = 3.15
 /** Lowest vertex of `clusterCanopy(1)`, with a little slack so the crown overlaps the bole. */
-export const CANOPY_BOTTOM = -0.9
+export const CANOPY_BOTTOM = 0.15
 
 /** Lift for an instanced crown so its bottom rests on the bole and tucks `tuck` meters over the limbs. */
 export function crownLift(trunkScaleY: number, canopyScaleY: number, tuck = 0.45): number {
@@ -53,9 +115,9 @@ export function crownLift(trunkScaleY: number, canopyScaleY: number, tuck = 0.45
 const BARK_LO = [0x6a / 255, 0x4e / 255, 0x3c / 255]
 const BARK_HI = [0x8a / 255, 0x6a / 255, 0x50 / 255]
 
-/** Another 30% off the last bole. Short limbs stay inside the crown. */
+/** A tapered bole. Short limbs stay inside the crown. */
 export function treeTrunk(): THREE.BufferGeometry {
-  const bole = new THREE.CylinderGeometry(0.092, 0.143, 3.15, 7)
+  const bole = new THREE.CylinderGeometry(0.1, 0.17, 3.15, 8)
   bole.translate(0, 1.58, 0)
   const parts: THREE.BufferGeometry[] = [bole]
   const limbs: [number, number, number][] = [
@@ -64,8 +126,8 @@ export function treeTrunk(): THREE.BufferGeometry {
     [4.4, 0.36, 2.88],
   ]
   for (const [yaw, pitch, y] of limbs) {
-    const limb = new THREE.CylinderGeometry(0.021, 0.038, 0.62, 4)
-    limb.translate(0, 0.31, 0)
+    const limb = new THREE.CylinderGeometry(0.035, 0.075, 0.95, 5)
+    limb.translate(0, 0.47, 0)
     limb.rotateZ(pitch)
     limb.rotateY(yaw)
     limb.translate(0, y, 0)
@@ -143,28 +205,6 @@ export function chaparralClump(): THREE.BufferGeometry {
   return merged
 }
 
-function paintFoliage(geo: THREE.BufferGeometry): void {
-  const pos = geo.getAttribute('position')
-  const colors = new Float32Array(pos.count * 3)
-  let minY = Infinity
-  let maxY = -Infinity
-  for (let i = 0; i < pos.count; i++) {
-    const y = pos.getY(i)
-    if (y < minY) minY = y
-    if (y > maxY) maxY = y
-  }
-  for (let i = 0; i < pos.count; i++) {
-    const n = hash01(i * 17 + Math.round(pos.getY(i) * 40))
-    const t = (pos.getY(i) - minY) / (maxY - minY || 1)
-    const mix = Math.min(1, Math.max(0, n * 0.65 + t * 0.35))
-    const lift = 0.94 + n * 0.12
-    colors[i * 3] = (LEAF_LO[0] + (LEAF_HI[0] - LEAF_LO[0]) * mix) * lift
-    colors[i * 3 + 1] = (LEAF_LO[1] + (LEAF_HI[1] - LEAF_LO[1]) * mix) * lift
-    colors[i * 3 + 2] = (LEAF_LO[2] + (LEAF_HI[2] - LEAF_LO[2]) * mix) * lift
-  }
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
-}
-
 /**
  * Downtown Lafayette, as the street reads today.
  * Heights and the hero sites follow the research spec: sourced where a
@@ -202,7 +242,7 @@ const AWNING = [0x7a4a36, 0x3f5a4a]
 export const BATTEN_HEX = 0xcfc6b4
 
 export function inDowntown(x: number, z: number): boolean {
-  return x > 140 && x < 980 && z > -640 && z < -300
+  return x > 20 && x < 1040 && z > -720 && z < -220
 }
 
 export function coreBoulevard(name: string, x: number, z: number): boolean {
@@ -306,185 +346,102 @@ export function shopSignTexture(title: string): THREE.CanvasTexture {
   return tex
 }
 
-/**
- * Window bays at 1.2 m with 1.6 m sills and a 6 cm frame.
- * A storefront (any awning) gets a 3.2 m ground-floor glass band.
- */
-export function punchFacade(
-  glass: MeshBuilder,
-  awnings: MeshBuilder,
-  poly: number[],
-  y0: number,
-  height: number,
-  awning: number,
-): void {
-  const n = poly.length / 2
-  let longest = 0
-  let longI = 0
-  for (let i = 0; i < n; i++) {
-    const len = Math.hypot(poly[((i + 1) % n) * 2] - poly[i * 2], poly[((i + 1) % n) * 2 + 1] - poly[i * 2 + 1])
-    if (len > longest) {
-      longest = len
-      longI = i
-    }
+/** Letters stacked for a sign that hangs out over the pavement. */
+function bladeTexture(word: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas')
+  canvas.width = 128
+  canvas.height = 512
+  const g = canvas.getContext('2d')
+  if (!g) throw new Error('Canvas unavailable')
+  g.fillStyle = '#8f1f26'
+  g.fillRect(0, 0, 128, 512)
+  g.strokeStyle = '#ffd98a'
+  g.lineWidth = 6
+  g.strokeRect(9, 9, 110, 494)
+  g.fillStyle = '#fff3d0'
+  g.font = '700 92px Outfit, sans-serif'
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  const step = 460 / word.length
+  for (let i = 0; i < word.length; i++) g.fillText(word[i], 64, 30 + step * (i + 0.5))
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = 4
+  return tex
+}
+
+/** The wall a hero building shows the boulevard, which runs near z = -432. */
+function streetFront(fronts: Front[]): Front | null {
+  let best: Front | null = null
+  let most = 0
+  for (const front of fronts) {
+    const mx = (front.x1 + front.x2) / 2
+    const mz = (front.z1 + front.z2) / 2
+    const toward = front.nz * Math.sign(-432 - mz) + Math.abs(front.nx) * 0.1 + mx * 1e-6
+    const score = Math.hypot(front.x2 - front.x1, front.z2 - front.z1) * Math.max(0, toward)
+    if (score <= most) continue
+    most = score
+    best = front
   }
-  const glassColor = new THREE.Color(0x3d4a52)
-  const frame = new THREE.Color(0x2c2824)
-  const warm = new THREE.Color(0xffe1a8)
-  const cloth = new THREE.Color(awning || 0x7a4a36)
-  const storefront = awning !== 0
-  for (let i = 0; i < n; i++) {
-    const x1 = poly[i * 2]
-    const z1 = poly[i * 2 + 1]
-    const x2 = poly[((i + 1) % n) * 2]
-    const z2 = poly[((i + 1) % n) * 2 + 1]
-    const dx = x2 - x1
-    const dz = z2 - z1
-    const len = Math.hypot(dx, dz)
-    if (len < 2.2) continue
-    const ux = dx / len
-    const uz = dz / len
-    const ox = uz * 0.08
-    const oz = -ux * 0.08
-    const bays = Math.max(1, Math.round(len / 1.2))
-    const floors = height > 8.4 ? 3 : height > 5.2 ? 2 : 1
-    const bandTop = storefront ? Math.min(y0 + 3.2, y0 + height - 0.35) : 0
-    if (storefront && bandTop - y0 > 1.4) {
-      const yb = y0 + 0.12
-      const pane = new THREE.Color(0x3d4a52)
-      quad(glass, x1 + ox, yb, z1 + oz, x2 + ox, yb, z2 + oz, x2 + ox, bandTop, z2 + oz, x1 + ox, bandTop, z1 + oz, pane)
-      quad(glass, x1 + ox, bandTop - 0.06, z1 + oz, x2 + ox, bandTop - 0.06, z2 + oz, x2 + ox, bandTop, z2 + oz, x1 + ox, bandTop, z1 + oz, frame)
-      for (let b = 0; b <= bays; b++) {
-        const t = b / bays
-        const cx = x1 + dx * t + ox
-        const cz = z1 + dz * t + oz
-        quad(
-          glass,
-          cx - ux * 0.03, yb, cz - uz * 0.03,
-          cx + ux * 0.03, yb, cz + uz * 0.03,
-          cx + ux * 0.03, bandTop, cz + uz * 0.03,
-          cx - ux * 0.03, bandTop, cz - uz * 0.03,
-          frame,
-        )
-      }
-    }
-    const firstFloor = storefront ? 1 : 0
-    for (let f = firstFloor; f < floors; f++) {
-      const sill = y0 + (storefront ? 3.45 : 1.05) + (f - firstFloor) * 2.4
-      const top = sill + 1.6
-      if (top > y0 + height - 0.2) continue
-      for (let b = 0; b < bays; b++) {
-        const t = (b + 0.5) / bays
-        const cx = x1 + dx * t + ox
-        const cz = z1 + dz * t + oz
-        const hw = 0.42
-        const lit = hash01((cx * 10 + f) | 0) > 0.86 ? warm : glassColor
-        quad(
-          glass,
-          cx - ux * (hw + 0.06), sill - 0.06, cz - uz * (hw + 0.06),
-          cx + ux * (hw + 0.06), sill - 0.06, cz + uz * (hw + 0.06),
-          cx + ux * (hw + 0.06), top + 0.06, cz + uz * (hw + 0.06),
-          cx - ux * (hw + 0.06), top + 0.06, cz - uz * (hw + 0.06),
-          frame,
-        )
-        quad(
-          glass,
-          cx - ux * hw, sill, cz - uz * hw,
-          cx + ux * hw, sill, cz + uz * hw,
-          cx + ux * hw, top, cz + uz * hw,
-          cx - ux * hw, top, cz - uz * hw,
-          lit,
-        )
-      }
-    }
-    if (awning && i === longI && len > 4) {
-      const y = storefront ? y0 + 3.2 : y0 + Math.min(3.15, height * 0.42)
-      const reach = 1.05
-      awnings.tri(
-        x1, y, z1,
-        x2, y, z2,
-        x1 + ox * reach * 14, y + 0.08, z1 + oz * reach * 14,
-        cloth,
-      )
-      awnings.tri(
-        x2, y, z2,
-        x2 + ox * reach * 14, y + 0.08, z2 + oz * reach * 14,
-        x1 + ox * reach * 14, y + 0.08, z1 + oz * reach * 14,
-        cloth,
-      )
-    }
-  }
+  return best
 }
 
-function quad(
-  b: MeshBuilder,
-  x1: number, y1: number, z1: number,
-  x2: number, y2: number, z2: number,
-  x3: number, y3: number, z3: number,
-  x4: number, y4: number, z4: number,
-  color: THREE.Color,
-): void {
-  b.tri(x1, y1, z1, x2, y2, z2, x3, y3, z3, color)
-  b.tri(x1, y1, z1, x3, y3, z3, x4, y4, z4, color)
-}
-
-/** +1 when the boulevard (about z = -432) lies south of the building. */
-function towardStreet(z: number): number {
-  return Math.sign(-432 - z) || -1
-}
-
-export function addHeroAccent(group: THREE.Group, hero: HeroId, x: number, z: number, y: number): void {
-  const face = towardStreet(z)
+/** The one feature that marks out a landmark building, fixed to its street wall. */
+export function addHeroAccent(group: THREE.Group, hero: HeroId, fronts: Front[]): void {
+  const front = streetFront(fronts)
+  if (!front) return
+  const width = Math.hypot(front.x2 - front.x1, front.z2 - front.z1)
+  // Local +Z points out from the wall, and the origin is the foot of the wall's middle.
+  const accent = new THREE.Group()
+  const reserve = (span: number) => front.taken.push([(width - span) / 2, (width + span) / 2])
+  accent.position.set((front.x1 + front.x2) / 2, front.base, (front.z1 + front.z2) / 2)
+  accent.rotation.y = Math.atan2(front.nx, front.nz)
   if (hero === 'theater') {
-    // Side marquee [S]. The letters also face along the boulevard so the street view can read them.
-    const mz = z + face * 4.4
-    const board = new THREE.Mesh(
-      new THREE.BoxGeometry(7.2, 1.6, 0.35),
-      new THREE.MeshStandardMaterial({ color: 0xf7f1e4, emissive: 0xffb03a, emissiveIntensity: 0.85, roughness: 0.4 }),
+    const span = Math.min(7.6, width * 0.7)
+    reserve(span)
+    const red = new THREE.MeshStandardMaterial({ color: 0x8f1f26, roughness: 0.5 })
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(span, 1, 1.9), red)
+    canopy.position.set(0, 3.95, 0.95)
+    const letters = new THREE.MeshBasicMaterial({ map: shopSignTexture('PARK THEATER') })
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(span - 0.3, 0.82), letters)
+    face.position.set(0, 3.95, 1.92)
+    const bulbs = new THREE.Mesh(
+      new THREE.BoxGeometry(span + 0.08, 0.09, 1.98),
+      new THREE.MeshStandardMaterial({ color: 0xfff1c2, emissive: 0xffd27a, emissiveIntensity: 1.1, roughness: 0.3 }),
     )
-    board.position.set(x, y + 6.4, mz)
-    const neon = new THREE.Mesh(
-      new THREE.BoxGeometry(5.4, 0.55, 0.08),
-      new THREE.MeshStandardMaterial({ color: 0xfff1c2, emissive: 0xffe28a, emissiveIntensity: 1.4, roughness: 0.2 }),
-    )
-    neon.position.set(x, y + 6.45, mz + face * 0.22)
-    const letters = shopSignTexture('PARK')
-    const front = new THREE.Mesh(
-      new THREE.PlaneGeometry(4.6, 1.05),
-      new THREE.MeshBasicMaterial({ map: letters, toneMapped: false, side: THREE.DoubleSide }),
-    )
-    front.position.set(x, y + 6.45, mz + face * 0.28)
-    const blade = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.5, 1.05),
-      new THREE.MeshBasicMaterial({ map: letters, toneMapped: false, side: THREE.DoubleSide }),
-    )
-    blade.rotation.y = Math.PI / 2
-    blade.position.set(x + 3.5, y + 6.45, mz)
-    group.add(board, neon, front, blade)
-    return
-  }
-  if (hero === 'garrett') {
+    bulbs.position.set(0, 3.42, 0.95)
+    const spine = new THREE.Mesh(new THREE.BoxGeometry(0.3, 4.4, 1.15), red)
+    spine.position.set(0, 6.75, 0.72)
+    accent.add(canopy, face, bulbs, spine)
+    const blade = new THREE.MeshBasicMaterial({ map: bladeTexture('PARK') })
+    for (const side of [-1, 1]) {
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.05, 4.2), blade)
+      sign.position.set(side * 0.16, 6.75, 0.72)
+      sign.rotation.y = (side * Math.PI) / 2
+      accent.add(sign)
+    }
+  } else if (hero === 'garrett') {
     const turret = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.35, 1.5, 12.2, 8),
-      new THREE.MeshStandardMaterial({ color: 0x8e4038, roughness: 0.78, flatShading: true }),
+      new THREE.CylinderGeometry(1.35, 1.5, 9.4, 16),
+      new THREE.MeshStandardMaterial({ color: 0x8e4038, roughness: 0.78 }),
     )
-    turret.position.set(x + 4.2, y + 6.1, z + face * 3.2)
-    const cap = new THREE.Mesh(
-      new THREE.ConeGeometry(1.9, 2.4, 8),
-      new THREE.MeshStandardMaterial({ color: 0x3a3330, roughness: 0.7, flatShading: true }),
-    )
-    cap.position.set(x + 4.2, y + 13.2, z + face * 3.2)
-    group.add(turret, cap)
-    return
+    turret.position.set(width / 2 - 0.9, 4.7, -0.6)
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(1.8, 2.2, 16), new THREE.MeshStandardMaterial({ color: 0x3a3330, roughness: 0.7 }))
+    cap.position.set(width / 2 - 0.9, 10.5, -0.6)
+    accent.add(turret, cap)
+  } else if (hero === 'pioneer') {
+    const wood = new THREE.MeshStandardMaterial({ color: 0x6e4a34, roughness: 0.8 })
+    const span = Math.min(8.5, width * 0.9)
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(span, 0.16, 1.9), wood)
+    canopy.position.set(0, 3.2, 0.95)
+    accent.add(canopy)
+    for (const side of [-1, 1]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 3.2, 0.14), wood)
+      post.position.set(side * (span / 2 - 0.2), 1.6, 1.75)
+      accent.add(post)
+    }
   }
-  if (hero === 'pioneer') {
-    const canopy = new THREE.Mesh(
-      new THREE.BoxGeometry(8.5, 0.16, 1.6),
-      new THREE.MeshStandardMaterial({ color: 0x6e4a34, roughness: 0.8 }),
-    )
-    canopy.position.set(x, y + 3.2, z + face * 3.4)
-    group.add(canopy)
-  }
+  group.add(accent)
 }
 
 export interface BlvdTree {
@@ -543,12 +500,12 @@ export function plantBoulevard(
     bark.multiplyScalar(0.94 + n * 0.1)
     trunks.setColorAt(i, bark)
     const jitter = 0.82 + hash01(i * 9 + 2) * 0.36
-    const crown = (plane ? 1.25 : 1.35) * jitter
+    const crown = (plane ? 2.0 : 1.75) * jitter
     const canopyScaleY = plane ? crown * 1.35 : crown * 0.78
     const lift = crownLift(1, canopyScaleY)
     dummy.position.set(p.x, y + lift, p.z)
     if (plane) dummy.scale.set(crown * 0.86, canopyScaleY, crown * 0.86)
-    else dummy.scale.set(canopyScaleY * 1.6, canopyScaleY, canopyScaleY * 1.6)
+    else dummy.scale.set(canopyScaleY * 1.25, canopyScaleY, canopyScaleY * 1.25)
     dummy.updateMatrix()
     canopy.setMatrixAt(i, dummy.matrix)
     color.setRGB(1, 1, 1)
@@ -564,8 +521,8 @@ export function plantBoulevard(
     })
   }
   trunks.castShadow = true
-  canopy.castShadow = false
-  canopy.receiveShadow = false
+  canopy.castShadow = true
+  canopy.receiveShadow = true
   trunks.userData.unique = true
   canopy.userData.unique = true
   group.add(trunks, canopy)

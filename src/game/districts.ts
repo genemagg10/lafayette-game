@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { MeshBuilder } from './geom.ts'
 import type { Heightfield } from './height.ts'
 import { F_ROAD, F_WATER } from './height.ts'
@@ -124,6 +125,45 @@ export function addClassroomRows(walls: MeshBuilder, roofs: MeshBuilder, poly: n
     addBox(roofs, px, y + 4.2, pz, bw + 0.6, 0.28, bd + 0.8, rowRoof)
     addBox(walls, px, y + 1.7, pz, alongX ? long - 2 : bar + 0.16, 1.05, alongX ? bar + 0.16 : long - 2, rowGlass)
   }
+}
+
+/**
+ * Fold the plain solid props of a group into one mesh per finish. There are about eighty
+ * of them, each its own draw, and none of them moves.
+ */
+function mergeStill(group: THREE.Group): THREE.Group {
+  group.updateMatrixWorld(true)
+  const piles = new Map<number, { parts: THREE.BufferGeometry[]; from: THREE.Mesh[] }>()
+  const color = new THREE.Color()
+  group.traverse((obj) => {
+    const mesh = obj as THREE.Mesh
+    const mat = mesh.material as THREE.MeshStandardMaterial
+    if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || !mat.isMeshStandardMaterial || mat.map || mat.transparent || mat.vertexColors) return
+    if ((mat as { isNodeMaterial?: boolean }).isNodeMaterial || mesh.children.length || !mesh.visible) return
+    const geo = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone()
+    for (const name of Object.keys(geo.attributes)) if (name !== 'position' && name !== 'normal') geo.deleteAttribute(name)
+    geo.applyMatrix4(mesh.matrixWorld)
+    const count = geo.getAttribute('position').count
+    const tint = new Float32Array(count * 3)
+    color.copy(mat.color)
+    for (let i = 0; i < count; i++) color.toArray(tint, i * 3)
+    geo.setAttribute('color', new THREE.BufferAttribute(tint, 3))
+    const finish = Math.round(mat.roughness * 5) / 5
+    const pile = piles.get(finish) ?? { parts: [], from: [] }
+    pile.parts.push(geo)
+    pile.from.push(mesh)
+    piles.set(finish, pile)
+  })
+  for (const [roughness, { parts, from }] of piles) {
+    const merged = mergeGeometries(parts)
+    if (!merged) continue
+    for (const mesh of from) mesh.removeFromParent()
+    const mesh = new THREE.Mesh(merged, new THREE.MeshStandardMaterial({ roughness, vertexColors: true }))
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    group.add(mesh)
+  }
+  return group
 }
 
 function lit(color: number, rough = 0.82): THREE.MeshStandardMaterial {
@@ -309,7 +349,7 @@ export function dressDistricts(root: THREE.Group, height: Heightfield, water: Wa
   schoolPath(group, height, roads)
   beacons(group, height)
   gemProps(group, height)
-  root.add(group)
+  root.add(mergeStill(group))
 }
 
 function nudgeLand(height: Heightfield, x: number, z: number): { x: number; z: number } {

@@ -1,11 +1,12 @@
 import * as THREE from 'three'
-import { cameraPosition, float, fog, length, positionWorld, smoothstep } from 'three/tsl'
+import { cameraPosition, exp, float, fog, length, positionWorld, smoothstep } from 'three/tsl'
 import type { Season, WeatherId } from './types.ts'
 import type { World } from './world.ts'
-import { createSky, syncSky } from './sky.ts'
+import { createSky } from './sky.ts'
 import { sunForClock } from './sun.ts'
 import { damp } from './math.ts'
-import { gradeGolden, gradeNight, shared } from './materials.ts'
+import { carLamps } from './cars.ts'
+import { gradeGolden, gradeNight, roomLight, roomsLit, shared, wetness } from './materials.ts'
 import { fogDensity, fogHeight, fogTint } from './grade.ts'
 import { bounceTint, farHaze, overcastShade, shaftColor, shaftGain, valleyFog, windDir, windStrength, windTime } from './wind.ts'
 
@@ -36,12 +37,11 @@ export class Atmosphere {
   private readonly puffs: THREE.Mesh[] = []
   private clock = 0
   private readonly fogColor = new THREE.Color()
-  private readonly fill: THREE.DirectionalLight
-  private readonly rim: THREE.DirectionalLight
-  private readonly dusk = new THREE.Color(0xf0c39a)
-  private readonly dayFog = new THREE.Color(0xe4dccb)
-  private readonly sunWarm = new THREE.Color(0xffe2b8)
-  private readonly sunGold = new THREE.Color(0xffd9a8)
+  private readonly dusk = new THREE.Color(0xe0a67c)
+  private readonly dayFog = new THREE.Color(0xb3cbe4)
+  private readonly sunNoon = new THREE.Color(0xfff1dc)
+  private readonly sunGold = new THREE.Color(0xffa45c)
+  private readonly skyFill = new THREE.Color(0xa9c8f0)
   private readonly nightFog = new THREE.Color(0x1b2433)
   private readonly grayFog = new THREE.Color(0xaeb6bf)
   private readonly bankFog = new THREE.Color(0xd5dde4)
@@ -61,26 +61,21 @@ export class Atmosphere {
     this.sun.shadow.camera.right = 72
     this.sun.shadow.camera.top = 72
     this.sun.shadow.camera.bottom = -72
-    this.sun.shadow.bias = -0.0002
-    this.sun.shadow.normalBias = 0.045
-    this.sun.shadow.radius = 14
-    this.sun.shadow.intensity = 0.22
+    this.sun.shadow.bias = -0.0004
+    this.sun.shadow.normalBias = 0.06
+    this.sun.shadow.radius = 2.2
+    this.sun.shadow.intensity = 0.94
     scene.add(this.sun, this.sun.target)
     this.moon = new THREE.DirectionalLight(0xb9c7e6, 0)
     scene.add(this.moon, this.moon.target)
     this.hemi = new THREE.HemisphereLight(0xcfdcea, 0xb89a68, 0.9)
     scene.add(this.hemi)
-    this.fill = new THREE.DirectionalLight(0xffe2b8, 0.16)
-    this.fill.position.set(-40, 80, 30)
-    scene.add(this.fill, this.fill.target)
-    this.rim = new THREE.DirectionalLight(0xffd7a4, 0)
-    this.rim.position.set(30, 40, -80)
-    scene.add(this.rim, this.rim.target)
-    // Streets stay crisp. A faint warm veil starts at 250 m and only settles on the hills.
+    // Aerial perspective: every kilometre of air lifts the hills toward the sky,
+    // which is what tells the eye that Mt. Diablo is far and the marquee is near.
     const dist = length(positionWorld.sub(cameraPosition))
-    const horizon = smoothstep(float(250), float(2800), dist).mul(float(0.16))
-    const weather = smoothstep(float(700), float(3200), dist).mul(farHaze).mul(0.45)
-    const factor = horizon.add(weather).clamp(0, 0.4)
+    const air = float(1).sub(exp(dist.sub(60).max(0).div(-5200)))
+    const weather = smoothstep(float(80), float(1500), dist).mul(farHaze)
+    const factor = air.add(weather).clamp(0, 0.92)
     const fogScene = scene as THREE.Scene & { fogNode: unknown }
     fogScene.fog = null
     fogScene.fogNode = fog(fogTint, factor)
@@ -111,6 +106,40 @@ export class Atmosphere {
       puff.rotation.x = -0.15
       scene.add(puff)
       this.puffs.push(puff)
+    }
+  }
+
+  /** Half-width of the shadow box, in metres. The tier picks it. */
+  shadowSpan = 72
+  private readonly aimX = new THREE.Vector3()
+  private readonly aimY = new THREE.Vector3()
+  private readonly aim = new THREE.Vector3()
+
+  /**
+   * Centre the shadow box on the player in whole texels. A box that slides
+   * freely re-rasterises every edge each frame, and the shade crawls as you walk.
+   */
+  private aimShadow(focus: THREE.Vector3): void {
+    const span = this.shadowSpan
+    const texel = (span * 2) / Math.max(256, this.sun.shadow.mapSize.x)
+    this.aimX.set(0, 1, 0).cross(this.sunDir)
+    if (this.aimX.lengthSq() < 1e-4) this.aimX.set(1, 0, 0)
+    this.aimX.normalize()
+    this.aimY.copy(this.sunDir).cross(this.aimX).normalize()
+    const u = this.aim.copy(focus).dot(this.aimX)
+    const v = this.aim.dot(this.aimY)
+    this.aim
+      .addScaledVector(this.aimX, Math.round(u / texel) * texel - u)
+      .addScaledVector(this.aimY, Math.round(v / texel) * texel - v)
+    this.sun.target.position.copy(this.aim)
+    this.sun.position.copy(this.aim).addScaledVector(this.sunDir, 180)
+    const lens = this.sun.shadow.camera as THREE.OrthographicCamera
+    if (lens.right !== span) {
+      lens.left = -span
+      lens.right = span
+      lens.top = span
+      lens.bottom = -span
+      lens.updateProjectionMatrix()
     }
   }
 
@@ -157,102 +186,71 @@ export class Atmosphere {
     this.wet = damp(this.wet, this.rain * 0.85 + this.fog * 0.15, 0.25, dt)
 
     const solar = sunForClock(this.minutes, this.season)
-    let altitude = solar.altitude
-    let azimuth = solar.azimuth
+    const altitude = solar.altitude
+    const azimuth = solar.azimuth
     const hour = this.minutes / 60
-    const afternoon = this.season === 'summer'
-      ? THREE.MathUtils.smoothstep(hour, 13.2, 14.4) * (1 - THREE.MathUtils.smoothstep(hour, 16.4, 17.5))
-      : 0
-    if (afternoon > 0.001) {
-      const wantAlt = (38 * Math.PI) / 180
-      const wantAz = (225 * Math.PI) / 180
-      altitude = THREE.MathUtils.lerp(altitude, wantAlt, afternoon)
-      let spin = wantAz - azimuth
-      while (spin > Math.PI) spin -= Math.PI * 2
-      while (spin < -Math.PI) spin += Math.PI * 2
-      azimuth += spin * afternoon
-    }
     this.sunAlt = altitude
     const cosA = Math.cos(altitude)
     this.sunDir.set(Math.sin(azimuth) * cosA, Math.sin(altitude), -Math.cos(azimuth) * cosA)
     const day = THREE.MathUtils.smoothstep(this.sunAlt, -0.08, 0.18)
     this.night = 1 - day
     const golden = (1 - THREE.MathUtils.smoothstep(this.sunAlt, 0.02, 0.35)) * THREE.MathUtils.smoothstep(this.sunAlt, -0.08, 0.16)
-    const blue = THREE.MathUtils.smoothstep(this.sunAlt, 0.05, -0.02) * THREE.MathUtils.smoothstep(this.sunAlt, -0.22, -0.04)
+    const blue = (1 - THREE.MathUtils.smoothstep(this.sunAlt, -0.02, 0.05)) * THREE.MathUtils.smoothstep(this.sunAlt, -0.22, -0.04)
     this.morning = THREE.MathUtils.smoothstep(hour, 5.4, 7.1) * (1 - THREE.MathUtils.smoothstep(hour, 9.2, 11.4))
-    this.sun.position.copy(focus).addScaledVector(this.sunDir, 180)
-    this.sun.target.position.copy(focus)
-    this.sun.intensity = (0.2 + day * 2.6) * (1 - this.overcast * 0.45) * (1 - this.fog * 0.25)
-    this.sun.color.copy(this.sunWarm)
-    if (golden > 0.2) this.sun.color.lerp(this.sunGold, Math.min(1, golden))
+    this.aimShadow(focus)
+    // Key light carries the picture. Sky light fills the shade blue instead of a flat lift.
+    const veil = (1 - this.overcast * 0.82) * (1 - this.fog * 0.4)
+    this.sun.intensity = day * (4.4 - golden * 1.1) * veil
+    this.sun.color.copy(this.sunNoon).lerp(this.sunGold, golden)
     this.moon.position.copy(focus).addScaledVector(this.sunDir, -140)
     this.moon.target.position.copy(focus)
-    this.moon.intensity = this.night * 0.35
-    this.hemi.color.set(0xcfdcea)
-    this.hemi.groundColor.set(0xb89a68)
-    this.hemi.intensity = 0.22 + day * 0.68
-    const bounce = 0xb89a68
-    bounceTint.value.set(bounce)
-    this.fill.color.copy(this.sunWarm)
-    this.fill.intensity = 0.16 * day
-    this.fill.position.copy(focus).addScaledVector(this.sunDir, -90)
-    this.fill.position.y += 50
-    this.fill.target.position.copy(focus)
-    this.rim.intensity = 0
-    this.sun.castShadow = this.shadows
-    const span = 72
-    const shadowCam = this.sun.shadow.camera as THREE.OrthographicCamera
-    shadowCam.left = -span
-    shadowCam.right = span
-    shadowCam.top = span
-    shadowCam.bottom = -span
-    shadowCam.far = 320
-    shadowCam.updateProjectionMatrix()
-    this.sun.shadow.bias = -0.0002
-    this.sun.shadow.normalBias = 0.045
-    this.sun.shadow.radius = 14
-    this.sun.shadow.intensity = 0.22
+    this.moon.intensity = this.night * 0.55
+    this.hemi.color.copy(this.skyFill).lerp(this.grayFog, this.overcast)
+    this.hemi.groundColor.set(0x8a7a5c)
+    this.hemi.intensity = 0.2 + day * (0.42 + this.overcast * 0.7) + golden * 0.32
+    bounceTint.value.set(0xb89a68)
+    this.sun.castShadow = this.shadows && day > 0.02
 
     this.sky.mesh.position.copy(focus)
     this.sky.uSun.value.copy(this.sunDir)
     this.sky.uAlt.value = this.sunAlt
     this.sky.uOvercast.value = this.overcast
-    this.sky.uStar.value = 1
+    this.sky.uDrift.value.set(this.clock * 0.00042, this.clock * 0.00019)
     world.setSun(this.sunDir)
-    this.scene.environmentIntensity = 0.08 + day * 0.16
+    this.scene.environmentIntensity = 0.36 + day * 0.48
     gradeGolden.value = golden
     gradeNight.value = this.night
     windTime.value = this.clock
     windStrength.value = 0.16 + this.wind * 0.9
     windDir.value.set(Math.cos(this.clock * 0.05), Math.sin(this.clock * 0.05))
-    const turbidity = 2.15 + golden * 1.35 + this.fog * 2.4 + this.overcast * 3.2
-    syncSky(this.sky, this.sunAlt, turbidity)
     overcastShade.value = this.overcast
     valleyFog.value = this.weather === 'fog' || this.weather === 'rain' ? Math.min(1, this.fog * 0.85 + this.rain * 0.2) : 0
     fogHeight.value = 18 + this.fog * 28
     fogDensity.value = 0.00015 + this.fog * 0.0004
     shaftGain.value = this.night * 0.02
-    farHaze.value = this.weather === 'fog' ? 0.5 : this.weather === 'rain' ? 0.16 : 0
+    farHaze.value = this.fog * 0.6 + this.rain * 0.14 + golden * 0.1 + blue * 0.06
     shaftColor.value.set(golden > 0.2 ? 1 : 0.9, golden > 0.2 ? 0.68 : 0.9, golden > 0.2 ? 0.34 : 0.78)
 
-    this.fogColor.copy(golden > 0.3 ? this.dusk : day > 0.4 ? this.dayFog : this.nightFog)
+    this.fogColor.copy(this.nightFog).lerp(this.dayFog, day).lerp(this.dusk, golden * 0.8)
     if (this.overcast > 0.4) this.fogColor.lerp(this.grayFog, this.overcast)
     if (this.fog > 0.2) this.fogColor.lerp(this.bankFog, this.fog * 0.7)
     if (this.morning > 0.2) this.fogColor.lerp(this.morningFog, this.morning * 0.45)
     fogTint.value.copy(this.fogColor)
-    renderer.toneMappingExposure = 1 + golden * 0.06 - this.night * 0.22 - this.overcast * 0.06
+    renderer.toneMappingExposure = 0.92 + golden * 0.12 + this.night * 0.5 + this.overcast * 0.12
 
     shared.time.value = this.clock
     shared.wind.value = 0.12 + this.wind * 0.55
     shared.night.value = this.night
     shared.wet.value = this.wet
+    wetness.value = this.wet
+    carLamps.value = Math.min(1, this.night + golden * 0.35 + this.rain * 0.4)
     const windows = Math.max(this.night * 1.7, golden * 0.95 + blue * 1.25)
     world.windowMat.emissiveIntensity = windows
-    world.townGlassMat.emissiveIntensity = windows * 0.85
+    roomsLit.value = Math.min(1, windows)
+    roomLight.value = 0.1 + Math.min(1, windows) * 0.75
     world.storeMat.emissiveIntensity = windows * 1.15
     world.lampMat.emissiveIntensity = Math.max(this.night, golden * 0.7 + blue) * 2.4
     world.roadMat.roughness = 0.94 - this.wet * 0.55
-    world.roadMat.metalness = 0.02 + this.wet * 0.22
     world.roadMat.color.setRGB(1, 1, 1).lerp(this.wetRoad, this.wet * 0.45)
 
     const attr = this.rainPoints.geometry.getAttribute('position') as THREE.BufferAttribute

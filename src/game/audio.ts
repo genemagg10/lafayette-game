@@ -11,6 +11,10 @@ export class AudioBus {
   private enginePanner: PannerNode | null = null
   private eraOn = false
   private eraGain: GainNode | null = null
+  private townGain: GainNode | null = null
+  private townFilter: BiquadFilterNode | null = null
+  private waterGain: GainNode | null = null
+  private nightGain: GainNode | null = null
 
   ensure(): void {
     if (this.ctx) {
@@ -62,6 +66,46 @@ export class AudioBus {
     engineGain.connect(enginePanner)
     enginePanner.connect(master)
     engine.start()
+
+    this.townFilter = ctx.createBiquadFilter()
+    this.townFilter.type = 'lowpass'
+    this.townFilter.frequency.value = 380
+    this.townGain = ctx.createGain()
+    this.townGain.gain.value = 0
+    const townSrc = ctx.createBufferSource()
+    townSrc.buffer = noise
+    townSrc.loop = true
+    townSrc.connect(this.townFilter)
+    this.townFilter.connect(this.townGain)
+    this.townGain.connect(master)
+    townSrc.start()
+
+    this.waterGain = ctx.createGain()
+    this.waterGain.gain.value = 0
+    const waterFilter = ctx.createBiquadFilter()
+    waterFilter.type = 'bandpass'
+    waterFilter.frequency.value = 620
+    waterFilter.Q.value = 0.7
+    const waterSrc = ctx.createBufferSource()
+    waterSrc.buffer = noise
+    waterSrc.loop = true
+    waterSrc.connect(waterFilter)
+    waterFilter.connect(this.waterGain)
+    this.waterGain.connect(master)
+    waterSrc.start()
+
+    this.nightGain = ctx.createGain()
+    this.nightGain.gain.value = 0
+    const nightFilter = ctx.createBiquadFilter()
+    nightFilter.type = 'highpass'
+    nightFilter.frequency.value = 2400
+    const nightSrc = ctx.createBufferSource()
+    nightSrc.buffer = noise
+    nightSrc.loop = true
+    nightSrc.connect(nightFilter)
+    nightFilter.connect(this.nightGain)
+    this.nightGain.connect(master)
+    nightSrc.start()
 
     this.ctx = ctx
     this.master = master
@@ -116,6 +160,24 @@ export class AudioBus {
     this.muted = !this.muted
     if (this.master) this.master.gain.value = this.muted ? 0 : 0.65
     return this.muted
+  }
+
+  /** Place-aware beds. Downtown is traffic, the station is freeway, the Res is water. */
+  placeBed(kind: 'town' | 'station' | 'water' | 'hills', night: number, near: number): void {
+    if (!this.ctx || !this.townGain || !this.waterGain || !this.nightGain || !this.townFilter) return
+    const now = this.ctx.currentTime
+    const town = kind === 'town' ? 0.05 * near : kind === 'station' ? 0.07 * near : 0.018 * near
+    const water = kind === 'water' ? 0.055 * near : 0
+    this.townFilter.frequency.setTargetAtTime(kind === 'station' ? 240 : 420, now, 0.4)
+    this.townGain.gain.setTargetAtTime(this.muted ? 0 : town, now, 0.45)
+    this.waterGain.gain.setTargetAtTime(this.muted ? 0 : water, now, 0.45)
+    this.nightGain.gain.setTargetAtTime(this.muted ? 0 : night * 0.02, now, 0.5)
+  }
+
+  honkGoose(): void {
+    this.ensure()
+    this.tone(420, 0.16, 'sawtooth', 0.035)
+    window.setTimeout(() => this.tone(360, 0.2, 'triangle', 0.03), 140)
   }
 
   wind(amount: number): void {
@@ -219,6 +281,13 @@ export class AudioBus {
     this.ensure()
     this.tone(392, 0.38, 'sawtooth', 0.12)
     this.tone(311, 0.38, 'square', 0.05)
+  }
+
+  /** Another driver, somewhere near. */
+  passingHorn(distance: number): void {
+    const gain = 0.05 / (1 + Math.max(0, distance) * 0.12)
+    this.tone(415, 0.24, 'sawtooth', gain)
+    this.tone(330, 0.24, 'square', gain * 0.5)
   }
 
   foot(bright = true): void {

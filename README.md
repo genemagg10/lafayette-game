@@ -39,6 +39,8 @@ On foot, double-tap Space or press F and you lift off. You hover, then W glides 
 
 The bike stays nimble on dirt. The car drifts if you turn hard or hold Space once you’re moving: the tires smoke, a tally floats, and a bump gives the speed back instead of stopping the ramble. Sheds and kiosks squish out of the way. The helicopter hovers when you let go of the sticks. Land it before you hop out. The chase camera eases back and widens as you go faster, and the screen picks up speed lines when you boost, drift, or fly.
 
+Kitchens around downtown have food to deliver. Walk, ride, or drive onto the turning paper bag outside one and it names a real address across town. A gold line on both maps shows the way along the streets, and an on-time bag earns more gems, with a little extra for a run of them. A late one still pays, and an order you wander away from goes to someone else.
+
 Gold columns stand on places you haven’t found. A teal column near the plaza starts a short treasure hunt for the next column. A coral column at the reservoir is a surfboard to take to the library, and another downtown is a book for the same desk. Tour, on the right, is optional: it points at the next place and pays a couple of gems when you arrive. None of these can be failed. The corner map is a circle and pulls back while you’re in the air. Distance and gems sit at the top left, the place name at the top right.
 
 Esc opens the town clock. Today is the town as it stands. 1955 is Mt. Diablo Boulevard before the freeway bypass: Highway 24 still runs along that street (the bypass comes about 1957–59 and is rebuilt about 1969–70), the Park Theater is the bright spot, and BART is not in the valley yet. A wagon and a cream coupe replace the modern car. The helicopter and on-foot flight stay in every year. The other years on the clock — the 1860s settlement, the orchard town with the electric railway (passengers 1913–41), and the 1970s — are listed from the history pack and locked, because those towns are not rebuilt to walk yet. A brass clock also stands on the downtown sidewalk; press E there. The year dissolves and the street rebuilds around you. Discovery cards in 1955 show the sourced year and what the same place is today. A line marked placeholder is an invented look. The globe lamps, orchard rows, wagon, and cream coupe are those stand-ins.
@@ -49,7 +51,7 @@ Left stick moves or steers. Right stick looks. A jumps, drifts, or climbs. Doubl
 
 ### Touch
 
-On a phone or iPad the left stick moves, the right side of the screen looks, and the buttons cover ride, jump, fly, down, horn, run, camera, map, and photo. Double-tap Jump or tap Fly to take off. At a viewpoint, Photo keeps the view. At a memory door the Ride button reads Enter, and inside the memory it reads Back.
+On a phone or iPad the stick appears wherever your left thumb lands, the right side of the screen looks, and two fingers zoom. The buttons change with what you are doing: jump and fly on foot, gas and brake pedals in a car. The game can be added to the home screen and then runs without browser bars. Double-tap Jump or tap Fly to take off. At a viewpoint, Photo keeps the view. At a memory door the Ride button reads Enter, and inside the memory it reads Back.
 
 ## What’s on the map
 
@@ -68,7 +70,9 @@ Streets, names, building footprints, businesses, trails, elevation, and landmark
 - Trail ribbons keep the surveyed centerline. Footways, paths, and tracks are drawn at least 2.65 m wide, and steps at least 2.05 m, so a bike fits a path the map recorded as narrower. The line on the ground is still the real path.
 - The heightfield is still about 13 m cells, now filled from the USGS 3DEP 1 m DEM (tiles x57y420 and x58y420, with the 2021 Alameda tile where it has data). Each cell is a 5-point median of that 1 m surface, and a cell that still jumps more than 8 m from its neighbors is blended toward that neighborhood. Reservoir water cells keep the surveyed surface.
 - The file has an edge. Inside a band about 64 m wide the hills ease you back along your walk, ride, or flight, and a line 12 m in keeps you on the heightfield. The note you get is that the real hills continue. There is no fail state for wandering, and flight is left intact.
-- Cars on the arterials slow from about 22 m out and drift aside when you are close. People on the paths step around you. Nothing in traffic is allowed to hit you.
+- Cars keep to the right lane, follow at a distance, stop at red lights, and brake for you. People on the paths step around you. Nothing in traffic is allowed to hit you. Cars are solid, parked or moving, so yours stops against them.
+- The paired halves of Mt. Diablo Boulevard, which the map stores as two lines, are drawn as one divided road with a planted median, and each half carries traffic one way.
+- The reservoir’s surface sits at the height where the elevation data puts its shoreline (134.7 m), which is below the level in the map data.
 - The Park Theater marquee follows the researched geocode on Mt. Diablo Boulevard (census address interpolation, so the card says the spot is approximate). The plaza fountain follows the researched plaza point, also approximate. The hillside cross is a modest pale stone marker at the memorial’s surveyed coordinate. Storefront color and signage are unknown, so downtown shops wear pale stand-in tints from `public/data/businesses.json`. Edit `style.wall` and `style.awning` on a business to override that facade.
 - The big map hides streets you have not walked, and draws a water body once you have reached any of its shore. The mini-map does not use that fog: it always shows the streets around you.
 - There is no combat. Finding a place, a view, or a keepsake is the whole reward.
@@ -180,10 +184,32 @@ npm run preview
 
 ## Stack
 
-Vite, TypeScript, and Three.js. The picture uses a WebGPU renderer and falls back to WebGL2 when the browser needs it. Gaussian splats use that same renderer (`GaussianSplat` in Three r186), so they share the town’s depth and the post stack. WebGPU sorts them on the GPU; WebGL sorts them on the CPU, under a smaller count cap. Downtown stays the crisp Apple Maps v1 town: pale buildings, cased roads, readable pills. The hills around it are a painterly, saturated landscape.
+Vite, TypeScript, and Three.js. The picture uses a WebGPU renderer and falls back to WebGL2 when the browser needs it. Gaussian splats use that same renderer (`GaussianSplat` in Three r186), so they share the town’s depth and the post stack. WebGPU sorts them on the GPU; WebGL sorts them on the CPU, under a smaller count cap. The look is a sunny, slightly filmic Lafayette: real-scale streets, shopfronts you can see into, modelled cars and people, and hills that turn with the season.
 
-Vivid quality runs a 16³ warm LUT, soft bloom on the sun and the fog, a short raymarch for valley mist and night shafts when those terms are actually on, a little distance blur, and ground-truth ambient occlusion on WebGPU. Contact shading on walls and the ground is in the vertex colors. On WebGPU, Vivid also uses two cascaded shadows that follow the sun. Balanced uses one 512 map and no cascades. Soft drops the shadow. WebGL keeps a single shadow. Shadows are warm grey at 22% with a soft edge. The Daybook (F3) is three controls: Light, Time, and Weather, plus a list of places. The fps line and the WebGPU adapter dump stay behind `?debug`. If the frame rate stays low, the game first drops the pixel ratio to 0.75 and turns shadows and bloom off. It can then step from Vivid to Balanced. Canopy meshes stay in place at every setting. It steps back up only after the picture has been smooth for several seconds. `?gpu=webgl` starts on WebGL, `?gpu=lose` drops the device twice so recovery can be checked, and `?gpu=info` prints the adapter line.
+Every tier ends in the same colour grade, worked out in display space so the light, the night, and 1955 read the same on both renderers.
 
-The daylight is a Preetham sky, so the color moves with the sun instead of crossfading a backdrop. One wind field bends the grass, the oak canopies, the boulevard flags, and Milo’s cape or Juniper’s scarf together. Grass and wildflowers are instanced blades around you. On WebGPU a compute pass hides blades outside the view. Tree crowns stay lobed at every distance. Summer hills go gold, winter hills go green, and spring adds flowers. Mt. Diablo and a ring of ridge impostors sit past the heightfield, hazed with the distance. The season button in the Daybook cycles summer, winter, and spring.
+| | Vivid | Balanced | Soft |
+| --- | --- | --- | --- |
+| Drawn at, longest side | 2×, 1920 px | 1.75×, 1440 px | 1.25×, 1024 px |
+| Shadows | 2048, three cascades on desktop WebGPU | 1024 | Contact shade under cars and people only |
+| Bloom and edge smoothing | Yes | Yes | No |
+| Ambient occlusion | WebGPU | WebGPU | No |
+| Reservoir | Mirrors the hills on a computer | Rippled sky | Rippled sky |
+| Grass reach | 62 m | 42 m | 26 m |
 
-Terrain is one heightfield. Buildings and trees stream by chunk. Nearby trees are instanced meshes in the wind; farther ones become crossed cards.
+Computers start on Vivid and phones on Balanced. If the frame rate drops, the game gives up sharpness first, then shadows and bloom, then a tier, and takes them back when the picture has been smooth for a while. A phone in low-power mode draws 30 frames a second whatever the game does, so it is left alone. The Daybook (F3) is three controls: Light, Time, and Weather, plus a list of places. The fps line and the WebGPU adapter dump stay behind `?debug`. `?gpu=webgl` starts on WebGL, `?gpu=lose` drops the device twice so recovery can be checked, and `?gpu=info` prints the adapter line.
+
+The sun follows the real Lafayette solar position. One wind bends the grass, the crowns, the boulevard flags, and Milo’s cape or Juniper’s scarf together. Summer hills go gold, winter hills go green, and spring adds flowers. Mt. Diablo is a DEM massif on the east sky, hazed with the distance. At dusk a V of geese crosses, the street lamps come on, and cars switch on their headlamps. The season button in the Daybook cycles summer, winter, and spring.
+
+Terrain is one heightfield. Buildings and trees stream by tile. Cars, crowds, trees, lamps, and grass are instanced, and cars and crowns carry a lighter model for the distance.
+
+### Models
+
+The cars, the kids, and the people in town are made by scripts, so they can be changed and rebuilt. They run in Blender’s Python module:
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install bpy numpy pillow
+.venv/bin/python scripts/blender/cars.py public/assets/cars
+```
+
+`cars.py` builds four modern cars and a 1950s one, each with a body, a wheel, and a far model. `people.py` builds the kids and the townspeople from the CC0 MakeHuman body; its header says how to run it. `scripts/settle-water.py` sets the reservoir to the shoreline in the elevation data, and runs after `resample-dem.py`.

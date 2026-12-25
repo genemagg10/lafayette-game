@@ -7,7 +7,6 @@ import {
   InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
-  MeshBasicMaterial,
   MeshStandardMaterial,
   Object3D,
   PlaneGeometry,
@@ -17,7 +16,7 @@ import {
 import { pointInPoly } from './geom.ts'
 import { assignPhase, crownLift } from './downtown.ts'
 import { hash01 } from './math.ts'
-import { lawnMaterial } from './materials.ts'
+import { glassMaterial, lawnMaterial } from './materials.ts'
 
 export interface HouseBlock {
   poly: number[]
@@ -76,7 +75,7 @@ const DOORS = [0x6b3028, 0x1e3a32, 0x3c2a22, 0xf4f0e6]
 const wallMat = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.86, metalness: 0 })
 const roofMat = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.72, metalness: 0, side: DoubleSide })
 const frameMat = new MeshStandardMaterial({ color: 0x2c3338, roughness: 0.7 })
-const glassMat = new MeshBasicMaterial({ color: 0xd7eef8 })
+const glassMat = glassMaterial(true)
 const doorMat = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 })
 const garageMat = new MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.62 })
 const porchMat = new MeshStandardMaterial({ color: 0xe4dccb, roughness: 0.82 })

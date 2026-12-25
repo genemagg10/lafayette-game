@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { World } from './world.ts'
+import { singleCar, type CarModel } from './cars.ts'
 import { damp, forwardFromHeading } from './math.ts'
 
 export interface VehicleInput {
@@ -50,9 +51,12 @@ abstract class Vehicle {
     this.sync()
   }
 
+  /** Nose up is positive. */
+  pitch = 0
+
   protected sync(): void {
     this.group.position.set(this.x, this.y, this.z)
-    this.group.rotation.y = -this.heading
+    this.group.rotation.set(this.pitch, -this.heading, 0, 'YXZ')
   }
 
   protected blocked(nx: number, nz: number, radius: number, world: World): { x: number; z: number; hit: boolean; wet: boolean } {
@@ -61,7 +65,6 @@ abstract class Vehicle {
     return { x: resolved.x, z: resolved.z, hit: resolved.hit, wet: false }
   }
 
-  setNight(_amount: number): void {}
   abstract update(dt: number, input: VehicleInput, world: World): void
 }
 
@@ -137,7 +140,7 @@ export class Bike extends Vehicle {
     this.agl = this.y - world.height.sample(this.x, this.z)
     const nose = world.surface(this.x + Math.sin(this.heading) * 0.9, this.z - Math.cos(this.heading) * 0.9, this.y)
     const tail = world.surface(this.x - Math.sin(this.heading) * 0.7, this.z + Math.cos(this.heading) * 0.7, this.y)
-    this.frame.rotation.x = damp(this.frame.rotation.x, Math.atan2(tail - nose, 1.6), 8, dt)
+    this.pitch = damp(this.pitch, Math.atan2(nose - tail, 1.6), 8, dt)
     this.frame.position.y = Math.sin(this.spin * 2.2) * Math.min(0.035, Math.abs(this.speed) * 0.003)
     this.frame.rotation.z = damp(this.frame.rotation.z, -input.steer * Math.min(0.38, Math.abs(this.speed) * 0.03), 8, dt)
     this.spin += this.speed * dt / 0.34
@@ -159,93 +162,50 @@ export class Car extends Vehicle {
   private wheels: THREE.Object3D[] = []
   private front: THREE.Object3D[] = []
   private body: THREE.Group
-  private headL: THREE.SpotLight
-  private headR: THREE.SpotLight
+  private paint: THREE.BufferAttribute[] = []
+  private brake = 0
+  private radius = 0.34
 
-  constructor(look: { paint: number; name: string; eraRide: 'car' | 'vintage' } | null = null) {
+  constructor(look: { name: string; eraRide: 'car' | 'vintage' } | null = null) {
     super()
     this.name = look?.name ?? 'car'
     this.eraRide = look?.eraRide ?? 'car'
-    const vintage = this.eraRide === 'vintage'
     this.body = new THREE.Group()
-    const paint = new THREE.MeshStandardMaterial({
-      color: look?.paint ?? 0x3d7a6a,
-      roughness: vintage ? 0.32 : 0.45,
-      metalness: vintage ? 0.45 : 0.15,
-    })
-    const glass = new THREE.MeshStandardMaterial({ color: 0x1c2a33, roughness: 0.15, metalness: 0.4 })
-    const dark = new THREE.MeshStandardMaterial({ color: 0x1a1d20, roughness: 0.7 })
-    const lamp = new THREE.MeshStandardMaterial({ color: 0xfff1c4, emissive: 0xffe2a0, emissiveIntensity: 0.2 })
-    const tail = new THREE.MeshStandardMaterial({ color: 0x8c1d1d, emissive: 0xff2a2a, emissiveIntensity: 0.15 })
-    const shell = new THREE.Mesh(new THREE.BoxGeometry(1.72, vintage ? 0.62 : 0.55, vintage ? 4.35 : 4.15), paint)
-    shell.position.set(0, vintage ? 0.7 : 0.62, 0)
-    shell.castShadow = true
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.55, vintage ? 0.42 : 0.48, vintage ? 1.55 : 1.9), glass)
-    cabin.position.set(0, vintage ? 1.12 : 1.05, vintage ? -0.05 : -0.15)
-    const hood = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.16, 1.2), paint)
-    hood.position.set(0, vintage ? 0.96 : 0.86, -1.35)
-    this.body.add(shell, cabin, hood)
-    if (vintage) {
-      const chrome = new THREE.MeshStandardMaterial({ color: 0xe7eef2, roughness: 0.2, metalness: 0.85 })
-      const bumper = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.12, 0.16), chrome)
-      bumper.position.set(0, 0.48, -2.2)
-      const bumper2 = bumper.clone()
-      bumper2.position.z = 2.2
-      const spear = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.06, 3.6), chrome)
-      spear.position.set(0, 0.95, 0)
-      this.body.add(bumper, bumper2, spear)
-    }
-    const lightGeo = new THREE.BoxGeometry(0.28, 0.14, 0.08)
-    const hl = new THREE.Mesh(lightGeo, lamp)
-    const hr = hl.clone()
-    hl.position.set(-0.55, 0.7, -2.08)
-    hr.position.set(0.55, 0.7, -2.08)
-    const tl = new THREE.Mesh(lightGeo, tail)
-    const tr = tl.clone()
-    tl.position.set(-0.55, 0.72, 2.08)
-    tr.position.set(0.55, 0.72, 2.08)
-    this.body.add(hl, hr, tl, tr)
     this.group.add(this.body)
-
-    const addWheel = (x: number, z: number, front: boolean) => {
-      const steer = new THREE.Group()
-      const spin = new THREE.Group()
-      const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.22, 12), dark)
-      tire.rotation.z = Math.PI / 2
-      spin.add(tire)
-      if (vintage) {
-        const wall = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.3, 0.3, 0.23, 12),
-          new THREE.MeshStandardMaterial({ color: 0xf4efe4, roughness: 0.55 }),
-        )
-        wall.rotation.z = Math.PI / 2
-        spin.add(wall)
-      }
-      steer.add(spin)
-      steer.position.set(x, 0.34, z)
-      this.group.add(steer)
-      this.wheels.push(spin)
-      if (front) this.front.push(steer)
-    }
-    addWheel(-0.78, -1.35, true)
-    addWheel(0.78, -1.35, true)
-    addWheel(-0.78, 1.35, false)
-    addWheel(0.78, 1.35, false)
     this.seat.position.set(-0.38, 0.78, -0.05)
 
-    this.headL = new THREE.SpotLight(0xfff4d2, 0, 36, 0.55, 0.45, 1.1)
-    this.headR = new THREE.SpotLight(0xfff4d2, 0, 36, 0.55, 0.45, 1.1)
-    this.headL.position.set(-0.55, 0.7, -2.1)
-    this.headR.position.set(0.55, 0.7, -2.1)
-    this.headL.target.position.set(-0.4, 0.2, -12)
-    this.headR.target.position.set(0.4, 0.2, -12)
-    this.group.add(this.headL, this.headL.target, this.headR, this.headR.target)
   }
 
-  setNight(amount: number): void {
-    const n = amount * 8
-    this.headL.intensity = n
-    this.headR.intensity = n
+  /** Put the modelled car on once it has loaded. */
+  dress(model: CarModel, paint: number): void {
+    const parts = singleCar(model, paint)
+    this.paint = parts.paint
+    this.body.add(parts.body)
+    this.radius = model.radius
+    for (const z of [model.front, model.rear]) {
+      for (const side of [1, -1]) {
+        const steer = new THREE.Group()
+        const spin = new THREE.Group()
+        const tyre = parts.wheel()
+        if (side < 0) tyre.rotation.y = Math.PI
+        spin.add(tyre)
+        steer.add(spin)
+        steer.position.set(side * model.track, model.radius, z)
+        this.group.add(steer)
+        this.wheels.push(spin)
+        if (z === model.front) this.front.push(steer)
+      }
+    }
+  }
+
+  /** Brake lights, kept in the fourth paint value. */
+  private setBrake(on: number): void {
+    if (Math.abs(on - this.brake) < 0.02) return
+    this.brake = on
+    for (const attr of this.paint) {
+      for (let i = 0; i < attr.count; i++) attr.setW(i, on)
+      attr.needsUpdate = true
+    }
   }
 
   update(dt: number, input: VehicleInput, world: World): void {
@@ -306,14 +266,15 @@ export class Car extends Vehicle {
     this.agl = this.y - world.height.sample(this.x, this.z)
     const nose = world.surface(this.x + fx * 1.5, this.z + fz * 1.5, this.y)
     const tail = world.surface(this.x - fx * 1.5, this.z - fz * 1.5, this.y)
-    this.body.rotation.x = damp(this.body.rotation.x, Math.atan2(tail - nose, 3), 5, dt)
+    this.pitch = damp(this.pitch, Math.atan2(nose - tail, 3), 5, dt)
     this.body.position.y = Math.sin(this.spin) * Math.min(0.04, Math.abs(this.speed) * 0.002)
     const lean = -input.steer * Math.min(0.18, Math.abs(this.speed) * 0.01) - Math.sign(lat || input.steer) * this.slide * 0.14
     this.body.rotation.z = damp(this.body.rotation.z, lean, 6, dt)
     this.steerVis = damp(this.steerVis, input.steer * 0.35, 10, dt)
-    this.spin += this.speed * dt / 0.34
+    this.spin -= (this.speed * dt) / this.radius
+    this.setBrake((input.throttle < 0 && this.speed > 0.5) || input.handbrake ? 1 : 0)
     for (const w of this.wheels) w.rotation.x = this.spin
-    for (const w of this.front) w.rotation.y = this.steerVis
+    for (const w of this.front) w.rotation.y = -this.steerVis
     this.sync()
   }
 }
