@@ -53,8 +53,9 @@ const PACE: Record<Travel, number[]> = {
 }
 /** Going up a one-way street costs this many times as much. */
 const WRONG_WAY: Record<Travel, number> = { car: 14, bike: 3, foot: 1 }
-/** Seconds to leave the car or the bike and walk on. */
+/** Seconds to leave the car or the bike and walk on, and how much worse than that it feels: people would rather drive to the door. */
 const PARK = 25
+const SHY: Record<Travel, number> = { car: 45, bike: 0, foot: 0 }
 /** Seconds a sharp corner takes, and turning round in the street. */
 const CORNER: Record<Travel, number> = { car: 3.5, bike: 1.5, foot: 0 }
 const ROUND: Record<Travel, number> = { car: 24, bike: 8, foot: 2 }
@@ -62,8 +63,10 @@ const ROUND: Record<Travel, number> = { car: 24, bike: 8, foot: 2 }
 const NAMELESS = ['Highway 24', 'the ramp', 'the street', 'the street', 'the street', 'the driveway', 'the trail', 'the path', 'the steps']
 /** How far a loose end of each kind may be from what it should meet. */
 const REACH = [6, 6, 3, 3, 3, 4, 16, 16, 16]
-/** Pace over open ground to the door. */
+/** Pace over open ground to the door. A lawn is nothing much, but beyond that each metre is one to avoid. */
 const GRASS = 3
+const LAWN = 50
+const WILD = 1.2
 /** Metres more than from the closest street that somebody would walk to a door, to be spared going round the block. */
 const ROUND_BACK = 38
 
@@ -143,6 +146,8 @@ export class Router {
       if (!speed) return Infinity
       return ((this.len[i] * share) / speed) * (this.oneWay[i] && edge & 1 ? WRONG_WAY[foot ? 'foot' : by] : 1)
     }
+    const leave = PARK + SHY[by]
+    const wild = ({ off }: Snap) => Math.max(0, off - LAWN) * WILD
     let best = Infinity
     let end: { state: number; before: number; goal: Snap } | null = null
     /** Is this the stretch the end lies on, and past where we join it? */
@@ -151,7 +156,7 @@ export class Router {
       if (!goal) return
       const t = state & 1 ? 1 - goal.t : goal.t
       if (t < joined) return
-      const total = spent + ride(state % n, t - joined, by === 'foot' || state >= n) + goal.off / GRASS
+      const total = spent + ride(state % n, t - joined, by === 'foot' || state >= n) + goal.off / GRASS + wild(goal)
       if (total >= best) return
       best = total
       end = { state, before, goal }
@@ -192,9 +197,9 @@ export class Router {
         // Leave the wheels here and walk.
         const walk = ride(out, 1, true)
         if (!Number.isFinite(walk)) continue
-        arrive(out + n, state, cost[state] + PARK, 0)
-        if (cost[state] + PARK + walk < cost[out + n]) {
-          cost[out + n] = cost[state] + PARK + walk
+        arrive(out + n, state, cost[state] + leave, 0)
+        if (cost[state] + leave + walk < cost[out + n]) {
+          cost[out + n] = cost[state] + leave + walk
           from[out + n] = state
           heap.push(out + n, cost[out + n] + ahead(out + n))
         }
@@ -205,7 +210,8 @@ export class Router {
     const path = [state]
     for (let back = before; back >= 0; back = from[back]) path.push(back)
     path.reverse()
-    return this.tell(path.map((id) => ({ edge: id % n, foot: by === 'foot' || id >= n })), start, goal, bx, bz, by, best)
+    const seconds = best - wild(goal) - (state >= n ? SHY[by] : 0)
+    return this.tell(path.map((id) => ({ edge: id % n, foot: by === 'foot' || id >= n })), start, goal, bx, bz, by, seconds)
   }
 
   /** Put a path into points, words and seconds. */
