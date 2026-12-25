@@ -600,7 +600,8 @@ export function paintMaterial(): MeshStandardNodeMaterial {
 /** Driveways, walks and steps. */
 export function concreteMaterial(): MeshStandardNodeMaterial {
   const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.93, metalness: 0 })
-  const flat = vec2(positionWorld.x, positionWorld.z)
+  // Laid flat on top, and along the wall on the sides of a step.
+  const flat = mix(wallMetres(), vec2(positionWorld.x, positionWorld.z), step(0.5, normalWorldGeometry.y))
   material.colorNode = vec3(0.5, 0.48, 0.44).mul(grain('concrete', flat.mul(0.3), 0.6)).mul(noiseAt(flat.mul(0.13)).g.mul(0.35).add(0.8)) as never
   return material
 }

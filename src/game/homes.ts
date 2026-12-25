@@ -1,8 +1,8 @@
 import { BufferGeometry, BoxGeometry, Color, Float32BufferAttribute, Group, Matrix4, PlaneGeometry, type Material } from 'three'
-import { chaparralClump } from './downtown.ts'
+import { clusterCanopy } from './downtown.ts'
 import { F_BUILDING, type Heightfield } from './height.ts'
 import { Instances } from './instances.ts'
-import { concreteMaterial, fenceMaterial, foliageMaterial, glassMaterial, paintMaterial, shingleMaterial, sidingMaterial, stuccoMaterial } from './materials.ts'
+import { concreteMaterial, fenceMaterial, glassMaterial, paintMaterial, shingleMaterial, sidingMaterial, solidCanopyMaterial, stuccoMaterial } from './materials.ts'
 import { hash01 } from './math.ts'
 import type { Work } from './slices.ts'
 
@@ -88,19 +88,27 @@ const DISTRICT = 1100
 const YARD = 128
 
 const STUCCO = [0xe9e2d3, 0xd9cfbd, 0xcabfa9, 0xefebe1, 0xb9b09f, 0xd8c8a8, 0xa89c88]
-const SIDING = [0xf0ece2, 0xcfcabc, 0x9c9a8a, 0x7f7c6c, 0xa9a68c, 0xb8a78c, 0x74604c, 0x6a6a66, 0xe0d6c0, 0x8c5a44]
-const SHINGLE = [0x6a5f52, 0x57504a, 0x786a58, 0x4c4845, 0x84745f, 0x6b6259, 0x74593f]
+const SIDING = [0xf0ece2, 0xcfcabc, 0x9c9a8a, 0x8a8574, 0xa9a68c, 0xb8a78c, 0x826c55, 0x857b6c, 0xe0d6c0, 0x8c5a44]
+const SHINGLE = [0x75695b, 0x645c54, 0x83745f, 0x5a5550, 0x8f7e68, 0x766c61, 0x7e6348]
 const FENCE = [0x8d7458, 0x9c866a, 0x7d6a55, 0xa08f7a]
 const CLAY = [0xa3593c, 0x95503a, 0xb06a48]
 const DOORS = [0x5c2f27, 0x24443f, 0x3b2b22, 0x2b3a52, 0x8a3b2c, 0x1f2224, 0xb98a3c]
-const HEDGE = [0xa8b088, 0x8d9a70, 0xc0bd8c, 0x7f8f68]
+const HEDGE = [0xffffff, 0xd2dcc0, 0xf0e2a8, 0xbccaa8]
 
 const pick = <T>(list: T[], n: number): T => list[Math.min(list.length - 1, Math.floor(n * list.length))]
 
 /** Sits on y = 0 and spans one metre each way. */
 const box = new BoxGeometry(1, 1, 1).translate(0, 0.5, 0)
 const pane = new PlaneGeometry(1, 1).translate(0, 0.5, 0)
-const clump = chaparralClump()
+/** The light crown of a street tree, brought down to the ground. */
+const shrub = (() => {
+  const geo = clusterCanopy(1)
+  const { full, far } = geo.userData.crown as { full: number; far: number }
+  geo.setIndex([...geo.index!.array].slice(full, full + far))
+  geo.setDrawRange(0, far)
+  delete geo.userData.crown
+  return geo.translate(0, -0.2, 0)
+})()
 
 function solid(points: number[][]): BufferGeometry {
   const geo = new BufferGeometry()
@@ -216,7 +224,7 @@ export class Homes {
   private readonly paintMat = paintMaterial()
   private readonly slabMat = concreteMaterial()
   private readonly fenceMat = fenceMaterial()
-  private readonly hedgeMat = foliageMaterial(0xffffff, 0.92, 0.08)
+  private readonly hedgeMat = solidCanopyMaterial()
 
   constructor(
     rows: HomeRow[],
@@ -227,7 +235,6 @@ export class Homes {
     this.height = height
     this.nearestRoad = nearestRoad
     this.finished = finished
-    this.hedgeMat.vertexColors = true
     this.homes = rows.map((row) => this.plan(row))
     for (const home of this.homes) {
       const key = this.cell(home.x, home.z)
@@ -617,8 +624,22 @@ export class Homes {
         bz = az + ((road.z - az) / dist) * len
       } else if (home.shed || dist < 9) return null
     } else if (home.shed) return null
+    let len = Math.hypot(bx - ax, bz - az)
+    const [dx, dz] = [(bx - ax) / len, (bz - az) / len]
+    // Stop short of any street the corners would poke into, such as one that bends away.
+    for (let d = 1.5; d < len; d += 0.5) {
+      const poke = [-w / 2, 0, w / 2].some((side) => {
+        const [px, pz] = [ax + dx * d - dz * side, az + dz * d + dx * side]
+        const near = this.nearestRoad(px, pz, 12)
+        return near !== null && Math.hypot(near.x - px, near.z - pz) < near.w / 2
+      })
+      if (!poke) continue
+      len = d - 0.4
+      bx = ax + dx * len
+      bz = az + dz * len
+      break
+    }
     // Nobody drives through the neighbour's kitchen.
-    const len = Math.hypot(bx - ax, bz - az)
     for (let d = 2.5; d < len; d += 2) if (this.touches(ax + ((bx - ax) * d) / len, az + ((bz - az) * d) / len, 1)) return null
     return { ax, az, bx, bz, w }
   }
@@ -693,10 +714,10 @@ export class Homes {
       }
       yield
     }
-    paint.into(group, box, this.paintMat, true)
+    paint.into(group, box, this.paintMat, false)
     slab.into(group, box, this.slabMat, false)
     boards.into(group, box, this.fenceMat, true)
-    hedge.into(group, clump, this.hedgeMat, false)
+    hedge.into(group, shrub, this.hedgeMat, false)
     this.yards.set(key, { group })
     this.finished.push(group)
   }
@@ -842,7 +863,7 @@ export class Homes {
         const [x, z] = this.spot(home, face, u, 0.85)
         const size = 0.36 + n * 0.32
         frame.at(x, this.height.sample(x, z) - 0.05, z, n * 40)
-        hedge.add(frame.put(0, 0, 0, size, size * (1.5 + n), size), pick(HEDGE, hash01(home.seed + Math.round(u * 7))))
+        hedge.add(frame.put(0, 0, 0, size * 1.25, size * (0.9 + n * 0.7), size * 1.25), pick(HEDGE, hash01(home.seed + Math.round(u * 7))))
       }
     }
   }

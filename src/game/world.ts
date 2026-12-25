@@ -1994,8 +1994,11 @@ export class World {
       } else {
         const outer = sidewalk ? drawWidth + 3.4 : drawWidth + 0.85
         this.carveCorridor(pts, outer, sidewalk ? 0.04 : 0.065)
-        if (sidewalk) this.groundRibbon(walk, pts, drawWidth + 3.4, walkColor, 0.04)
-        this.groundRibbon(casing, pts, drawWidth + 0.85, curb, 0.065)
+        // Strips along each side. One wide ribbon under the road rises through the asphalt wherever the ground dips.
+        for (const side of [-1, 1]) {
+          if (sidewalk) this.offsetRibbon(walk, pts, 1.9, walkColor, 0.04, side * (drawWidth / 2 + 0.75))
+          this.offsetRibbon(casing, pts, 0.6, curb, 0.065, side * (drawWidth / 2 + 0.125))
+        }
         this.groundRibbon(asphalt, pts, drawWidth, asphaltColor, 0.1)
         if (cls !== 'service' && drawWidth >= 3.2) {
           for (const run of this.betweenJunctions(pts, name, 1.4)) this.lanePaint(paint, run, drawWidth, laneCount, oneway, white, yellow)
