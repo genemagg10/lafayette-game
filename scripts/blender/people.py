@@ -621,7 +621,8 @@ def backpack(folder, human, known, colour=0x5b3a6b, trim=0xd9a93a):
     ]
     # The straps lie on the jacket, not on its sleeves.
     _, pos, tri, weights = skin
-    sleeve = weights[:, [i for i, k in enumerate(KEEP) if k.startswith(('upperarm', 'lowerarm', 'hand'))]].sum(1)
+    arms = [i for i, k in enumerate(KEEP) if k.startswith(('upperarm', 'lowerarm', 'hand'))]
+    sleeve = weights[:, arms].sum(1)
     trunk = BVHTree.FromPolygons(pos.tolist(), tri[sleeve[tri].max(1) < 0.45].tolist())
     wide, floor = 0.036 * size, centre[1] - half[1] * 0.75
     for s in (-1, 1):
@@ -660,7 +661,11 @@ def backpack(folder, human, known, colour=0x5b3a6b, trim=0xd9a93a):
         for _ in range(4):
             path[1:-1] = (path[:-2] + path[1:-1] * 2 + path[2:]) / 4
             ups[1:-1] = unit(ups[:-2] + ups[1:-1] * 2 + ups[2:])
-        out.append(borrow(tube(path, wide, 0.009, ups, canvas, closed=False), skin))
+        strap = borrow(tube(path, wide, 0.009, ups, canvas, closed=False), skin)
+        # An arm that lifts must not take the strap with it.
+        strap.weights[:, arms] = 0
+        strap.weights[:] /= strap.weights.sum(1, keepdims=True)
+        out.append(strap)
     return out
 
 
@@ -749,6 +754,13 @@ def dress(folder, spec, human):
     hidden |= (trunk > 0.5) & (pos[:, 1] < heads['spine_03'][1] + 0.13 * size)
     if cuff is None:
         hidden |= pos[:, 1] < hip - 0.2 * size
+    # Nor the arm well inside its sleeve, where it comes through the folds when the arm lifts.
+    for side in 'lr':
+        top, low = heads[f'upperarm_{side}'], heads[f'lowerarm_{side}']
+        limb = [KEEP.index(f'{k}_{side}') for k in ('upperarm', 'lowerarm', 'hand')]
+        along = lambda p: (p - top) @ (low - top) / ((low - top) @ (low - top))
+        hem = max((along(p.pos)[p.weights[:, limb].sum(1) > 0.5].max(initial=0) for p in pieces if p.look.slot in (SHIRT, FIXED) and p.look.share == 0.24), default=0)
+        hidden |= (weights[:, limb].sum(1) > 0.4) & (along(pos) < hem - 0.25)
     # The linings of the mouth and the eye sockets are never seen.
     low_uv, high_uv = body[4][body[3]].min(1), body[4][body[3]].max(1)
     lining = np.zeros(len(low_uv), bool)
