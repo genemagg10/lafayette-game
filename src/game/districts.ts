@@ -1,128 +1,18 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { MeshBuilder } from './geom.ts'
 import type { Heightfield } from './height.ts'
 import { F_WATER } from './height.ts'
 import { makeSignTexture } from './materials.ts'
 import type { WaterFile } from './types.ts'
 
 /**
- * Facade colours and street-tree species are not in the spec.
- * Assumptions, used only where the spec is silent:
- * - Visitor Center: cedar walls, pale roof.
- * - Stanley's streets are ordinary house lots, not one campus slab.
- * - Springhill: warm-gray stucco; the largest wing is the brick multipurpose room kept from 1955.
- * - Acalanes rows: off-white stucco, dark window band, shallow roof.
+ * Small things out in the districts. Assumptions, used only where the spec is silent:
  * - Helen Webber column colours are a stand-in for the 1970s enamel.
  * - The second play area sits just east of the mapped playground.
  * - The fish-cleaning roof sits beside the larger east pier.
  */
 
-const WARM_GRAY = 0xd5cfc3
-const BRICK = 0x8c4e3b
-const CEDAR = 0x8d5e3c
-const OFFWHITE = 0xddd4c4
-const ROOF = 0xb7b2a8
 const WOOD = 0x8a6844
-
-export interface Footprint {
-  w: number
-  d: number
-  minX: number
-  maxX: number
-  minZ: number
-  maxZ: number
-}
-
-export function footprintSize(poly: number[]): Footprint {
-  let minX = Infinity
-  let maxX = -Infinity
-  let minZ = Infinity
-  let maxZ = -Infinity
-  for (let i = 0; i < poly.length; i += 2) {
-    minX = Math.min(minX, poly[i])
-    maxX = Math.max(maxX, poly[i])
-    minZ = Math.min(minZ, poly[i + 1])
-    maxZ = Math.max(maxZ, poly[i + 1])
-  }
-  return { w: maxX - minX, d: maxZ - minZ, minX, maxX, minZ, maxZ }
-}
-
-export interface SchoolDress {
-  height: number
-  wall: number
-  roof: number
-  rows: boolean
-}
-
-/** Campus overrides. Null leaves the ordinary tile building alone. */
-export function schoolDress(name: string, sx: number, sz: number, box: Footprint, height: number): SchoolDress | null {
-  if (/visitor center/i.test(name)) return { height, wall: CEDAR, roof: 0xd9d3c6, rows: false }
-  const thin = Math.min(box.w, box.d)
-  const thick = Math.max(box.w, box.d)
-  if (sx > 2140 && sx < 2340 && sz < -1980 && sz > -2220) {
-    const hall = thick > 26
-    return { height: hall ? 6.4 : 4.5, wall: hall ? BRICK : WARM_GRAY, roof: hall ? 0x6e6258 : ROOF, rows: false }
-  }
-  if (sx > 2280 && sx < 2520 && sz < -1650 && sz > -1960) {
-    if (/cafeteria|drama|gym/i.test(name)) return { height: Math.min(height, 8), wall: OFFWHITE, roof: ROOF, rows: false }
-    if (box.w * box.d > 3600) return { height: 7.4, wall: 0xe7e0d4, roof: ROOF, rows: false }
-    if (thin > 26 && thick > 45) return { height: 4.2, wall: OFFWHITE, roof: ROOF, rows: true }
-    return { height: 4.3, wall: OFFWHITE, roof: ROOF, rows: false }
-  }
-  return null
-}
-
-const rowWall = new THREE.Color(OFFWHITE)
-const rowRoof = new THREE.Color(ROOF)
-const rowGlass = new THREE.Color(0x243038)
-
-/** A box with the same winding as the roof penthouses, so the outside face is the one the camera sees. */
-function addBox(builder: MeshBuilder, x: number, y: number, z: number, w: number, h: number, d: number, color: THREE.Color): void {
-  const x0 = x - w / 2
-  const x1 = x + w / 2
-  const y0 = y
-  const y1 = y + h
-  const z0 = z - d / 2
-  const z1 = z + d / 2
-  builder.tri(x0, y1, z0, x1, y1, z0, x0, y1, z1, color)
-  builder.tri(x1, y1, z0, x1, y1, z1, x0, y1, z1, color)
-  builder.tri(x0, y0, z0, x1, y0, z0, x0, y1, z0, color)
-  builder.tri(x1, y0, z0, x1, y1, z0, x0, y1, z0, color)
-  builder.tri(x0, y0, z1, x0, y1, z1, x1, y0, z1, color)
-  builder.tri(x1, y0, z1, x0, y1, z1, x1, y1, z1, color)
-  builder.tri(x0, y0, z0, x0, y1, z0, x0, y0, z1, color)
-  builder.tri(x0, y1, z0, x0, y1, z1, x0, y0, z1, color)
-  builder.tri(x1, y0, z0, x1, y0, z1, x1, y1, z0, color)
-  builder.tri(x1, y0, z1, x1, y1, z1, x1, y1, z0, color)
-}
-
-/** Parallel single-story bars inside a fat footprint, the 1939 classroom plan. */
-export function addClassroomRows(walls: MeshBuilder, roofs: MeshBuilder, poly: number[], sample: (x: number, z: number) => number): void {
-  const box = footprintSize(poly)
-  const alongX = box.w >= box.d
-  const long = (alongX ? box.w : box.d) - 3
-  const short = alongX ? box.d : box.w
-  const rows = 3
-  const bar = 4.6
-  const inset = 1.6
-  const usable = Math.max(bar * rows, short - inset * 2)
-  const cx = (box.minX + box.maxX) / 2
-  const cz = (box.minZ + box.maxZ) / 2
-  const y = sample(cx, cz)
-  for (let i = 0; i < rows; i++) {
-    const t = (i + 0.5) / rows
-    const ox = alongX ? 0 : box.minX + inset + t * usable - cx
-    const oz = alongX ? box.minZ + inset + t * usable - cz : 0
-    const px = cx + ox
-    const pz = cz + oz
-    const bw = alongX ? long : bar
-    const bd = alongX ? bar : long
-    addBox(walls, px, y, pz, bw, 4.2, bd, rowWall)
-    addBox(roofs, px, y + 4.2, pz, bw + 0.6, 0.28, bd + 0.8, rowRoof)
-    addBox(walls, px, y + 1.7, pz, alongX ? long - 2 : bar + 0.16, 1.05, alongX ? bar + 0.16 : long - 2, rowGlass)
-  }
-}
 
 /**
  * Fold the plain solid props of a group into one mesh per finish. There are about eighty
@@ -338,7 +228,6 @@ export function dressDistricts(root: THREE.Object3D, height: Heightfield, water:
   shelter(group, height, nudgeLand(height, -1087.6, 548.8))
   sign('Boat rental', -1568, 470, height, group)
 
-  beacons(group, height)
   gemProps(group, height)
   root.add(mergeStill(group))
 }
@@ -381,23 +270,6 @@ function nudgeLand(height: Heightfield, x: number, z: number): { x: number; z: n
     }
   }
   return { x, z }
-}
-
-function beacons(group: THREE.Group, height: Heightfield): void {
-  const pole = lit(0x22262b, 0.6)
-  const lamp = lit(0xe6c15a, 0.4)
-  for (const [x, z] of [[1124, 130], [1140, 118]] as const) {
-    const y = height.sample(x, z)
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 3.2, 5), pole)
-    post.position.set(x, y + 1.6, z)
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), lamp)
-    head.position.set(x, y + 3.3, z)
-    group.add(post, head)
-  }
-  sign('Stanley', 960, 70, height, group)
-  sign('Springhill', 2168, -2072, height, group)
-  sign('Acalanes', 2290, -1760, height, group)
-  sign('Lafayette', 48, -560, height, group)
 }
 
 function gemProps(group: THREE.Group, height: Heightfield): void {
