@@ -204,7 +204,8 @@ const STEEL = 0.3
 export class Wires {
   readonly root = new THREE.Group()
   readonly poles: Pole[] = []
-  private readonly towers: Pole[] = []
+  /** Steel ones, of the high-voltage line. */
+  readonly towers: Pole[] = []
   private readonly file: WiresFile
   private readonly cells = new Map<string, Pole[]>()
   private readonly at = new THREE.Vector2(Infinity, Infinity)

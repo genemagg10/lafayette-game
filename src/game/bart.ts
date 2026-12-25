@@ -26,7 +26,7 @@ const CARS = 8
 /** Metres a second between stations, and how hard a train brakes and pulls away. */
 const CRUISE = 31
 const BRAKE = 1.15
-const DWELL = 24
+export const DWELL = 24
 /** Seconds between trains going the same way. */
 const HEADWAY = 170
 /** How long the first trains have been under way as the game begins. */
@@ -440,10 +440,13 @@ function carGeometry(cab: boolean): THREE.BufferGeometry {
   return mergeGeometries(parts.map((part) => (part.index ? part.toNonIndexed() : part)))
 }
 
-/** What the sound of a train depends on. */
+/** What the sound of a train depends on: how fast it goes, and where the nearest car of it is. */
 export interface TrainNoise {
   distance: number
   speed: number
+  x: number
+  y: number
+  z: number
 }
 
 export class Bart {
@@ -542,7 +545,7 @@ export class Bart {
           if (k === 0 || k === CARS - 1) this.cabs.setMatrixAt(cabs++, frame.matrix)
           else this.cars.setMatrixAt(cars++, frame.matrix)
           const d = frame.position.distanceTo(ear)
-          if (!this.noise || d < this.noise.distance) this.noise = { distance: d, speed }
+          if (!this.noise || d < this.noise.distance) this.noise = { distance: d, speed, x: frame.position.x, y: frame.position.y, z: frame.position.z }
         }
       }
     })

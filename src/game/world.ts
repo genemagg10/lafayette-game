@@ -150,7 +150,7 @@ export class World {
   freeway: Freeway | null = null
   bart: Bart | null = null
   /** Poles and wires, and what else stands by the road. Null until their file is in. */
-  private wires: Wires | null = null
+  wires: Wires | null = null
   private fixtures: Fixtures | null = null
   private readonly poles: { x: number; z: number; r: number }[] = []
   private readonly drivePolys: number[][] = []
@@ -576,6 +576,11 @@ export class World {
     if (Math.abs(this.deckAt(x, z) - y) < 2.2) return true
     const road = this.highway(x, z)
     return road !== null && Math.abs(road - y) < 2.2
+  }
+
+  /** On the planks of a pier or a dock. */
+  onBoards(x: number, z: number, y: number): boolean {
+    return this.decks.some((deck) => deck.boards && Math.abs(deckTop(deck, x, z) - y) < 0.6)
   }
 
   /** Whether Highway 24 has been built yet, and is where you are. */

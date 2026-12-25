@@ -585,6 +585,29 @@ export class Forest {
     })
   }
 
+  /** Some tree between `near` and `far` from a point, taller than a person. */
+  perch(x: number, z: number, near: number, far: number): { x: number; y: number; z: number; tall: number } | null {
+    const { trees } = this
+    let found = -1
+    let seen = 0
+    this.around(x, z, far, (i) => {
+      const d = Math.hypot(trees.x[i] - x, trees.z[i] - z)
+      if (d < near || d > far || trees.size[i * 4 + 1] < 20) return
+      if (Math.random() * ++seen < 1) found = i
+    })
+    return found < 0 ? null : { x: trees.x[found], y: trees.y[found], z: trees.z[found], tall: trees.size[found * 4 + 1] * 0.2 }
+  }
+
+  /** How many trees stand within `reach` of a point. */
+  count(x: number, z: number, reach: number): number {
+    const { trees } = this
+    let n = 0
+    this.around(x, z, reach, (i) => {
+      if (Math.hypot(trees.x[i] - x, trees.z[i] - z) < reach) n++
+    })
+    return n
+  }
+
   /** Trunks whose bark comes within `reach` of a point. */
   trunks(x: number, z: number, reach: number): Trunk[] {
     const out: Trunk[] = []

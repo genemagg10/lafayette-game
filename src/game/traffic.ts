@@ -580,6 +580,16 @@ export class Traffic {
     if (this.flow) yield* this.flow.near(x, z, reach)
   }
 
+  /** The same, for the ear. */
+  rolling(x: number, z: number, reach: number): Iterable<CarState & { v: number }> {
+    return this.moving(x, z, reach)
+  }
+
+  /** The nearest point of the freeway and how busy it is, while there is one. */
+  get beside(): Flow['beside'] {
+    return this.flow?.beside ?? null
+  }
+
   /** Every car nobody is driving, within about `reach` of a spot. */
   private *standing(x: number, z: number, reach: number): Iterable<CarState> {
     for (const car of this.world.parked(x, z, reach)) if (!this.empty.length || !this.empty.some((at) => Math.abs(at.x - car.x) < 0.6 && Math.abs(at.z - car.z) < 0.6)) yield car

@@ -110,6 +110,11 @@ export class Walker {
     this.useRig(id)
   }
 
+  /** How many times a foot has come down. */
+  get steps(): number {
+    return Math.floor(this.phase / Math.PI + 0.5)
+  }
+
   swap(id: KidId): void {
     if (this.kid.id === id) return
     this.useRig(id)
