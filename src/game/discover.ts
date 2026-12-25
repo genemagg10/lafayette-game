@@ -1,4 +1,4 @@
-import * as THREE from 'three'
+import { CROSSES_YEAR } from './crosses.ts'
 import { inDowntown } from './downtown.ts'
 import type { ThenNow } from './eras.ts'
 import {
@@ -60,12 +60,11 @@ export class Discover {
   private readonly placeFound = new Set<string>()
   private readonly viewFound = new Set<string>()
   private readonly stories = new Map<string, StoryPoi>()
-  private readonly propGroups = new Map<string, THREE.Group>()
   private readonly historyNotes = new Map<string, ThenNow>()
   private year = 2026
   private readonly ground: { sample: (x: number, z: number) => number; flag: (x: number, z: number) => number; inBounds: (x: number, z: number, margin?: number) => boolean }
 
-  constructor(scene: THREE.Scene, world: World, meta: Meta) {
+  constructor(world: World, meta: Meta) {
     const place = (id: string) => meta.places.find((p) => p.id === id)
     /** The top of the dam, beside the parking lot, where most people first see the water. */
     const dam = { x: -1190, z: 416 }
@@ -92,11 +91,12 @@ export class Discover {
       },
       {
         id: 'cross',
-        name: 'The hillside cross',
-        line: 'You can pick it out from the boulevard on a clear evening.',
+        name: 'The Crosses of Lafayette',
+        line: 'White crosses above Deer Hill Road, for the Americans killed in Iraq and Afghanistan. You see them from the train.',
         x: cross.x,
         z: cross.z,
         radius: 42,
+        startYear: CROSSES_YEAR,
       },
       {
         id: 'bart',
@@ -129,6 +129,24 @@ export class Discover {
         x: 584,
         z: -428,
         radius: 34,
+      },
+      {
+        id: 'hotel',
+        name: 'Lafayette Park Hotel',
+        line: 'The green-gray roof full of dormers at the east end of the boulevard. If you can see it, you are almost at Pleasant Hill Road.',
+        x: 2121,
+        z: -944,
+        radius: 60,
+        startYear: 1986,
+      },
+      {
+        id: 'gazebo',
+        name: 'Memorial Gazebo',
+        line: 'Where Golden Gate Way leaves the boulevard. It was dedicated in 1987.',
+        x: 1181.5,
+        z: -543,
+        radius: 34,
+        startYear: 1987,
       },
     ]
     this.views = [
@@ -165,7 +183,6 @@ export class Discover {
     this.ground = world.height
     this.addHiddenGems(meta.origin)
     this.load()
-    this.props(scene, world)
   }
 
   /**
@@ -198,8 +215,6 @@ export class Discover {
           spot.x = x
           spot.z = z
         }
-        const group = this.propGroups.get(id)
-        if (group) group.position.set(x, this.ground.sample(x, z), z)
       }
     }
     for (const spot of spots) {
@@ -378,25 +393,6 @@ export class Discover {
       localStorage.setItem(VIEWS_KEY, JSON.stringify([...this.viewFound]))
     } catch {
       /* ignore */
-    }
-  }
-
-  private props(scene: THREE.Scene, world: World): void {
-    const y = (x: number, z: number) => world.height.sample(x, z)
-    const stone = new THREE.MeshStandardMaterial({ color: 0xf4efe6, roughness: 0.72 })
-    const cross = this.places.find((p) => p.id === 'cross')
-    if (cross) {
-      const g = new THREE.Group()
-      const upright = new THREE.Mesh(new THREE.BoxGeometry(0.55, 8.2, 0.4), stone)
-      upright.position.y = 4.2
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.5, 0.4), stone)
-      arm.position.y = 6.1
-      upright.castShadow = true
-      arm.castShadow = true
-      g.add(upright, arm)
-      g.position.set(cross.x, y(cross.x, cross.z), cross.z)
-      this.propGroups.set('cross', g)
-      scene.add(g)
     }
   }
 
@@ -590,7 +586,7 @@ export class Discover {
 }
 
 /** The clock’s arrival card reaches a little past these, so downtown still gets a then-and-now. */
-const LANDMARK_IDS = new Set(['reservoir', 'bart', 'cross', 'theater', 'library', 'plaza'])
+const LANDMARK_IDS = new Set(['reservoir', 'bart', 'cross', 'theater', 'library', 'plaza', 'hotel', 'gazebo'])
 
 /** Invented meshes. The sentence is the only [Placeholder] on an otherwise sourced card. */
 /** How close you come before a researched place speaks up. Downtown they stand shoulder to shoulder. */

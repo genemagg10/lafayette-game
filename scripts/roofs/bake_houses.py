@@ -8,6 +8,7 @@ import colorsys
 import json
 import math
 from collections import Counter, defaultdict
+from pathlib import Path
 
 import numpy as np
 from shapely.geometry import LineString, Polygon
@@ -21,9 +22,25 @@ meta = json.loads((DATA / 'meta.json').read_text())
 GR = meta['terrain']
 STREET = {'residential', 'living_street', 'unclassified', 'tertiary', 'secondary'}
 SOLID = STREET | {'primary', 'trunk', 'motorway', 'motorway_link', 'primary_link', 'secondary_link', 'tertiary_link'}
-HALL = 900
 downtown = lambda x, z: 20 < x < 1040 and -720 < z < -220
-campus = lambda x, z: (2140 < x < 2340 and -2220 < z < -1980) or (2280 < x < 2520 and -1960 < z < -1650)
+# Everything outside downtown that is not a house: halls.txt has their middles, or the ends and width of a long one.
+HALLS = [
+    [float(v) for v in line.split('|')[0].split()]
+    for line in (Path(__file__).parent / 'halls.txt').read_text().splitlines()
+    if line and line[0] != '#'
+]
+
+
+def hall(P, at):
+    """True for the building a line of halls.txt names, and for any that a long one covers."""
+    for x, z, *rest in HALLS:
+        if not rest and math.hypot(at[0] - x, at[1] - z) < 0.3:
+            return True
+        if len(rest) > 2 and LineString([(x, z), rest[:2]]).buffer(rest[2] / 2, cap_style='flat').intersection(P).area > 0.4 * P.area:
+            return True
+    return False
+
+
 landmark = lambda x, z: any(math.hypot(x - a, z - b) < 10 for a, b in [(624, 20), (-92.4, -376.3)])
 # Neighborhoods: box in game metres, median year its houses were built (homes.com local guides, 2026).
 ERAS = [
@@ -84,7 +101,7 @@ def ridge(W):
                 r[6] += d / 2
 
 
-def style(f, W, area, kind, x, z, rgb, seed):
+def style(f, W, area, x, z, rgb, seed):
     n = lambda k: (math.sin(seed * 12.9898 + k * 78.233) * 43758.5453) % 1
     main = max(W, key=lambda w: w[2] * w[3])
     p = main[5] * 12 if main[4] else 0
@@ -94,8 +111,6 @@ def style(f, W, area, kind, x, z, rgb, seed):
     H, S, V = colorsys.rgb_to_hsv(*(c / 255 for c in rgb)) if rgb else (0, 0, 0.5)
     clay = S > 0.2 and (H < 0.09 or H > 0.95) and 0.4 < V < 0.95
     rgb and min(rgb) > 178
-    if kind == 1:
-        return 7, clay, two
     if area < 48:
         return 0, clay, two
     if clay:
@@ -131,12 +146,13 @@ for k, b in enumerate(B):
         continue
     f = F.get(k, {})
     c = P.centroid
-    if b['name'] and 'visitor center' in b['name'].lower():
+    if hall(P, (round(f.get('cx', c.x), 1), round(f.get('cz', c.y), 1))):
+        drop['in halls.txt'] += 1
         continue
     if downtown(c.x, c.y) and sum(shops.geometries[i].intersection(P).area for i in shops.query(P)) > P.area * 0.15:
         drop['a shop'] += 1
         continue
-    if campus(c.x, c.y) or landmark(c.x, c.y) or math.hypot(c.x - bart['x'], c.y - bart['z']) < 90:
+    if landmark(c.x, c.y) or math.hypot(c.x - bart['x'], c.y - bart['z']) < 90:
         drop['built elsewhere'] += 1
         continue
     if not (x0 < c.x < x1 and z0 < c.y < z1):
@@ -178,8 +194,6 @@ for k, b in enumerate(B):
         drop['on a road'] += 1
         continue
     area = U.area
-    civic = b['cls'] in ('school', 'library', 'kindergarten', 'retail', 'commercial', 'church')
-    kind = 1 if b['name'] or civic or area > HALL else 0
     # Local +z is the front. Of the four ways round, take the one that looks at the street most squarely.
     m = U.centroid
     near = lines[streets.nearest(m)]
@@ -209,7 +223,7 @@ for k, b in enumerate(B):
     for w in out:
         w[6] = max(2.05, w[6] + lift)
     seed = int(round(cx * 10) * 31 + round(cz * 10))
-    s_, clay, two = style(f, out, area, kind, cx, cz, f.get('rgb'), seed)
+    s_, clay, two = style(f, out, area, cx, cz, f.get('rgb'), seed)
     st[s_] += 1
     byera[era(cx, cz)[0]][s_] += 1
     r = f.get('rgb') or [0, 0, 0]

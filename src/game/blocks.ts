@@ -29,6 +29,10 @@ export interface Look {
   faces?: [number, number][]
   /** Nothing above the shops but wall and sign. */
   blind?: boolean
+  /** Roll-up doors of this colour in place of shop windows. */
+  garage?: number
+  /** Windows in one long band to a floor, as on offices and classrooms. */
+  ribbon?: boolean
   /** A front built by hand in landmarks.ts, which is left bare here. */
   bare?: [number, number]
 }

@@ -13,7 +13,7 @@ Landmark histories and credits: data/LAFAYETTE_RESEARCH.md, compiled from the so
 Downtown buildings in this slice: OpenStreetMap (ODbL).
 Houses outside downtown (homes.json): Overture Maps Foundation, overturemaps.org, release 2026-12-16.0, ODbL.
 It combines © OpenStreetMap contributors and Microsoft Global ML Building Footprints (ODbL).
-Building heights and roof shapes (homes.json, shops.json): USGS 3DEP lidar point cloud CA_NoCAL_Wildfires_B5b_2018, public domain.
+Building heights and roof shapes (homes.json, shops.json, halls.json): USGS 3DEP lidar point cloud CA_NoCAL_Wildfires_B5b_2018, public domain.
 https://registry.opendata.aws/usgs-lidar/
 Roof colors: USDA NAIP aerial photography printed on the 2018 and 2021 USGS US Topo maps, public domain.
 Trees: public/assets/forest/ATTRIBUTION.txt.

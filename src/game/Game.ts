@@ -2,7 +2,9 @@ import { lettering } from './pieces.ts'
 import * as THREE from 'three'
 import { F_BUILDING, F_WATER, Heightfield } from './height.ts'
 import type { HomeRow } from './homes.ts'
+import type { HallRow } from './halls.ts'
 import type { ShopRow } from './shops.ts'
+import { whereabouts } from './whereabouts.ts'
 import { unpack } from './unpack.ts'
 import { World } from './world.ts'
 import { Walker, type FlightInput } from './actor.ts'
@@ -302,13 +304,14 @@ export class Game {
         console.warn(err)
         return null
       })
-      const [meta, rows, water, tileset, homes, shops, stories, storefronts, ground, splats, posts, eraLines, history] = await Promise.all([
+      const [meta, rows, water, tileset, homes, shops, halls, stories, storefronts, ground, splats, posts, eraLines, history] = await Promise.all([
         this.getJSON<Meta>(`${base}data/meta.json`),
         this.getJSON<RoadRow[]>(`${base}data/roads.json`),
         this.getJSON<WaterFile>(`${base}data/water.json`),
         this.getJSON<TileSet>(`${base}data/tileset.json`),
         this.getJSON<HomeRow[]>(`${base}data/homes.json`),
         this.getJSON<ShopRow[]>(`${base}data/shops.json`),
+        this.getJSON<HallRow[]>(`${base}data/halls.json`),
         loadStories(base),
         loadStorefronts(base),
         fetch(`${base}assets/land/height.lft`).then(unpack),
@@ -323,7 +326,7 @@ export class Game {
       this.meta = meta
       const height = new Heightfield(ground)
       const roads = layRoads(rows, height)
-      this.world = new World(this.scene, meta, height, roads, tileset, homes, shops, posts, textures, base)
+      this.world = new World(this.scene, meta, height, roads, tileset, homes, shops, halls, posts, textures, base)
       this.world.setQuality(this.quality)
       this.world.setStorefronts(storefronts)
       this.world.fetchAround(START.x, START.z, NEIGHBOURS)
@@ -389,7 +392,7 @@ export class Game {
       }
       await rest()
       this.collect = new Collectibles(this.scene, meta.collectibles, this.world)
-      this.discover = new Discover(this.scene, this.world, meta)
+      this.discover = new Discover(this.world, meta)
       this.discover.useStories(stories, meta.origin)
       this.discover.useHistory(history, meta.origin)
       const spotAt = (id: string, x: number, z: number) => this.discover.places.find((p) => p.id === id) ?? { x, z }
@@ -425,7 +428,7 @@ export class Game {
       void this.streets.recall(base).catch((err) => console.warn('older walks unavailable', err))
       await rest()
       const edge = { x0: height.originX, z0: height.originZ, x1: height.originX + height.sizeX, z1: height.originZ + height.sizeZ }
-      this.map = this.openMap({ base, edge, roads, water, homes, shops, paved: tileset.paved, streets: this.streets, freeway: roadway, forest: this.world.forest })
+      this.map = this.openMap({ base, edge, roads, water, homes, shops: [...shops, ...halls], paved: tileset.paved, streets: this.streets, freeway: roadway, forest: this.world.forest })
       this.hud.setQualityLabel(this.quality)
       this.parkOnShore(this.heli)
       this.applyEra(loadEra(), false)
@@ -1646,6 +1649,7 @@ export class Game {
       minutes: this.atmo.minutes,
       weather: `${weather}${this.atmo.season === 'summer' ? '' : this.atmo.season === 'winter' ? ' · winter hills' : ' · spring hills'}`,
       place,
+      area: this.portals?.label ? '' : whereabouts(pos.x, pos.z, this.eraId === 'today', where),
       found: `Places ${places.found}/${places.total} · Keepsakes ${keeps.found}/${keeps.total}`,
       prompt,
       hint,

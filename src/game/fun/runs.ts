@@ -101,7 +101,7 @@ export const PLANS: Plan[] = [
   {
     id: 'sky',
     name: 'Rings over Downtown',
-    where: 'From Plaza Park to the hillside cross',
+    where: 'From Plaza Park to the crosses above the station',
     pitch: 'Fly through every ring: the library, both towers, the station.',
     kind: 'fly',
     par: [55, 80],
