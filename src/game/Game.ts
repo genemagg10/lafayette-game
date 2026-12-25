@@ -42,6 +42,9 @@ import { Feats, Rewards } from './arcade.ts'
 import { Activities } from './beams.ts'
 import { Deliveries } from './deliveries.ts'
 import { RoadGraph } from './route.ts'
+import { Colors } from './fun/colors.ts'
+import { Fun } from './fun/fun.ts'
+import type { Who } from './fun/types.ts'
 import { Instances } from './instances.ts'
 import { finish, frameDone, lendScheduler, rest } from './slices.ts'
 import { createTownClock } from './period.ts'
@@ -216,6 +219,9 @@ export class Game {
   private rewards!: Rewards
   private activities!: Activities
   private deliveries!: Deliveries
+  private fun: Fun | null = null
+  /** Read before the kids load, so they turn up in what they were wearing. */
+  private readonly colors = new Colors()
   private meta!: Meta
   private ride: RideKind = 'foot'
   private active: Mount | null = null
@@ -490,16 +496,10 @@ export class Game {
       this.activities = new Activities(
         this.scene,
         this.world,
-        spotAt('library', 818, -436),
-        spotAt('reservoir', -813, 845),
         spotAt('plaza', 584, -428),
       )
-      this.deliveries = new Deliveries(
-        this.scene,
-        this.world,
-        new RoadGraph(roads, (x, z, dx, dz, name) => this.world.sibling(x, z, dx, dz, name) > 0),
-        meta.pois,
-      )
+      const graph = new RoadGraph(roads, (x, z, dx, dz, name) => this.world.sibling(x, z, dx, dz, name) > 0)
+      this.deliveries = new Deliveries(this.scene, this.world, graph, meta.pois)
       await rest()
       this.feats.on((feat) => {
         if (feat.kind === 'drift') {
@@ -527,6 +527,7 @@ export class Game {
       this.input.allowLock = false
       this.focus.set(START.x, 160, START.z)
       this.furnish(height, water)
+      this.world.later((stage) => this.openFun(stage, roads, graph))
       this.hud.building(0.65)
       // The flyover sees the next blocks too. Somebody already waiting to play does not need them yet.
       await this.world.preload(START.x, START.z, NEIGHBOURS, () => this.eager)
@@ -565,6 +566,59 @@ export class Game {
       this.wildlife = new Wildlife(stage)
       this.wildlife.onHonk = () => this.audio.honkGoose()
     })
+  }
+
+  /** Things to do around town. See fun/fun.ts. */
+  private openFun(stage: THREE.Object3D, roads: Road[], graph: RoadGraph): void {
+    const { world, audio, rewards } = this
+    const fun = new Fun(
+      stage,
+      {
+        world,
+        roads,
+        audio,
+        rewards,
+        season: () => this.atmo.season,
+        hour: () => this.atmo.minutes / 60,
+        touch: () => this.input.usingTouch,
+        lend: (kind, x, z, heading) => this.lend(kind, x, z, heading),
+        toast: (text) => this.hud.toast(text),
+      },
+      (ax, az, bx, bz) => graph.find(ax, az, bx, bz),
+      [
+        {
+          id: 'food',
+          name: 'Food runs',
+          where: 'The nearest kitchen',
+          pitch: 'Real Lafayette kitchens have orders for real front doors. On time tips more, and late still pays.',
+          spot: (x, z) => this.deliveries.kitchenNear(x, z),
+        },
+      ],
+      this.colors,
+    )
+    fun.ready = () => this.mode === 'play' && !this.hud.mapOpen && !this.photo && !this.eraAnim && !this.portals?.inside
+    fun.setLive(this.eraId === 'today')
+    this.fun = fun
+  }
+
+  private lend(kind: 'bike' | 'car' | 'fly' | 'walk', x: number, z: number, heading: number): void {
+    // A borrowed car stays borrowed.
+    const mine = this.active instanceof Car ? this.active : this.car
+    if (this.ride !== 'foot') this.dismount()
+    if (kind === 'bike' || kind === 'car') {
+      const ride = kind === 'bike' ? this.bike : mine
+      ride.place(x, z, heading, this.world)
+      this.audio.whoosh(0.7)
+      this.mount(ride, true)
+      return
+    }
+    this.walker.place(x, this.world.surface(x, z, null), z, heading)
+    this.cam.cut(heading)
+    if (kind === 'fly') this.travelTakeoff = true
+  }
+
+  private who(): Who {
+    return { ...this.position(), ride: this.ride, flying: this.walker.flying, body: this.walker.group, rig: this.active?.group ?? this.walker.group }
   }
 
   /** Draw the first frame behind the picture on the title screen, then take the picture away. */
@@ -781,7 +835,7 @@ export class Game {
     if (this.input.mapEdge && this.mode === 'play' && !this.photo) this.hud.toggleMap()
     if (this.input.debugEdge && this.mode !== 'pause' && !this.photo) this.hud.toggleDebug()
     if (this.input.hudEdge && !this.photo) this.hud.setHudHidden(this.hudHidden())
-    const playing = this.mode === 'play' && !this.hud.mapOpen && !this.photo
+    const playing = this.mode === 'play' && !this.hud.mapOpen && !this.photo && !this.fun?.panel.open
     if (this.mode === 'play' || this.mode === 'pause') this.tickEra(Math.min(0.35, raw))
     if (playing && this.input.travel) this.chooseTravel(this.input.travel)
     if (playing) this.simulate(dt)
@@ -976,7 +1030,7 @@ export class Game {
       const here = this.position()
       const dusk = this.atmo.sunAlt < 0.22 && this.atmo.sunAlt > -0.12
       if (this.eraId !== 'today') this.deliveries.clear()
-      const run = this.eraId === 'today' ? this.deliveries.update(dt, here.x, here.y, here.z, this.world) : null
+      const run = this.eraId === 'today' ? this.deliveries.update(dt, here.x, here.y, here.z, this.world, this.fun?.busy) : null
       const note = this.activities.update(dt, here.x, here.y, here.z, this.world, this.discover, dusk)
       for (const item of [note, run]) {
         if (!item) continue
@@ -984,6 +1038,8 @@ export class Game {
         else this.hud.toast(item.text)
       }
       this.rewards.step(here.x, here.z, this.discover.placeCount().found)
+      const { input } = this
+      this.fun?.update(dt, this.who(), { use: input.useEdge, held: input.using, move: Math.min(1, Math.hypot(input.moveX, input.moveY)) }, this.kidId)
     }
     if (this.portals?.inside) this.portals.contain(this.walker.x, this.walker.z, (dx, dz) => this.walker.ease(dx, dz))
     else this.softenEdge(dt)
@@ -1144,6 +1200,7 @@ export class Game {
       this.hud.toast('This memory couldn’t be opened.')
       return
     }
+    if (!this.portals?.inside && this.fun?.use()) return
     if (this.ride === 'foot' && !this.walker.flying && !this.nearestRide() && this.nearClock()) {
       this.pause()
       this.hud.toast('Wind the town clock.')
@@ -1474,8 +1531,9 @@ export class Game {
     const clock = this.ride === 'foot' && !flying && !near && !this.portals?.inside && this.nearClock()
     const touch = this.input.usingTouch
     const portal = this.portals?.hint(this.ride === 'foot' && !flying, touch) ?? { prompt: null, use: null }
+    const todo = !portal.use && !this.portals?.inside ? (this.fun?.offer() ?? null) : null
     const offer = this.ride === 'foot' && !flying && !near && !clock && !this.portals?.inside ? this.garage.offer(pos.x, pos.z, pos.y) : null
-    const pill = portal.use ?? (offer ? `Borrow this ${CAR_NAMES[offer.kind]}` : clock ? 'Town clock' : near ? `Hop on ${this.rideName(near)}` : swap ? 'Hop out' : this.ride !== 'foot' ? 'Hop out' : null)
+    const pill = portal.use ?? todo ?? (offer ? `Borrow this ${CAR_NAMES[offer.kind]}` : clock ? 'Town clock' : near ? `Hop on ${this.rideName(near)}` : swap ? 'Hop out' : this.ride !== 'foot' ? 'Hop out' : null)
     this.hud.setUseLabel(pill)
     const wheels = this.ride !== 'foot' && this.ride !== 'heli'
     this.hud.setContext(flying || this.ride === 'heli' ? 'Up' : this.active instanceof Car ? 'Drift' : this.ride === 'bike' ? 'Hop' : wheels ? null : 'Jump')
@@ -1483,6 +1541,10 @@ export class Game {
     this.hud.setPedals(wheels ? 'Go' : null, wheels ? 'Brake' : flying || this.ride === 'heli' ? 'Down' : null)
     const prompt = portal.prompt
       ? portal.prompt
+      : todo
+      ? touch || this.fun?.panel.speaking
+        ? ''
+        : `Press E: ${todo}`
       : near
       ? touch
         ? ''
@@ -1551,8 +1613,9 @@ export class Game {
       heading: pos.heading,
       gems: this.rewards?.gemsLabel() ?? '0 gems',
       distance: this.rewards?.distanceLabel() ?? '0 m',
-      activity: this.deliveries?.label() || this.activities?.label() || '',
-      route: this.deliveries?.route?.points ?? null,
+      activity: this.fun?.label() || this.deliveries?.label() || this.activities?.label() || '',
+      route: this.fun?.route ?? this.deliveries?.route?.points ?? null,
+      todo: this.portals?.inside ? [] : (this.fun?.marks() ?? []),
       miniSpan: flying || this.ride === 'heli' ? 700 : 220,
     })
   }
@@ -1695,6 +1758,7 @@ export class Game {
     }
     this.discover.setYear(spec.year)
     this.world.setEra(spec.year)
+    this.fun?.setLive(id === 'today')
     if (this.active && this.garage.isLoan(this.active)) this.dismount()
     this.garage.clear()
     this.traffic.setYear(spec.year)
@@ -1783,6 +1847,10 @@ export class Game {
 
   private togglePause(): void {
     if (this.eraAnim) return
+    if (this.fun?.panel.open) {
+      this.fun.panel.toggle(false)
+      return
+    }
     if (this.mode === 'boot' || this.mode === 'title') return
     if (this.hud.mapOpen) {
       this.hud.toggleMap(false)

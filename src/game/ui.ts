@@ -8,6 +8,12 @@ import { ERAS, type EraId } from './eras.ts'
 import type { StreetAtlas } from './streets.ts'
 import { UI_FONT, icon } from './pieces.ts'
 
+interface Todo {
+  x: number
+  z: number
+  done: boolean
+}
+
 export class Hud {
   mapOpen = false
   debugOpen = false
@@ -57,6 +63,7 @@ export class Hud {
   private hereZ = 0
   private miniSpan = 220
   private route: number[] | null = null
+  private todo: Todo[] = []
   private reveal: ((x: number, z: number) => boolean) | null = null
   private marks: { name: string; x: number; z: number }[] = []
   private seals: { name: string; x: number; z: number; found: boolean }[] = []
@@ -888,6 +895,7 @@ export class Hud {
     activity: string
     /** Flat x, z pairs to draw as the way to go. */
     route: number[] | null
+    todo: Todo[]
     miniSpan: number
   }): void {
     const set = (id: string, text: string) => {
@@ -919,6 +927,7 @@ export class Hud {
     this.hereZ = state.z
     this.miniSpan = state.miniSpan
     this.route = state.route
+    this.todo = state.todo
     this.drawMini(state.x, state.z, state.heading)
     if (this.mapOpen) this.paintMap()
   }
@@ -1131,6 +1140,24 @@ export class Hud {
     return end
   }
 
+  private drawTodo(ctx: CanvasRenderingContext2D, size: number, to: (x: number, z: number) => [number, number]): void {
+    ctx.lineWidth = size * 0.3
+    ctx.strokeStyle = '#1c2430'
+    for (const item of this.todo) {
+      const [x, y] = to(item.x, item.z)
+      ctx.beginPath()
+      for (let i = 0; i < 10; i++) {
+        const r = i % 2 ? size * 0.48 : size
+        const a = (i * Math.PI) / 5 - Math.PI / 2
+        ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r)
+      }
+      ctx.closePath()
+      ctx.stroke()
+      ctx.fillStyle = item.done ? '#8fc37e' : '#ffd257'
+      ctx.fill()
+    }
+  }
+
   private drawFlag(ctx: CanvasRenderingContext2D, x: number, y: number): void {
     ctx.beginPath()
     ctx.arc(x, y, 7, 0, Math.PI * 2)
@@ -1171,6 +1198,7 @@ export class Hud {
       }
     }
     this.drawRoads(ctx, w, h, { x, z, span }, null)
+    this.drawTodo(ctx, 9, (px, pz) => [w / 2 + ((px - x) / span) * (w / 2), h / 2 + ((pz - z) / span) * (h / 2)])
     if (this.route) {
       const end = this.drawRoute(ctx, this.route, 5, (px, pz) => [w / 2 + ((px - x) / span) * (w / 2), h / 2 + ((pz - z) / span) * (h / 2)])
       const ex = end[0] - w / 2
@@ -1251,6 +1279,7 @@ export class Hud {
       const [ex, ey] = this.drawRoute(ctx, this.route, 4, (x, z) => this.project(x, z))
       this.drawFlag(ctx, ex, ey)
     }
+    this.drawTodo(ctx, 10, (x, z) => this.project(x, z))
     const pins = this.seals.length ? this.seals : this.marks.map((mark) => ({ ...mark, found: true }))
     const colors = ['#2f5d34', '#1d4e89', '#9e2430', '#b8924a', '#7a4a36']
     ctx.textAlign = 'center'

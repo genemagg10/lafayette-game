@@ -127,7 +127,7 @@ export class World {
   private readonly driveGrid = new Map<string, number[]>()
   /** Tiles whose driveways are in `drivePolys`. */
   private readonly driven = new Set<string>()
-  private readonly homes: Homes
+  readonly homes: Homes
   /** Downtown, as measured. */
   private readonly blocks: Shops
   /** Metres around the camera where houses have their doors, trim and planting. */
@@ -238,7 +238,7 @@ export class World {
     this.bushMat = townLeafMaterial()
     this.reedMat = foliageMaterial(0x6a8f45, 0.9, 0.85)
     this.blocks = new Shops(shops)
-    this.homes = new Homes(homes, height, (x, z, max) => this.nearestRoad(x, z, max), this.finished)
+    this.homes = new Homes(homes, height, (x, z, max) => this.nearestRoad(x, z, max), (x, z) => this.onTrail(x, z), this.finished)
 
   }
 
@@ -482,6 +482,15 @@ export class World {
     return out
   }
 
+  /** Level floors above the ground or the water, such as a pier. Square to the map. */
+  readonly decks: { x: number; z: number; w: number; d: number; y: number }[] = []
+
+  private deckAt(x: number, z: number): number {
+    let y = -Infinity
+    for (const deck of this.decks) if (Math.abs(x - deck.x) <= deck.w / 2 && Math.abs(z - deck.z) <= deck.d / 2) y = Math.max(y, deck.y)
+    return y
+  }
+
   /** Flat floor while a memory portal has moved the walker off the heightfield. */
   memoryFloor: number | null = null
 
@@ -507,7 +516,7 @@ export class World {
         best = y
       }
     }
-    return Math.max(ground, best)
+    return Math.max(ground, best, this.deckAt(x, z))
   }
 
   onPaved(x: number, z: number, y: number): boolean {
@@ -532,6 +541,11 @@ export class World {
   /** Closest paved approach, used to keep a house off the asphalt. */
   nearestRoad(x: number, z: number, max = 72): { x: number; z: number; dx: number; dz: number; w: number } | null {
     return this.closestRoad(x, z, max, 2, () => true)
+  }
+
+  /** On a footpath or a cycle path, or right beside one. */
+  private onTrail(x: number, z: number): boolean {
+    return this.segsAround(x, z, 1).some((seg) => seg.trail && (this.segDistance(x, z, seg)?.dist ?? Infinity) < seg.w / 2 + 1.8)
   }
 
   /**
@@ -778,7 +792,7 @@ export class World {
 
   isDeep(x: number, z: number): boolean {
     if (this.memoryFloor !== null) return false
-    return (this.height.flag(x, z) & F_WATER) !== 0 && this.height.sample(x, z) < this.waterLevel - 0.6
+    return (this.height.flag(x, z) & F_WATER) !== 0 && this.height.sample(x, z) < this.waterLevel - 0.6 && this.deckAt(x, z) === -Infinity
   }
 
   setSun(dir: THREE.Vector3): void {
