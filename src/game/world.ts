@@ -5,7 +5,7 @@ import { WaterMesh } from 'three/addons/objects/WaterMesh.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Blockers, MeshBuilder, appendRibbon, drapePath, pointInPoly, tint } from './geom.ts'
 import { Heightfield, F_BUILDING, F_PARK, F_PARKING, F_ROAD, F_URBAN, F_WATER } from './height.ts'
-import { badgeTexture, battenMaterial, facadeMaterial, foliageMaterial, glassMaterial, waterMaterial, pavingMaterial, hillDry, hillMaterial, makeSignTexture, pillTexture, poiAccent, streetNameTexture, townLeafMaterial, trunkMaterial, type Textures } from './materials.ts'
+import { badgeTexture, facadeMaterial, foliageMaterial, glassMaterial, waterMaterial, pavingMaterial, hillDry, hillMaterial, makeSignTexture, pillTexture, poiAccent, streetNameTexture, townLeafMaterial, trunkMaterial, type Textures } from './materials.ts'
 import { dressTown } from './dress.ts'
 import { dressFacade, type Front } from './facades.ts'
 import { SignBoard } from './signs.ts'
@@ -16,7 +16,12 @@ import { dressFifties } from './period.ts'
 import { forwardFromHeading, hash01, headingFromForward, wrapAngle } from './math.ts'
 import { Homes, type HomeRow } from './homes.ts'
 import { parseOsmColor, town } from './palette.ts'
-import { BATTEN_HEX, addHeroAccent, assignPhase, clusterCanopy, coreBoulevard, crownLift, facadeFor, greyIntersection, inDowntown, noteHero, plantBoulevard, storyHeight, treeTrunk, type BlvdTree, type Facade, type HeroId, crownDetail } from './downtown.ts'
+import { assignPhase, clusterCanopy, coreBoulevard, crownLift, greyIntersection, inDowntown, medianShrub, plantBoulevard, plantBushes, treeTrunk, type BlvdTree, type Bush, crownDetail } from './downtown.ts'
+import { TENANTS, hipRoof, lookFor, skirtRoof, type Look } from './blocks.ts'
+import { SKINS, makeSkins, type SkinName } from './kit.ts'
+import { landmarkAt, looseLandmarks, openView } from './landmarks.ts'
+import { Lettering, neonMaterial, paverMaterial, seamMaterial, shingleMaterial, sidingMaterial, stoneMaterial, tileMaterial } from './skins.ts'
+import type { Site } from './site.ts'
 import { tileKey, tileOf, type TileSet, type VectorTile } from './tiles.ts'
 import { parkedCar, type CarState } from './cars.ts'
 import { Instances } from './instances.ts'
@@ -25,6 +30,13 @@ import { signalGreen } from './traffic.ts'
 import { StreetLamps, type Lamp } from './lamps.ts'
 import type { Meta, Road, Season, WaterFile } from './types.ts'
 import type { Quality } from './pipeline.ts'
+
+const WHITE = new THREE.Color(0xffffff)
+
+/** The blocks with brick pavements and black acorn lamps: the boulevard's core and the streets round the plaza. */
+function inPaved(x: number, z: number): boolean {
+  return x > 150 && x < 960 && z > -560 && z < -372
+}
 
 interface TreeOccluder {
   x: number
@@ -151,10 +163,9 @@ export class World {
   private reflective: WaterMesh | null = null
   private readonly sunDir = new THREE.Vector3(0.2, 0.8, 0.3)
   private readonly paperMat: THREE.Material
-  private readonly brickMat: THREE.Material
-  private readonly battenMat: THREE.Material
+  /** One material for each skin a downtown building can wear. */
+  private readonly skinMats: Record<SkinName, THREE.Material>
   private readonly roofMat: THREE.Material
-  private readonly parkMat: THREE.MeshStandardMaterial
   private readonly lineMat: THREE.MeshBasicMaterial
   private readonly walkMat: MeshStandardNodeMaterial
   private readonly trailMat: THREE.MeshStandardMaterial
@@ -162,11 +173,9 @@ export class World {
   /** Rings of 512 m tiles kept around the player. */
   private tileReach = 2
   private readonly parkedCars = new Map<string, CarState[]>()
-  private readonly heroesPlaced = new Set<string>()
   readonly townGlassMat: MeshStandardNodeMaterial
-  private readonly trimMat: MeshStandardNodeMaterial
+  private readonly paverMat: MeshStandardNodeMaterial
   private readonly waterMat: MeshStandardNodeMaterial
-  private readonly clothMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, vertexColors: true })
   private eraBits: { obj: THREE.Object3D; startYear: number | null; endYear: number | null }[] = []
 
   /** Built, and waiting for whoever owns the renderer to `show` it. */
@@ -213,13 +222,24 @@ export class World {
       roughness: 0.35,
     })
     this.paperMat = facadeMaterial(0.9)
-    this.brickMat = facadeMaterial(0.88, 'brick', 1.1)
-    this.battenMat = battenMaterial()
     this.townGlassMat = glassMaterial()
-    this.trimMat = facadeMaterial(0.82)
+    this.skinMats = {
+      stucco: this.paperMat,
+      brick: facadeMaterial(0.88, 'brick', 2.1),
+      siding: sidingMaterial(),
+      shingle: shingleMaterial(),
+      stone: stoneMaterial(),
+      tile: tileMaterial(),
+      seam: seamMaterial(),
+      trim: facadeMaterial(0.82),
+      glass: this.townGlassMat,
+      cloth: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, vertexColors: true }),
+      neon: neonMaterial(),
+      turf: pavingMaterial('grass', 0.95, 0.42),
+    }
+    this.paverMat = paverMaterial()
     this.waterMat = waterMaterial(textures.waterNormals)
     this.roofMat = pavingMaterial('concrete', 0.92, 0.25)
-    this.parkMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, vertexColors: true })
     this.lineMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       vertexColors: true,
@@ -235,6 +255,9 @@ export class World {
     this.walkMat.polygonOffset = true
     this.walkMat.polygonOffsetFactor = -2
     this.walkMat.polygonOffsetUnits = -2
+    this.paverMat.polygonOffset = true
+    this.paverMat.polygonOffsetFactor = -2
+    this.paverMat.polygonOffsetUnits = -2
     this.trunkMat = trunkMaterial()
     this.canopyMat = townLeafMaterial()
     this.reedMat = foliageMaterial(0x6a8f45, 0.9, 0.85)
@@ -1155,8 +1178,6 @@ export class World {
 
   private unloadTile(key: string, group: THREE.Group): void {
     this.dropEraBits(group)
-    // So the fronts are dressed again when the tile comes back.
-    for (const hero of group.userData.heroes as HeroId[]) this.heroesPlaced.delete(hero)
     const drop = new Set<THREE.Object3D>()
     group.traverse((obj) => {
       if (obj.userData.label) drop.add(obj)
@@ -1390,7 +1411,7 @@ export class World {
       group.add(mesh)
     }
     const creeks = new MeshBuilder()
-    const creekColor = new THREE.Color(0x3d8f98)
+    const creekColor = new THREE.Color(0x45554a)
     for (const creek of water.creeks) {
       const pts: { x: number; y: number; z: number }[] = []
       const n = creek.p.length / 2
@@ -1431,9 +1452,11 @@ export class World {
         if (len < 1) continue
         const dx = (bx - ax) / len
         const dz = (bz - az) / len
-        const off = road.w * 0.5 + 1.5
         let d = carry
         while (d < len) {
+          const acorn = inPaved(ax + dx * d, az + dz * d)
+          const pair = acorn && this.sibling(ax + dx * d, az + dz * d, dx, dz, road.n) !== 0
+          const off = pair ? 6.5 : road.w * 0.5 + (acorn ? 0.9 : 1.5)
           const x = ax + dx * d
           const z = az + dz * d
           const gap = this.sibling(x, z, dx, dz, road.n)
@@ -1441,9 +1464,9 @@ export class World {
           const px = x - dz * off * side
           const pz = z + dx * off * side
           // The arm reaches back over the road.
-          poles.push({ x: px, z: pz, heading: headingFromForward(dz * side, -dx * side) })
-          this.poles.push({ x: px, z: pz, r: 1.15 })
-          d += 32
+          poles.push({ x: px, z: pz, heading: headingFromForward(dz * side, -dx * side), acorn })
+          this.poles.push({ x: px, z: pz, r: acorn ? 0.5 : 1.15 })
+          d += acorn ? 21 : 32
         }
         carry = d - len
       }
@@ -1563,27 +1586,36 @@ export class World {
     const walls = new MeshBuilder()
     const shops = new MeshBuilder()
     const paper = new MeshBuilder()
-    const brick = new MeshBuilder()
-    const battens = new MeshBuilder()
+    const skins = makeSkins()
+    // Window frames and sills by the thousand, too fine to be worth a shadow of their own.
+    const joinery = new MeshBuilder()
+    const facing = { ...skins, trim: joinery }
     const roofs = new MeshBuilder()
     const bartWalls = new MeshBuilder()
     const bartShops = new MeshBuilder()
     const bartPaper = new MeshBuilder()
-    const bartBattens = new MeshBuilder()
     const bartRoofs = new MeshBuilder()
-    const glass = new MeshBuilder()
-    const awnings = new MeshBuilder()
-    const trim = new MeshBuilder()
     const fronts: Front[] = []
-    const signs = new SignBoard()
+    const lettering = new Lettering()
+    const signs = new SignBoard(lettering)
     const blvdTrees: BlvdTree[] = []
-    const bart = this.bartAt()
-    const heroBest = new Map<HeroId, number>()
-    const heroes: HeroId[] = (group.userData.heroes = [])
-    for (const raw of data.building ?? []) {
-      const spot = this.buildingSpot(raw)
-      if (spot) noteHero(spot.name, spot.sx, spot.sz, heroBest)
+    const pavers = new MeshBuilder()
+    const median: { x: number; z: number }[] = []
+    const bushes: Bush[] = []
+    const ground = (x: number, z: number) => this.height.sample(x, z)
+    const site: Site = {
+      skins,
+      text: lettering,
+      ground,
+      block: (poly, top) => this.blockers.add(key, poly, top, null),
+      tree: (x, z, kind) => blvdTrees.push({ x, z, kind }),
+      bush: (x, y, z, wide, tall, tint) => bushes.push({ x, y, z, wide, tall, tint }),
+      pave: (x1, z1, x2, z2) => {
+        const len = Math.hypot(x2 - x1, z2 - z1)
+        this.apron(pavers, { x1, z1, x2, z2, nx: -(z2 - z1) / len, nz: (x2 - x1) / len }, 12)
+      },
     }
+    const bart = this.bartAt()
     for (const raw of data.building ?? []) {
       if (!Array.isArray(raw) || raw.length < 9) continue
       const height = Number(raw[0])
@@ -1615,7 +1647,13 @@ export class World {
       sz /= n
       // Lafayette Station opened May 21, 1973. Hide that block before then.
       const later = Math.hypot(sx - bart.x, sz - bart.z) < 90
-      let facade = facadeFor(sx, sz, name, (sx * 10 + sz) | 0, heroBest)
+      const landmark = landmarkAt(sx, sz)
+      if (landmark?.build) {
+        landmark.build(site, poly)
+        yield
+        continue
+      }
+      const look = lookFor(sx, sz, (sx * 10 + sz) | 0)
       const dress = schoolDress(name, sx, sz, footprintSize(poly), height)
       if (dress?.rows) {
         addClassroomRows(paper, later ? bartRoofs : roofs, poly, (x, z) => this.height.sample(x, z))
@@ -1625,16 +1663,12 @@ export class World {
       // Mt Diablo Blvd is mostly one- and two-story retail. A baked height near
       // 11 m is the apartments default, and that is the only downtown block that
       // keeps a third story. Everything else stays low even if the extract guessed tall.
-      const boulevard = inDowntown(sx, sz) && !later
-      if (facade && boulevard) {
-        const stories = height >= 10.2 ? 3 : height >= 7.15 ? 2 : 1
-        facade = { ...facade, stories }
-      }
-      let builtHeight = facade ? storyHeight(facade.stories) : height
-      if (boulevard) builtHeight = height >= 10.2 ? Math.min(9.6, Math.max(height, 8.8)) : height >= 7.15 ? 6.2 : 4.2
+      const boulevard = look != null && !later
+      let builtHeight = look ? 6.4 : height
+      if (boulevard) builtHeight = [4.4, 6.9, 9.4][(look.stories ?? (height >= 10.2 ? 3 : height >= 7.15 ? 2 : 1)) - 1]
       else if (later) builtHeight = Math.min(16, Math.max(builtHeight, height))
-      let wallPaint = facade ? facade.wall : wallHex
-      let roofPaint = facade ? facade.roof : roofHex
+      let wallPaint = look ? look.wall : wallHex
+      let roofPaint = look ? look.roof : roofHex
       if (dress) {
         builtHeight = dress.height
         wallPaint = dress.wall
@@ -1642,28 +1676,42 @@ export class World {
       }
       // Outside downtown, houses come from homes.json, which knows far more of them than the tile does.
       if (!inDowntown(sx, sz) && !later && !dress) continue
-      const roofWanted = facade?.hero === 'pioneer' || (facade && !facade.hero && hash01((sx * 4) | 0) > 0.78) ? roofShape || 'gabled' : roofShape
       this.blockers.add(key, poly, this.roofOf(poly, builtHeight), later ? 1973 : null)
       const shop = kind === 'c' || kind === 's' || (name.length > 2 && height > 4)
-      let target = dress ? paper : facade ? (later ? bartPaper : paper) : later ? (rich ? (shop ? bartShops : bartWalls) : bartPaper) : rich ? (shop ? shops : walls) : paper
-      if (wallPaint === BATTEN_HEX) target = later ? bartBattens : battens
-      else if (facade && !later && (facade.wall === 0x9a5a44 || facade.wall === 0x8e4e3c || facade.wall === 0xa46652)) target = brick
-      this.extrude(poly, builtHeight, kind, target, later ? bartRoofs : roofs, rich, roofWanted, wallPaint, roofPaint, facade)
+      let target = dress ? paper : look ? skins[look.skin] : later ? (rich ? (shop ? bartShops : bartWalls) : bartPaper) : rich ? (shop ? shops : walls) : paper
+      if (look && later && !dress) target = bartPaper
       let maxY = -Infinity
-      for (let i = 0; i < n; i++) maxY = Math.max(maxY, this.height.sample(poly[i * 2], poly[i * 2 + 1]))
+      for (let i = 0; i < n; i++) maxY = Math.max(maxY, ground(poly[i * 2], poly[i * 2 + 1]))
+      const yTop = maxY + builtHeight + (rich ? 0.42 : 0)
+      // The station block is a plain one: it only stands after 1973, and its trim is shared with the street.
+      const dressed = boulevard && !dress ? look : null
+      const hipped = dressed?.top === 'hip' && hipRoof(site, poly, yTop, dressed)
+      const skirted = !hipped && dressed != null && dressed.top !== 'flat'
+      if (skirted) skirtRoof(site, poly, yTop, dressed)
+      this.extrude(poly, builtHeight, kind, target, later ? bartRoofs : roofs, rich, dressed ? 'none' : look ? '' : roofShape, wallPaint, dressed ? 0xaaa59b : roofPaint, look)
+      if (dressed && !hipped) this.roofPlant(roofs, poly, yTop)
       const style = {
         wall: wallPaint ?? 0xe6dccb,
-        base: facade?.base ?? 0xc5beb4,
-        awning: facade?.awning ?? (shop || boulevard ? 0x7a4a36 : 0),
+        base: look?.base ?? 0xc5beb4,
+        awning: look?.cloth ?? (shop || boulevard ? 0x7a4a36 : 0),
         salt: ((poly[0] * 10 + poly[1] * 3) | 0),
+        trim: dressed?.trim,
+        stripe: dressed?.stripe,
+        flowers: dressed?.flowers,
+        eaves: hipped || skirted,
       }
-      const lay = dressFacade(trim, glass, awnings, poly, maxY + builtHeight + (rich ? 0.42 : 0), style, (x, z) => this.height.sample(x, z), (x, z) => this.nearestRoad(x, z, 40))
-      for (const front of lay) fronts.push(front)
-      if (facade?.hero && !this.heroesPlaced.has(facade.hero)) {
-        this.heroesPlaced.add(facade.hero)
-        heroes.push(facade.hero)
-        addHeroAccent(group, facade.hero, lay)
+      const lay = dressFacade(facing, poly, yTop, style, ground, (x, z) => this.nearestRoad(x, z, 40))
+      for (const front of lay) {
+        fronts.push(front)
+        if (boulevard) this.apron(pavers, front)
       }
+      landmark?.accent?.(site, yTop)
+      yield
+    }
+    const side = this.tileset.tileMeters
+    const [left, near] = [this.tileset.originX + tx * side, this.tileset.originZ + tz * side]
+    for (const place of looseLandmarks(left, near, left + side, near + side)) {
+      place.build(site)
       yield
     }
     this.settle(group, key)
@@ -1671,40 +1719,47 @@ export class World {
     this.addMesh(group, walls, this.windowMat, true)
     this.addMesh(group, shops, this.storeMat, true)
     this.addMesh(group, paper, this.paperMat, true)
-    this.addMesh(group, brick, this.brickMat, true)
-    this.addMesh(group, battens, this.battenMat, true)
     this.addMesh(group, roofs, this.roofMat, true)
-    this.addMesh(group, trim, this.trimMat, false, true)
-    this.addMesh(group, glass, this.townGlassMat, false)
-    this.addMesh(group, awnings, this.clothMat, true)
+    this.addMesh(group, joinery, this.skinMats.trim, false, true)
+    for (const name of SKINS) this.addMesh(group, skins[name], this.skinMats[name], name !== 'glass' && name !== 'neon', name !== 'glass')
     const station = new THREE.Group()
     station.name = 'bart-era'
     this.addMesh(station, bartWalls, this.windowMat, true)
     this.addMesh(station, bartShops, this.storeMat, true)
     this.addMesh(station, bartPaper, this.paperMat, true)
-    this.addMesh(station, bartBattens, this.battenMat, true)
     this.addMesh(station, bartRoofs, this.roofMat, true)
     if (station.children.length > 0) {
       group.add(station)
       this.tagSpan(station, 1973, null)
     }
     yield
-    yield* this.addRoads(group, data.transportation ?? [], rich, blvdTrees)
-    const planted = plantBoulevard(group, blvdTrees, this.height, this.trunkMat, this.canopyMat)
-    if (planted) {
-      for (const tree of planted.planted) {
-        this.noteTree(group, tree.x, tree.z, tree.y, tree.trunkR, tree.canopyR, tree.canopyY, tree.index, planted.trunkFade, planted.canopyFade)
+    yield* this.addRoads(group, data.transportation ?? [], rich, { trees: blvdTrees, pavers, median })
+    if (inDowntown(left + side / 2, near + side / 2)) blvdTrees.push(...this.shadeTrees(left, near, side, fronts))
+    plantBushes(group, bushes, this.canopyMat, true)
+    plantBushes(group, median.map((spot, i) => medianShrub(spot, i, this.height)), this.canopyMat, false)
+    // A quarter of the tile at a time, so the trees behind you and the ones far off cost little.
+    for (const quarter of [0, 1, 2, 3]) {
+      const trees = blvdTrees.filter((t) => (t.x > left + side / 2 ? 1 : 0) + (t.z > near + side / 2 ? 2 : 0) === quarter)
+      const planted = plantBoulevard(group, trees, this.height, this.trunkMat, this.canopyMat)
+      for (const tree of planted?.planted ?? []) {
+        this.noteTree(group, tree.x, tree.z, tree.y, tree.trunkR, tree.canopyR, tree.canopyY, tree.index, planted!.trunkFade, planted!.canopyFade)
       }
     }
     yield
     this.addLanduse(group, data.landuse ?? [])
     this.addCrossings(group, data.crossing ?? [])
     this.addLabels(group, data, rich, signs, fronts)
+    this.addTenants(group, signs, fronts)
     yield
-    const board = signs.mesh()
+    const board = lettering.mesh()
     if (board) group.add(board)
     yield
-    if (data.tree?.length) this.addTrees(group, data.tree)
+    // The map's own trees, less any that would stand inside a street tree.
+    const own = (data.tree ?? []).filter((_, i, all) => {
+      const k = i - (i % 3)
+      return !blvdTrees.some((t) => Math.hypot(t.x - all[k], t.z - all[k + 1]) < 7)
+    })
+    if (own.length) this.addTrees(group, own)
     if (data.reed?.length) this.addReeds(group, data.reed)
     yield
     if (data.parking?.length) this.addParking(group, data.parking)
@@ -1907,7 +1962,70 @@ export class World {
     appendRibbon(out, pts, width, color, lift, (x, z) => this.height.sample(x, z))
   }
 
-  private *addRoads(group: THREE.Group, rows: unknown[][], rich: boolean, blvdTrees: BlvdTree[]): Work {
+  /** Mature trees over the beds between the buildings, which is what makes the town look green from above. */
+  private shadeTrees(left: number, near: number, side: number, fronts: Front[]): BlvdTree[] {
+    const out: BlvdTree[] = []
+    const step = 11
+    for (let j = 0; j * step < side; j++) {
+      for (let i = 0; i * step < side; i++) {
+        const salt = i * 131 + j * 17 + Math.round(left)
+        if (hash01(salt) > 0.45) continue
+        const x = left + (i + 0.15 + hash01(salt + 5) * 0.7) * step
+        const z = near + (j + 0.15 + hash01(salt + 9) * 0.7) * step
+        if (!inDowntown(x, z) || openView(x, z) || this.onFreeway(x, z)) continue
+        if ([[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3]].some(([dx, dz]) => (this.height.flag(x + dx, z + dz) & (F_ROAD | F_BUILDING | F_PARKING | F_WATER)) !== 0)) continue
+        if ([[0, 0], [2.6, 0], [-2.6, 0], [0, 2.6], [0, -2.6]].some(([dx, dz]) => this.blockers.roofAt(x + dx, z + dz) != null)) continue
+        const road = this.nearestRoad(x, z, 30)
+        if (road && Math.hypot(road.x - x, road.z - z) < road.w / 2 + 4.5) continue
+        // Keep the shopfronts and the pavement before them clear.
+        if (fronts.some((f) => {
+          const len = Math.hypot(f.x2 - f.x1, f.z2 - f.z1)
+          const s = ((x - f.x1) * (f.x2 - f.x1) + (z - f.z1) * (f.z2 - f.z1)) / len
+          const d = (x - f.x1) * f.nx + (z - f.z1) * f.nz
+          return s > -2 && s < len + 2 && d > -1 && d < 9
+        })) continue
+        out.push({ x, z, kind: hash01(salt + 3) > 0.55 ? 'plane' : 'gum' })
+      }
+    }
+    return out
+  }
+
+  /** Paving from a shopfront out to the pavement, so nothing downtown stands in bare ground. Streets are laid over it. */
+  private apron(out: MeshBuilder, front: Pick<Front, 'x1' | 'z1' | 'x2' | 'z2' | 'nx' | 'nz'>, depth = 0): void {
+    const len = Math.hypot(front.x2 - front.x1, front.z2 - front.z1)
+    let deep = depth
+    if (!deep) {
+      const mx = (front.x1 + front.x2) / 2
+      const mz = (front.z1 + front.z2) / 2
+      const road = this.nearestRoad(mx + front.nx * 2, mz + front.nz * 2, 30)
+      if (!road) return
+      const away = (road.x - mx) * front.nx + (road.z - mz) * front.nz
+      deep = Math.min(9, away - (coreBoulevard(this.roadName(road.x, road.z), road.x, road.z) ? 9.2 : road.w / 2 + 0.6))
+      if (deep < 0.4) return
+    }
+    const steps = Math.max(1, Math.ceil(len / 4))
+    const at = (s: number, d: number) => {
+      const x = front.x1 + ((front.x2 - front.x1) * s) / steps + front.nx * d
+      const z = front.z1 + ((front.z2 - front.z1) * s) / steps + front.nz * d
+      return [x, this.height.sample(x, z) + 0.045, z] as const
+    }
+    const rows = Math.max(1, Math.ceil(deep / 4))
+    for (let i = 0; i < steps; i++) {
+      for (let j = 0; j < rows; j++) {
+        const near = (deep * j) / rows
+        const far = (deep * (j + 1)) / rows
+        out.tri(...at(i, near), ...at(i, far), ...at(i + 1, near), WHITE)
+        out.tri(...at(i, far), ...at(i + 1, far), ...at(i + 1, near), WHITE)
+      }
+    }
+  }
+
+  private *addRoads(
+    group: THREE.Group,
+    rows: unknown[][],
+    rich: boolean,
+    street: { trees: BlvdTree[]; pavers: MeshBuilder; median: { x: number; z: number }[] },
+  ): Work {
     const casing = new MeshBuilder()
     const asphalt = new MeshBuilder()
     const walk = new MeshBuilder()
@@ -1952,7 +2070,7 @@ export class World {
       const oneway = (flags & 8) !== 0
       const big = /^(motorway|trunk|primary|secondary)/.test(cls)
       const freeway = /^(motorway|trunk)/.test(cls)
-      const boulevard = coreBoulevard(name, pts[0].x, pts[0].z)
+      const boulevard = [pts[0], pts[pts.length >> 1], pts[pts.length - 1]].some((p) => coreBoulevard(name, p.x, p.z))
       const salt = ((pts[0].x * 3 + pts[0].z) | 0) & 1
       const asphaltColor = salt ? pavedAlt : paved
       const moragaFour = /^moraga road$/i.test(name) && pts.some((p) => p.x > 420 && p.z < 760 && p.z > -520)
@@ -1985,7 +2103,7 @@ export class World {
         this.carveCorridor(pts, trailWidth, 0.05)
         this.groundRibbon(trail, pts, trailWidth, trailColor, 0.05)
       } else if (paired) {
-        this.dividedRoad(pts, name, paired, { walk, casing, asphalt, paint }, { asphalt: asphaltColor, walk: walkColor, curb, white }, blvdTrees, boulevard)
+        this.dividedRoad(pts, name, paired, { walk: boulevard ? street.pavers : walk, soil: walk, casing, asphalt, paint }, { asphalt: asphaltColor, walk: boulevard ? WHITE : walkColor, curb, white }, boulevard ? street : null)
       } else if (freeway) {
         this.carveCorridor(pts, width + 1.15, 0.05)
         this.groundRibbon(freewayCasing, pts, width + 1.15, curb, 0.05)
@@ -1994,9 +2112,11 @@ export class World {
       } else {
         const outer = sidewalk ? drawWidth + 3.4 : drawWidth + 0.85
         this.carveCorridor(pts, outer, sidewalk ? 0.04 : 0.065)
+        // Brick underfoot on the streets round the plaza too.
+        const bricked = sidewalk && inPaved(pts[pts.length >> 1].x, pts[pts.length >> 1].z)
         // Strips along each side. One wide ribbon under the road rises through the asphalt wherever the ground dips.
         for (const side of [-1, 1]) {
-          if (sidewalk) this.offsetRibbon(walk, pts, 1.9, walkColor, 0.04, side * (drawWidth / 2 + 0.75))
+          if (sidewalk) this.offsetRibbon(bricked ? street.pavers : walk, pts, 1.9, bricked ? WHITE : walkColor, 0.04, side * (drawWidth / 2 + 0.75))
           this.offsetRibbon(casing, pts, 0.6, curb, 0.065, side * (drawWidth / 2 + 0.125))
         }
         this.groundRibbon(asphalt, pts, drawWidth, asphaltColor, 0.1)
@@ -2017,6 +2137,7 @@ export class World {
       yield
     }
     this.addMesh(group, walk, this.walkMat, false, true)
+    this.addMesh(group, street.pavers, this.paverMat, false, true)
     this.addMesh(group, casing, this.walkMat, false, true)
     this.addMesh(group, asphalt, this.roadMat, false, true)
     this.addMesh(group, trail, this.trailMat, false, true)
@@ -2124,10 +2245,9 @@ export class World {
     pts: { x: number; y: number; z: number }[],
     name: string,
     inward: number,
-    out: { walk: MeshBuilder; casing: MeshBuilder; asphalt: MeshBuilder; paint: MeshBuilder },
+    out: { walk: MeshBuilder; soil: MeshBuilder; casing: MeshBuilder; asphalt: MeshBuilder; paint: MeshBuilder },
     colors: { asphalt: THREE.Color; walk: THREE.Color; curb: THREE.Color; white: THREE.Color },
-    trees: BlvdTree[],
-    planted: boolean,
+    planted: { trees: BlvdTree[]; median: { x: number; z: number }[] } | null,
   ): void {
     const inner = 3.35
     const outer = 5.65
@@ -2136,7 +2256,7 @@ export class World {
     this.groundRibbon(out.walk, this.shiftLine(pts, -inward * (outer + 2)), 4, colors.walk, 0.05)
     this.groundRibbon(out.casing, this.shiftLine(pts, -inward * mid), inner + outer + 0.5, colors.curb, 0.075)
     this.groundRibbon(out.asphalt, this.shiftLine(pts, -inward * mid), inner + outer, colors.asphalt, 0.1)
-    const grass = new THREE.Color(0x6f8a48)
+    const bed = new THREE.Color(planted ? 0x6a5540 : 0x76804f)
     let carry = 5
     for (const run of this.betweenJunctions(pts, name, 3.2)) {
       this.offsetRibbon(out.paint, run, 0.12, colors.white, 0.16, inward * (inner - 0.25))
@@ -2157,7 +2277,7 @@ export class World {
       const heart: { x: number; y: number; z: number }[] = []
       const flush = () => {
         if (rim.length > 1) {
-          this.band(out.walk, rim, heart, grass, 0.085)
+          this.band(out.soil, rim, heart, bed, 0.085)
           this.groundRibbon(out.casing, rim, 0.3, colors.curb, 0.12)
         }
         rim.length = 0
@@ -2177,18 +2297,34 @@ export class World {
       if (!planted) continue
       for (let i = 1; i < run.length; i++) {
         const [dx, dz] = heading(run, i)
+        const p = run[i]
+        const gap = this.sibling(p.x, p.z, dx, dz, name)
+        // The two halves share a median, so only the northern one plants it.
+        if (!gap || dx * gap <= 0) continue
+        const half = Math.abs(gap) / 2 - inner - 0.55
+        if (half < 0.15) continue
+        const step = Math.hypot(p.x - run[i - 1].x, p.z - run[i - 1].z)
+        for (let d = 0; d < step; d += 1.25) {
+          const k = planted.median.length
+          const off = gap / 2 + (hash01(k * 13) - 0.5) * 2 * half
+          planted.median.push({ x: p.x - dx * d - dz * off, z: p.z - dz * d + dx * off })
+        }
+      }
+      for (let i = 1; i < run.length; i++) {
+        const [dx, dz] = heading(run, i)
         const step = Math.hypot(run[i].x - run[i - 1].x, run[i].z - run[i - 1].z)
         carry -= step
         if (carry > 0) continue
         carry += 15
+        const { trees } = planted
         const p = run[i]
         const side = -inward * (outer + 1.1)
         const x = p.x - dz * side
         const z = p.z + dx * side
-        trees.push({ x, z, kind: greyIntersection(x, z) ? 'pear' : 'gum' })
+        if (!openView(x, z)) trees.push({ x, z, kind: greyIntersection(x, z) ? 'pear' : 'gum' })
         // The two halves share a median, so only the northern one plants it.
         const gap = this.sibling(p.x, p.z, dx, dz, name)
-        if (gap && Math.abs(gap) / 2 > inner + 0.8 && dx * gap > 0) trees.push({ x: p.x - (dz * gap) / 2, z: p.z + (dx * gap) / 2, kind: 'plane' })
+        if (gap && Math.abs(gap) / 2 > inner + 0.8 && dx * gap > 0 && !openView(p.x - (dz * gap) / 2, p.z + (dx * gap) / 2)) trees.push({ x: p.x - (dz * gap) / 2, z: p.z + (dx * gap) / 2, kind: 'plane' })
       }
     }
   }
@@ -2375,7 +2511,7 @@ export class World {
 
   private addLanduse(group: THREE.Group, rows: unknown[][]): void {
     const pads = new MeshBuilder()
-    const color = new THREE.Color(0x7fbf45)
+    const color = new THREE.Color(0x5f7d38)
     for (const raw of rows) {
       if (!Array.isArray(raw) || raw.length < 8) continue
       if (String(raw[0]) !== 'park') continue
@@ -2399,7 +2535,7 @@ export class World {
         pads.tri(pts[0].x, pts[0].y, pts[0].z, pts[1].x, pts[1].y, pts[1].z, pts[2].x, pts[2].y, pts[2].z, color)
       }
     }
-    this.addMesh(group, pads, this.parkMat, false)
+    this.addMesh(group, pads, this.skinMats.turf, false, true)
   }
 
   /** Continental crosswalks: bars along the lane, from curb to curb. */
@@ -2447,6 +2583,8 @@ export class World {
       const station = this.bartAt()
       const nearStation = Math.hypot(poi.x - station.x, poi.z - station.z) < 75
       if (inDowntown(poi.x, poi.z)) {
+        // These have their own lettering.
+        if (/park theater|lafayette library|community hall|^postino$|^sideboard$/i.test(poi.n)) continue
         signs.add(poi.n, poi.x, poi.z, fronts, this.height.sample(poi.x, poi.z), this.nearestRoad(poi.x, poi.z))
         continue
       }
@@ -2465,6 +2603,16 @@ export class World {
         this.tagSpan(label, 1973, null)
         this.tagSpan(pin, 1973, null)
       }
+    }
+  }
+
+  /** Shops the map leaves out, on whichever fronts of this tile are closest. */
+  private addTenants(group: THREE.Group, signs: SignBoard, fronts: Front[]): void {
+    const { x: cx, z: cz } = group.userData.center as { x: number; z: number }
+    const half = this.tileset.tileMeters / 2
+    for (const [name, x, z] of TENANTS) {
+      if (Math.abs(x - cx) > half || Math.abs(z - cz) > half) continue
+      signs.add(name, x, z, fronts, this.height.sample(x, z), this.nearestRoad(x, z))
     }
   }
 
@@ -2518,22 +2666,6 @@ export class World {
     return maxY + height
   }
 
-  private buildingSpot(raw: unknown[]): { name: string; sx: number; sz: number } | null {
-    if (!Array.isArray(raw) || raw.length < 9) return null
-    const name = String(raw[2] ?? '')
-    const polyAt = typeof raw[3] === 'string' ? 6 : 3
-    let sx = 0
-    let sz = 0
-    let n = 0
-    for (let i = polyAt; i + 1 < raw.length; i += 2) {
-      sx += Number(raw[i])
-      sz += Number(raw[i + 1])
-      n += 1
-    }
-    if (n < 3) return null
-    return { name, sx: sx / n, sz: sz / n }
-  }
-
   private extrude(
     poly: number[],
     height: number,
@@ -2544,7 +2676,7 @@ export class World {
     roofShape = '',
     wallHex: number | null = null,
     roofHex: number | null = null,
-    facade: Facade | null = null,
+    look: Look | null = null,
   ): void {
     const n = poly.length / 2
     const contour: THREE.Vector2[] = []
@@ -2570,12 +2702,13 @@ export class World {
     }
     cx /= n
     cz /= n
-    const custom = facade ? null : this.shopWall(cx, cz)
-    const picked = facade?.wall ?? custom ?? wallHex ?? (rich && (kind === 'c' || kind === 's') ? 0xfff3e4 : town.paper[((salt % town.paper.length) + town.paper.length) % town.paper.length])
-    const wallColor = tint(picked, salt)
+    const custom = look ? null : this.shopWall(cx, cz)
+    const picked = look?.wall ?? custom ?? wallHex ?? (rich && (kind === 'c' || kind === 's') ? 0xfff3e4 : town.paper[((salt % town.paper.length) + town.paper.length) % town.paper.length])
+    // Downtown paint is chosen by hand. The rest is held back so no map tag turns a wall neon.
+    const wallColor = look ? new THREE.Color(picked) : tint(picked, salt)
     const pitched = Boolean(roofShape) && roofShape !== 'flat'
-    const roofColor = tint(facade?.roof ?? roofHex ?? (pitched ? town.roof : town.roofAlt), salt + 2)
-    const aoColor = (facade ? tint(facade.base, salt) : wallColor).clone().multiplyScalar(0.86)
+    const roofColor = tint(roofHex ?? (pitched ? town.roof : town.roofAlt), salt + 2)
+    const aoColor = (look ? new THREE.Color(look.base) : wallColor).clone().multiplyScalar(look ? 0.95 : 0.86)
     const cornerColor = wallColor.clone().multiplyScalar(0.9)
     let faces: number[][] = []
     try {
@@ -2588,7 +2721,9 @@ export class World {
       if (pts.length < 3) continue
       roofs.tri(pts[0].x, y1, pts[0].z, pts[1].x, y1, pts[1].z, pts[2].x, y1, pts[2].z, roofColor)
     }
-    if (roofShape && roofShape !== 'flat') this.raiseRoof(roofs, poly, y1, cx, cz, roofShape, roofColor)
+    if (roofShape === 'none') {
+      // Something else has roofed it.
+    } else if (roofShape && roofShape !== 'flat') this.raiseRoof(roofs, poly, y1, cx, cz, roofShape, roofColor)
     else this.dressRoof(roofs, poly, y1, cx, cz, roofColor, salt)
     let u = 0
     for (let i = 0; i < n; i++) {
@@ -2601,7 +2736,7 @@ export class World {
       const u2 = u + len / 3.2
       const contact = wallColor.clone().multiplyScalar(0.72)
       const contactTop = Math.min(y0 + 0.45, yTop - 0.3)
-      const aoTop = facade ? Math.min(Math.max(contactTop, y0 + 3.2), yTop - 0.35) : contactTop
+      const aoTop = look ? Math.min(Math.max(contactTop, y0 + 3.2), yTop - 0.35) : contactTop
       const vContact = (contactTop - y0) / 3.2
       const vAo = (aoTop - y0) / 3.2
       const vTop = (yTop - y0) / 3.2
@@ -2689,6 +2824,24 @@ export class World {
       const hx = cx + (hash01(salt) - 0.5) * Math.min(5.5, span * 0.18)
       const hz = cz + (hash01(salt + 4) - 0.5) * Math.min(5.5, span * 0.18)
       this.roofBox(roofs, hx, y1 + 0.5, hz, 1.55, 0.4, 1.1, color.clone().multiplyScalar(0.7))
+    }
+  }
+
+  /** Air handlers and a hatch, standing on a flat shop roof. */
+  private roofPlant(roofs: MeshBuilder, poly: number[], y: number): void {
+    const n = poly.length / 2
+    const salt = (poly[0] * 7 + poly[1]) | 0
+    const color = new THREE.Color(0x9b9c99)
+    const xs = poly.filter((_, i) => i % 2 === 0)
+    const zs = poly.filter((_, i) => i % 2 === 1)
+    const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]
+    const count = Math.min(7, Math.floor(((x1 - x0) * (z1 - z0)) / 170))
+    for (let i = 0; i < count; i++) {
+      const x = x0 + (x1 - x0) * (0.2 + hash01(salt + i * 7) * 0.6)
+      const z = z0 + (z1 - z0) * (0.2 + hash01(salt + i * 13) * 0.6)
+      const inside = [[-2, -2], [2, -2], [2, 2], [-2, 2]].every(([dx, dz]) => pointInPoly(x + dx, z + dz, poly))
+      if (n < 3 || !inside) continue
+      this.roofBox(roofs, x, y - 0.42, z, 1.6 + hash01(salt + i) * 1.2, 1 + hash01(salt + i * 3) * 0.5, 1.4, color)
     }
   }
 

@@ -1570,8 +1570,8 @@
    "geometry": {
     "type": "Point",
     "coordinates": [
-     -122.120802,
-     37.891799
+     -122.11772,
+     37.891611
     ]
    },
    "properties": {
@@ -1580,8 +1580,8 @@
     "description": "Streamline Moderne single-screen cinema opened Aug 21, 1941 (designed by William B. David); closed 2005; bought by the Park Theater Trust in Dec 2021; under renovation as a two-screen cinema, target reopening early 2027. Interior palette originally blues, ivory and maroon; 1941 neon marquee in storage at NeonWorks.",
     "address": "3558 Mt Diablo Blvd",
     "source": "https://parktheatertrust.org/history/ ; https://lamorindaweekly.com/articles/2026/park-theater-renovation-plans-and-timeline-presented-to-city-council/",
-    "coord_source": "US Census geocoder (address interpolation)",
-    "confidence": "medium",
+    "coord_source": "OSM building outline on Golden Gate Way, matched to photographs",
+    "confidence": "high",
     "people": [
      {
       "name": "Elwood P. Laws",
@@ -1892,8 +1892,8 @@
    "geometry": {
     "type": "Point",
     "coordinates": [
-     -122.11832,
-     37.89172
+     -122.118353,
+     37.891845
     ]
    },
    "properties": {
@@ -1902,8 +1902,8 @@
     "description": "Historic triangular town square at Mt Diablo Blvd and Moraga Rd. Elam Brown deeded the land in 1864; redesigned 1998-2001. Pony Express riders changed horses at this intersection in the early 1860s.",
     "address": "Mt Diablo Blvd & Moraga Rd",
     "source": "https://lafayette.granicus.com/MetaViewer.php?clip_id=764&meta_id=5405&view_id=16 ; https://www.lovelafayette.org/why-lafayette/about-lafayette/history-of-lafayette",
-    "coord_source": "approximate: Nominatim Plaza Drive",
-    "confidence": "low",
+    "coord_source": "middle of the plaza block, from OSM streets and photographs",
+    "confidence": "high",
     "people": [
      {
       "name": "Elam Brown",
@@ -1919,8 +1919,8 @@
    "geometry": {
     "type": "Point",
     "coordinates": [
-     -122.11813,
-     37.891637
+     -122.118364,
+     37.891581
     ]
    },
    "properties": {
@@ -1929,8 +1929,8 @@
     "description": "Shreve's store, post office and insurance agency, opened in the early 1860s; much remodeled with a false front. Named the Pioneer Store by Robert Elam McNeil in 1902.",
     "address": "3535 Plaza Way",
     "source": "https://lafayettehistory.org/local-sites/tour/",
-    "coord_source": "US Census geocoder (matched Plaza Dr; verify)",
-    "confidence": "low",
+    "coord_source": "OSM building outline on Plaza Drive, matched to photographs",
+    "confidence": "medium",
     "people": [
      {
       "name": "Benjamin Shreve",

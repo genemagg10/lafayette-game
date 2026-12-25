@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { inDowntown } from './downtown.ts'
 import type { ThenNow } from './eras.ts'
 import {
   historyApproximate,
@@ -52,8 +53,8 @@ interface Arrive {
 
 /**
  * Landmarks a local would name, plus the views worth keeping.
- * Park Theater and the plaza are placed from street addresses because the
- * bake's POI list did not tag them. The theater marquee is on the building.
+ * Park Theater and the plaza are placed by hand, because the bake's POI list did not
+ * tag them: the theater's door on Golden Gate Way, and the middle of the park.
  */
 export class Discover {
   readonly places: Spot[]
@@ -62,7 +63,6 @@ export class Discover {
   private readonly viewFound = new Set<string>()
   private readonly stories = new Map<string, StoryPoi>()
   private readonly propGroups = new Map<string, THREE.Group>()
-  private readonly marquee: { mat: THREE.MeshStandardMaterial; base: number }[] = []
   private readonly historyNotes = new Map<string, ThenNow>()
   private year = 2026
   private readonly ground: { sample: (x: number, z: number) => number; flag: (x: number, z: number) => number; inBounds: (x: number, z: number, margin?: number) => boolean }
@@ -117,8 +117,8 @@ export class Discover {
         id: 'theater',
         name: 'Park Theater',
         line: 'The marquee still faces Golden Gate Way. It opened in 1941.',
-        x: 368.8,
-        z: -422.9,
+        x: 639.6,
+        z: -402,
         radius: 28,
       },
       {
@@ -132,10 +132,10 @@ export class Discover {
       {
         id: 'plaza',
         name: 'Lafayette Plaza',
-        line: 'Elam and Margaret Brown Plaza. Lawn, cedar colonnades, the mill wheel, and the Lafayette statue.',
-        x: 536,
+        line: 'Elam and Margaret Brown Plaza. Lawn, a long pergola, the mill wheel, and the Lafayette statue.',
+        x: 584,
         z: -428,
-        radius: 36,
+        radius: 34,
       },
     ]
     this.views = [
@@ -259,7 +259,7 @@ export class Discover {
         line: row.poi.history,
         x: row.x,
         z: row.z,
-        radius: 42,
+        radius: chime(row.x, row.z),
       })
       this.stories.set(id, row.poi)
     })
@@ -291,7 +291,7 @@ export class Discover {
           line: feature.description,
           x,
           z,
-          radius: 42,
+          radius: chime(x, z),
         }
         this.places.push(spot)
         this.stories.set(id, {
@@ -428,31 +428,6 @@ export class Discover {
       g.add(upright, arm)
       g.position.set(cross.x, y(cross.x, cross.z), cross.z)
       this.propGroups.set('cross', g)
-      scene.add(g)
-    }
-    const plaza = this.places.find((p) => p.id === 'plaza')
-    if (plaza) {
-      const g = new THREE.Group()
-      const lawn = new THREE.Mesh(
-        new THREE.CircleGeometry(9.5, 20),
-        new THREE.MeshStandardMaterial({ color: 0x6ea34a, roughness: 0.95 }),
-      )
-      lawn.rotation.x = -Math.PI / 2
-      lawn.position.y = 0.08
-      const wood = new THREE.MeshStandardMaterial({ color: 0x8d5a3c, roughness: 0.8 })
-      const beam = (px: number, pz: number, rot: number) => {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.8, 0.18), wood)
-        post.position.set(px, 1.4, pz)
-        const top = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.12, 0.18), wood)
-        top.position.set(px, 2.75, pz)
-        top.rotation.y = rot
-        g.add(post, top)
-      }
-      beam(-2.2, -1.4, 0.4)
-      beam(2.4, 1.2, -0.3)
-      g.add(lawn)
-      g.position.set(plaza.x, y(plaza.x, plaza.z), plaza.z)
-      this.propGroups.set('plaza', g)
       scene.add(g)
     }
   }
@@ -653,11 +628,6 @@ export class Discover {
     return arrived
   }
 
-  /** Brighter marquee in 1955. Today restores the stand-in glow. */
-  setMarquee(hot: boolean): void {
-    for (const lamp of this.marquee) lamp.mat.emissiveIntensity = hot ? Math.max(1.15, lamp.base * 3) : lamp.base
-  }
-
   nearestUnfound(x: number, z: number): Spot | null {
     let best: Spot | null = null
     let bestD = 80
@@ -696,9 +666,12 @@ export class Discover {
 const LANDMARK_IDS = new Set(['reservoir', 'bart', 'cross', 'theater', 'library', 'plaza'])
 
 /** Invented meshes. The sentence is the only [Placeholder] on an otherwise sourced card. */
+/** How close you come before a researched place speaks up. Downtown they stand shoulder to shoulder. */
+const chime = (x: number, z: number) => (inDowntown(x, z) ? 16 : 42)
+
 const INVENTED_LOOK: Record<string, string> = {
-  theater: '[Placeholder] The brighter marquee is a stand-in for the Streamline Moderne front.',
-  plaza: 'The plaza is the lawn and the pergolas. No fountain is documented.',
+  theater: 'Drawn from photographs of the front. The sizes, and the films on the posters, are made up.',
+  plaza: 'The layout follows photographs and the map. No fountain is documented.',
   library: '[Placeholder] The present library building is still drawn on the veterans hall site.',
   reservoir: '[Placeholder] The rim path is today’s trail.',
 }

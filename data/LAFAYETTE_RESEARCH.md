@@ -89,7 +89,7 @@ Storefront colour, signage and materials are **unknown** for all of them because
 ## 3. Landmarks
 ### Park Theater
 Streamline Moderne single-screen cinema opened Aug 21, 1941 (designed by William B. David); closed 2005; bought by the Park Theater Trust in Dec 2021; under renovation as a two-screen cinema, target reopening early 2027. Interior palette originally blues, ivory and maroon; 1941 neon marquee in storage at NeonWorks.  
-*37.891799, -122.120802* (coords: US Census geocoder (address interpolation), confidence medium). Source: https://parktheatertrust.org/history/ ; https://lamorindaweekly.com/articles/2026/park-theater-renovation-plans-and-timeline-presented-to-city-council/
+*37.891611, -122.117720* (coords: OSM building outline on Golden Gate Way, matched to photographs, confidence high; the Census geocoder had placed it on Mt. Diablo Boulevard, 270 m west). Source: https://parktheatertrust.org/history/ ; https://lamorindaweekly.com/articles/2026/park-theater-renovation-plans-and-timeline-presented-to-city-council/
 
 ### Lafayette Library and Learning Center
 Library opened Nov 14, 2009, designed by Killefer Flammang Architects as a 'contemporary Craftsman' stone-and-wood building stepping down from Mt Diablo Blvd to First St. Its atrium honors Nobel laureate Glenn Seaborg. Built on the site of the 1938-39 WPA Veterans Memorial Building.  
@@ -129,11 +129,11 @@ New Veterans Memorial Center, dedicated May 30, 2005. It replaced the 1938-39 WP
 
 ### Lafayette Plaza
 Historic triangular town square at Mt Diablo Blvd and Moraga Rd. Elam Brown deeded the land in 1864; redesigned 1998-2001. Pony Express riders changed horses at this intersection in the early 1860s.  
-*37.891720, -122.118320* (coords: approximate: Nominatim Plaza Drive, confidence low). Source: https://lafayette.granicus.com/MetaViewer.php?clip_id=764&meta_id=5405&view_id=16 ; https://www.lovelafayette.org/why-lafayette/about-lafayette/history-of-lafayette
+*37.891845, -122.118353* (coords: middle of the block between Mt. Diablo Boulevard, Golden Gate Way, Plaza Drive and Moraga Road, from OSM streets and photographs, confidence high). Source: https://lafayette.granicus.com/MetaViewer.php?clip_id=764&meta_id=5405&view_id=16 ; https://www.lovelafayette.org/why-lafayette/about-lafayette/history-of-lafayette
 
 ### Pioneer Store (Benjamin Shreve's store)
 Shreve's store, post office and insurance agency, opened in the early 1860s; much remodeled with a false front. Named the Pioneer Store by Robert Elam McNeil in 1902.  
-*37.891637, -122.118130* (coords: US Census geocoder (matched Plaza Dr; verify), confidence low). Source: https://lafayettehistory.org/local-sites/tour/
+*37.891581, -122.118364* (coords: OSM building outline on Plaza Drive, matched to photographs, confidence medium). Source: https://lafayettehistory.org/local-sites/tour/
 
 ### Town Hall Theatre
 Built 1914 at School St and Moraga Rd by volunteers and the Lafayette Improvement Association. Theater use began with the Lafayette Playshop in 1941.  

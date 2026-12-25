@@ -8,6 +8,8 @@ export interface Lamp {
   z: number
   /** Which way the arm points, out over the road. */
   heading: number
+  /** A short black post with a glass lantern, as downtown, rather than an arm over the lanes. */
+  acorn?: boolean
 }
 
 const HEIGHT = 6.4
@@ -34,11 +36,71 @@ function poleGeometry(): THREE.BufferGeometry {
   return mergeGeometries([pole, base, collar, arm, head]) ?? pole
 }
 
+const POST = 3.7
+
+/** The pole banners: a gold sun over the hills, and the name of the place. */
+function bannerTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas')
+  canvas.width = 128
+  canvas.height = 256
+  const g = canvas.getContext('2d')
+  if (!g) throw new Error('Canvas unavailable')
+  g.fillStyle = '#4b2f73'
+  g.fillRect(0, 0, 128, 256)
+  g.fillStyle = '#f0b43c'
+  g.beginPath()
+  g.arc(64, 112, 34, Math.PI, 0)
+  g.fill()
+  g.strokeStyle = '#f0b43c'
+  g.lineWidth = 5
+  for (let i = 1; i < 8; i++) {
+    const t = Math.PI * (1 + i / 8)
+    g.beginPath()
+    g.moveTo(64 + Math.cos(t) * 42, 112 + Math.sin(t) * 42)
+    g.lineTo(64 + Math.cos(t) * 58, 112 + Math.sin(t) * 58)
+    g.stroke()
+  }
+  g.fillStyle = '#7f9a4c'
+  g.beginPath()
+  g.moveTo(0, 146)
+  g.lineTo(0, 118)
+  g.quadraticCurveTo(34, 92, 66, 118)
+  g.quadraticCurveTo(98, 98, 128, 114)
+  g.lineTo(128, 146)
+  g.fill()
+  g.fillStyle = '#fdf1d2'
+  g.textAlign = 'center'
+  g.font = '700 27px Outfit, system-ui, sans-serif'
+  g.fillText('Lafayette', 64, 186)
+  g.font = '600 20px Outfit, system-ui, sans-serif'
+  g.fillText('downtown', 64, 214)
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = 4
+  return tex
+}
+
+/** Fluted post, four-legged collar and a finial. The banner arm is on the pavement side. */
+function acornGeometry(): THREE.BufferGeometry {
+  const lathe = (pts: [number, number][], sides = 10) => new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), sides)
+  const post = lathe([[0.24, 0], [0.24, 0.12], [0.17, 0.2], [0.15, 0.62], [0.19, 0.68], [0.1, 0.8], [0.075, POST - 0.35], [0.12, POST - 0.28], [0.07, POST - 0.2], [0.16, POST]])
+  const cap = lathe([[0.17, POST + 0.5], [0.12, POST + 0.62], [0.03, POST + 0.7], [0.03, POST + 0.8], [0.001, POST + 0.84]])
+  const arm = new THREE.BoxGeometry(0.03, 0.03, 0.62)
+  arm.translate(0, 3, 0.34)
+  const foot = arm.clone()
+  foot.translate(0, -1.18, 0)
+  const parts = [post, cap, arm, foot]
+  return mergeGeometries(parts) ?? post
+}
+
 /** Street lamps near the player, with the pool of light each one leaves on the ground. */
 export class StreetLamps {
   private readonly lamps: (Lamp & { y: number })[]
   private readonly poles: THREE.InstancedMesh
   private readonly lenses: THREE.InstancedMesh
+  private readonly posts: THREE.InstancedMesh
+  private readonly globes: THREE.InstancedMesh
+  private readonly cloths: THREE.InstancedMesh
   private readonly lit: (Lamp & { y: number })[] = []
   private readonly at = new THREE.Vector2(Infinity, Infinity)
   private readonly glowMat: THREE.MeshStandardMaterial
@@ -46,17 +108,29 @@ export class StreetLamps {
   constructor(root: THREE.Object3D, lamps: Lamp[], height: Heightfield, glowMat: THREE.MeshStandardMaterial) {
     this.lamps = lamps.map((lamp) => ({ ...lamp, y: height.sample(lamp.x, lamp.z) }))
     this.glowMat = glowMat
-    this.poles = new THREE.InstancedMesh(poleGeometry(), new THREE.MeshStandardMaterial({ color: 0x23292a, roughness: 0.55, metalness: 0.35 }), CAPACITY)
+    const iron = new THREE.MeshStandardMaterial({ color: 0x23292a, roughness: 0.55, metalness: 0.35 })
+    this.poles = new THREE.InstancedMesh(poleGeometry(), iron, CAPACITY)
+    this.posts = new THREE.InstancedMesh(acornGeometry(), new THREE.MeshStandardMaterial({ color: 0x191c1c, roughness: 0.5, metalness: 0.3 }), CAPACITY)
+    const globe = new THREE.LatheGeometry([[0.1, 0], [0.18, 0.1], [0.215, 0.24], [0.19, 0.4], [0.13, 0.52]].map(([x, y]) => new THREE.Vector2(x, y + POST)), 10)
+    this.globes = new THREE.InstancedMesh(globe, glowMat, CAPACITY)
+    // Two faces back to back, so the name reads from both sides.
+    const cloth = mergeGeometries([1, -1].map((side) => new THREE.PlaneGeometry(0.56, 1.14).rotateY((side * Math.PI) / 2).translate(side * 0.006, 2.41, 0.36)))
+    this.cloths = new THREE.InstancedMesh(cloth, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, map: bannerTexture() }), CAPACITY)
     const lens = new THREE.BoxGeometry(0.2, 0.03, 0.5)
     lens.translate(0, HEIGHT + 0.165, -ARM)
     this.lenses = new THREE.InstancedMesh(lens, glowMat, CAPACITY)
     this.poles.castShadow = true
-    for (const mesh of [this.poles, this.lenses]) {
+    this.posts.castShadow = true
+    for (const mesh of this.meshes()) {
       mesh.name = 'street-lamps'
       mesh.frustumCulled = false
       mesh.count = 0
       root.add(mesh)
     }
+  }
+
+  private meshes(): THREE.InstancedMesh[] {
+    return [this.poles, this.lenses, this.posts, this.globes, this.cloths]
   }
 
   /** Redraw the list once you have walked far enough for it to matter. */
@@ -65,19 +139,26 @@ export class StreetLamps {
     this.at.set(eye.x, eye.z)
     this.lit.length = 0
     const frame = new THREE.Object3D()
+    const count = { arm: 0, post: 0 }
     for (const lamp of this.lamps) {
       const d = Math.hypot(lamp.x - eye.x, lamp.z - eye.z)
       if (d > RANGE || this.lit.length >= CAPACITY) continue
       frame.position.set(lamp.x, lamp.y, lamp.z)
       frame.rotation.y = -lamp.heading
       frame.updateMatrix()
-      this.poles.setMatrixAt(this.lit.length, frame.matrix)
-      this.lenses.setMatrixAt(this.lit.length, frame.matrix)
+      if (lamp.acorn) {
+        this.posts.setMatrixAt(count.post, frame.matrix)
+        this.globes.setMatrixAt(count.post, frame.matrix)
+        this.cloths.setMatrixAt(count.post++, frame.matrix)
+      } else {
+        this.poles.setMatrixAt(count.arm, frame.matrix)
+        this.lenses.setMatrixAt(count.arm++, frame.matrix)
+      }
       this.lit.push(lamp)
     }
-    for (const mesh of [this.poles, this.lenses]) {
-      mesh.count = this.lit.length
-      mesh.visible = this.lit.length > 0
+    for (const mesh of this.meshes()) {
+      mesh.count = mesh === this.poles || mesh === this.lenses ? count.arm : count.post
+      mesh.visible = mesh.count > 0
       mesh.instanceMatrix.needsUpdate = true
     }
   }
@@ -88,6 +169,10 @@ export class StreetLamps {
     if (power < 0.05) return
     for (const lamp of this.lit) {
       if (Math.hypot(lamp.x - eye.x, lamp.z - eye.z) > 190) continue
+      if (lamp.acorn) {
+        glow.put(lamp.x, lamp.y + 0.1, lamp.z, lamp.heading, 11, 11, power * 4)
+        continue
+      }
       const reach = ARM + 0.6
       glow.put(lamp.x + Math.sin(lamp.heading) * reach, lamp.y + 0.1, lamp.z - Math.cos(lamp.heading) * reach, lamp.heading, 17, 15, power * 5)
     }

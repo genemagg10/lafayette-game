@@ -4,27 +4,27 @@ import type { World } from './world.ts'
 
 const KEY = 'lafayette-days-found'
 
-/** Brass tokens on civic roofs. Coordinates are the baked POI footprints. */
+/** Brass tokens on civic roofs. Each sits on the highest roof of its building. */
 const ROOFS: CollectibleDef[] = [
   {
     id: 'roof-library',
     kind: 'roof',
-    x: 818,
-    z: -436.1,
+    x: 799.7,
+    z: -428.5,
     note: 'The library roof looks straight down Mt. Diablo Boulevard.',
   },
   {
     id: 'roof-hall',
     kind: 'roof',
-    x: 777.6,
-    z: -456.5,
-    note: 'Community hall keeps a flat roof and a long view west.',
+    x: 782.1,
+    z: -462.1,
+    note: 'From the community hall roof the boulevard runs west, all the way to the hills.',
   },
   {
     id: 'roof-town',
     kind: 'roof',
-    x: 622.2,
-    z: 20.6,
+    x: 624,
+    z: 19.8,
     note: 'Town hall is taller from up here than from the sidewalk.',
   },
 ]

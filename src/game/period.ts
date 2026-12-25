@@ -3,33 +3,14 @@ import { F_WATER } from './height.ts'
 import type { World } from './world.ts'
 
 /**
- * 1955 dressing that is not in the baked map: globe lamps and a remnant orchard.
- * Both are [Placeholder] looks. The group is hidden in every other year.
+ * 1955 dressing that is not in the baked map: a remnant orchard, which is a [Placeholder] look.
+ * The group is hidden in every other year.
  */
 export function dressFifties(world: World, stage: THREE.Object3D): void {
   const group = new THREE.Group()
-  group.name = 'fifties-boulevard'
-  const postMat = new THREE.MeshStandardMaterial({ color: 0x2a3138, roughness: 0.6, metalness: 0.25 })
-  const globeMat = new THREE.MeshStandardMaterial({
-    color: 0xfff1c8,
-    emissive: 0xffc56b,
-    emissiveIntensity: 0.85,
-    roughness: 0.35,
-  })
+  group.name = 'fifties-orchard'
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6a4a32, roughness: 0.9 })
   const leafMat = new THREE.MeshStandardMaterial({ color: 0x6e8f3a, roughness: 0.8 })
-  for (const z of [-418, -456]) {
-    for (let x = 340; x <= 760; x += 36) {
-      if ((world.height.flag(x, z) & F_WATER) !== 0) continue
-      const y = world.height.sample(x, z)
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 4.2, 6), postMat)
-      post.position.set(x, y + 2.1, z)
-      post.castShadow = true
-      const globe = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), globeMat)
-      globe.position.set(x, y + 4.25, z)
-      group.add(post, globe)
-    }
-  }
   const row0x = 520
   const row0z = -250
   for (let row = 0; row < 4; row++) {

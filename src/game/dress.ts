@@ -7,6 +7,7 @@ import { hash01, headingFromForward } from './math.ts'
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { foliageMaterial } from './materials.ts'
 import { parkedCar, type CarState } from './cars.ts'
+import { START } from './start.ts'
 
 /** A clipped shrub: a ball with its leaves standing off it. */
 function shrub(): THREE.BufferGeometry {
@@ -81,6 +82,11 @@ export function dressTown(
             // Leave the corners clear, so nobody parks on a crosswalk.
             if (gap && hash01(salt + 3) > 0.25 && !nearJunction(x, z, road.n, 11)) {
               const bay = at(4.55)
+              // The player's own cars wait at the park.
+              if (Math.min(Math.hypot(bay.x - START.car.x, bay.z - START.car.z), Math.hypot(bay.x - START.vintage.x, bay.z - START.vintage.z)) < 7) {
+                d += 11
+                continue
+              }
               // Parked with the traffic, so the other carriageway is on the left.
               const way = gap < 0 ? 1 : -1
               cars.push(parkedCar(bay.x, height.sample(bay.x, bay.z) + 0.1, bay.z, headingFromForward(dx * way, dz * way), salt))

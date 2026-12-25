@@ -8,7 +8,6 @@ import {
   RepeatWrapping,
   SRGBColorSpace,
   type Texture,
-  Vector2,
   Vector3,
 } from 'three/webgpu'
 import {
@@ -92,7 +91,7 @@ const nearby = smoothstep(float(35), float(130), positionView.length()).mul(-0.9
  * the 1×1 mip: Safari reads the smallest mips of a compressed texture as black, and dividing by
  * that turned every street and wall white. The ceiling keeps any other surprise from doing it.
  */
-function grain(name: SurfaceName, at: unknown, strength = 1) {
+function grain(name: SurfaceName, at: unknown, strength: number | typeof nearby = 1) {
   return mix(vec3(1, 1, 1), broadGrain(name, at), nearby.mul(strength))
 }
 
@@ -488,7 +487,9 @@ export function hillMaterial(): MeshStandardNodeMaterial {
   const parched = dryness(macro)
   const slope = mix(green, straw, parched)
   const yard = mix(green.mul(1.2), straw, smoothstep(0.52, 0.72, macro).mul(hillDry).mul(0.55))
-  const town = vec3(0.36, 0.33, 0.28).mul(grain('concrete', xz.mul(0.22), 0.7)).mul(macro.mul(0.5).add(0.75))
+  // Between the buildings: planting beds and bark, greener where the noise says someone waters them.
+  const beds = mix(vec3(0.125, 0.115, 0.062).mul(grain('soil', xz.mul(0.4))), green.mul(1.05), smoothstep(0.3, 0.72, noiseAt(turned.mul(0.021)).r))
+  const town = beds.mul(macro.mul(0.5).add(0.75))
   const albedo = mix(mix(town, slope, hill), yard, lawn)
   // The painted vertex tint only keeps its light-and-dark, not its flat colour.
   const tone = vertexColor().dot(vec3(0.33, 0.34, 0.33)).mul(1.1).add(0.62).clamp(0.7, 1.15)
@@ -513,29 +514,9 @@ export function facadeMaterial(roughness = 0.9, map: SurfaceName = 'plaster', sc
   const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness, metalness: 0, vertexColors: true })
   const at = uv().mul(scale)
   const streak = noiseAt(vec2(uv().x.mul(0.9), uv().y.mul(0.06))).g
-  material.colorNode = grain(map, at).mul(streak.mul(0.34).add(0.82)) as never
-  return material
-}
-
-/** Board-and-batten: a vertical groove every 0.4 m along the wall UV (1 unit = 3.2 m). */
-export function battenMaterial(): MeshStandardNodeMaterial {
-  const material = facadeMaterial(0.9, 'wood', 0.8)
-  const canvas = document.createElement('canvas')
-  canvas.width = 64
-  canvas.height = 8
-  const g = canvas.getContext('2d')
-  if (g) {
-    g.fillStyle = 'rgb(128,128,255)'
-    g.fillRect(0, 0, 64, 8)
-    g.fillStyle = 'rgb(96,128,255)'
-    for (let x = 0; x < 64; x += 8) g.fillRect(x, 0, 2, 8)
-  }
-  const tex = new CanvasTexture(canvas)
-  tex.colorSpace = LinearSRGBColorSpace
-  tex.wrapS = RepeatWrapping
-  tex.wrapT = RepeatWrapping
-  material.normalMap = tex
-  material.normalScale = new Vector2(0.55, 0.55)
+  // Small repeats, such as bricks, shimmer in bands once a course is finer than a pixel.
+  const fine = scale > 1.5 ? smoothstep(16, 55, positionView.length()).oneMinus() : 1
+  material.colorNode = grain(map, at, fine).mul(streak.mul(0.2).add(0.9)) as never
   return material
 }
 
