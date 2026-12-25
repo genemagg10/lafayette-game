@@ -29,7 +29,7 @@ Oakland East, from the USGS National Map. The county's 2022 scan does not reach 
 
 A building is a set of rectangular wings. For each one the fit finds the plan, the height of the
 eaves, the pitch, and which sides slope, by trying every combination against the scan points and
-keeping the one that lies closest. 6,315 of 6,345 houses and all 147 downtown buildings are fitted.
+keeping the one that lies closest. 6,314 of 6,344 houses and all 147 downtown buildings are fitted.
 In half of the downtown buildings, 96% or more of the points lie within 25 cm of the drawn roof.
 
 The scan and the photographs look straight down, so they say nothing about walls. Siding, windows,

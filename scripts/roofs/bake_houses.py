@@ -23,7 +23,7 @@ SOLID = STREET | {'primary', 'trunk', 'motorway', 'motorway_link', 'primary_link
 HALL = 900
 downtown = lambda x, z: 20 < x < 1040 and -720 < z < -220
 campus = lambda x, z: (2140 < x < 2340 and -2220 < z < -1980) or (2280 < x < 2520 and -1960 < z < -1650)
-landmark = lambda x, z: math.hypot(x - 624, z - 20) < 10
+landmark = lambda x, z: any(math.hypot(x - a, z - b) < 10 for a, b in [(624, 20), (-92.4, -376.3)])
 # Neighborhoods: box in game metres, median year its houses were built (homes.com local guides, 2026).
 ERAS = [
     ('Burton Valley', 1400, 600, 2899, 2226, 1958),

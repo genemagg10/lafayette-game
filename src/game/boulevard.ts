@@ -239,13 +239,13 @@ export function fiestaTower(site: Site, top: number): void {
     h.box('trim', -0.12, w + 0.12, y + 0.5, y + 0.72, 0, 0.14, light, 'b')
     h.box('trim', 0.2, w - 0.2, y + 3.25, y + 3.45, 0, 0.1, light, 'b')
   }
-  g.hip('tile', 0, w, -w, 0, eave, 1.15, hex(0xb5684a), { over: 0.55, trim: hex(0x6b4a34) })
+  g.hip('tile', 0, w, -w, 0, eave, 1.15, hex(0xad7159), { over: 0.55, trim: hex(0x6b4a34) })
   g.round('trim', w / 2, -w / 2, eave + 1.2, eave + 1.9, 0.06, 0.02, hex(0x3a3732), 6)
 }
 
 /** Pillar, 3515 Mt. Diablo Boulevard: white brick with one tall glazed arch and square bays beside it. */
 export function pillar(site: Site): void {
-  const { f, w } = frontage(site, 689.8, -448.2, 659, -448.5)
+  const { f, w } = frontage(site, 689.8, -448.75, 659, -448.95)
   const white = hex(0xe4ddcf)
   const dark = hex(0x24211f)
   const top = 7.2
@@ -257,18 +257,20 @@ export function pillar(site: Site): void {
     { a: w - 21.2, b: w - 18.4, y0: 0.3, y1: 3.6 },
     { a: w - 24.5, b: w - 21.7, y0: 0.3, y1: 3.6 },
   ]
-  f.wall('brick', rect(0, w, -1.6, top), [arch, ...bays], 0.12, white, 0.75)
-  f.pane(arch.a, arch.b, 0, 5.4, -0.62, 0.3)
+  f.wall('brick', rect(0, w, -1.6, top), [arch, ...bays], 0.12, white, 0.42)
+  // The front stands taller than the roofs behind it, so its back shows from the plaza.
+  f.box('brick', 0, w, 3.6, top, -0.28, 0.12, white, 'fut')
+  f.pane(arch.a, arch.b, 0, 5.4, -0.3, 0.3)
   const mid = (arch.a + arch.b) / 2
-  for (const s of [mid - 1.2, mid, mid + 1.2]) f.box('trim', s - 0.05, s + 0.05, 0, 5.3, -0.62, -0.52, dark, 'ub')
-  for (const y of [2.5, 3]) f.box('trim', arch.a, arch.b, y - 0.05, y + 0.05, -0.62, -0.52, dark, 'b')
+  for (const s of [mid - 1.2, mid, mid + 1.2]) f.box('trim', s - 0.05, s + 0.05, 0, 5.3, -0.3, -0.2, dark, 'ub')
+  for (const y of [2.5, 3]) f.box('trim', arch.a, arch.b, y - 0.05, y + 0.05, -0.3, -0.2, dark, 'b')
   // Raised rings of brick follow the arch.
   for (let i = 0; i < 18; i++) {
     const at = (t: number, k: number): [number, number] => [mid + Math.cos(t) * k, 3 + Math.sin(t) * k]
     const [t0, t1] = [Math.PI * (1 - i / 18), Math.PI * (1 - (i + 1) / 18)]
     f.slab('brick', [at(t0, 2.4), at(t1, 2.4), at(t1, 2.95), at(t0, 2.95)], 0.1, 0.24, hex(0xf0eadd))
   }
-  for (const bay of bays) f.window(bay.a, bay.b, bay.y0, bay.y1, -0.62, 0.2 + bay.a * 0.03, dark, { cols: 2, rows: 3, upstairs: false })
+  for (const bay of bays) f.window(bay.a, bay.b, bay.y0, bay.y1, -0.3, 0.2 + bay.a * 0.03, dark, { cols: 2, rows: 3, upstairs: false })
   f.box('trim', -0.1, w + 0.1, top - 0.1, top + 0.14, -0.3, 0.3, white)
   f.box('brick', 0, w, top - 0.62, top - 0.3, 0.12, 0.2, hex(0xf0eadd), 'b')
   write(site, f, w - 9, w - 3.6, 4.5, 5.5, 0.15, words('PILLAR', { ink: '#23211f', size: 0.95 }), 0.4)

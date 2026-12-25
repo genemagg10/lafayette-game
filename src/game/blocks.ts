@@ -38,7 +38,7 @@ interface Known extends Partial<Look> {
   z: number
 }
 
-const CLAY = 0xb5684a
+const CLAY = 0xad7159
 const OCHRE = 0xdfb676
 const SOUTH: [number, number] = [0, 1]
 const NORTH: [number, number] = [0, -1]
@@ -50,9 +50,9 @@ const FIESTA: Partial<Look> = { skin: 'stucco', wall: OCHRE, base: 0xd0a566, tri
 /** The Clocktower shops: greige shingle, white trim, dark cornice. */
 const CLOCK: Partial<Look> = { skin: 'shingle', wall: 0xb7ab98, base: 0xc4b9a6, trim: 0xf4f0e6, roof: 0x5b5751, cover: 'shingle' }
 /** Lafayette Mercantile: cream stucco over a deep blue street level, clay tile, slate blue windows. */
-const MERCANTILE: Partial<Look> = { skin: 'stucco', wall: 0xf0e8d6, base: 0x43567e, trim: 0xf7f1e2, sash: 0x59618c, cloth: 0x2d3d66, roof: 0xb06f4e, cover: 'tile' }
+const MERCANTILE: Partial<Look> = { skin: 'stucco', wall: 0xf0e8d6, base: 0x566178, trim: 0xf7f1e2, sash: 0x666b7e, cloth: 0x3b4560, roof: 0xa97a61, cover: 'tile' }
 /** Plaza Center and its neighbours: cream stucco under a wide apron of orange tile. */
-const PLAZA: Partial<Look> = { skin: 'stucco', wall: 0xe9dabb, base: 0xdcc8a2, trim: 0xf3ead6, roof: 0xc07450, cover: 'tile', cloth: 0x2d5743 }
+const PLAZA: Partial<Look> = { skin: 'stucco', wall: 0xe9dabb, base: 0xdcc8a2, trim: 0xf3ead6, roof: 0xb67f64, cover: 'tile', cloth: 0x2d5743 }
 
 /**
  * Buildings whose real fronts we have looked at in photographs, by the middle of their map outline.
@@ -60,7 +60,7 @@ const PLAZA: Partial<Look> = { skin: 'stucco', wall: 0xe9dabb, base: 0xdcc8a2, t
  */
 const KNOWN: Known[] = [
   // Safeway: a cream box behind a long tiled arcade on square columns.
-  { x: 486.2, z: -537.7, ...PLAZA, wall: 0xeadfc6, base: 0xe2d2b2, roof: 0xc27a52, cloth: 0xe2d2b2, sash: 0x3a3a3a, arcade: { post: 0xeadfc6, thick: 0.62 }, faces: [SOUTH], blind: true },
+  { x: 486.2, z: -537.7, ...PLAZA, wall: 0xeadfc6, base: 0xe2d2b2, roof: 0xb88266, cloth: 0xe2d2b2, sash: 0x3a3a3a, arcade: { post: 0xeadfc6, thick: 0.62 }, faces: [SOUTH], blind: true },
   // La Fiesta Square and the shops east of it.
   { x: 438.1, z: -406.9, ...FIESTA },
   { x: 440, z: -387.7, ...FIESTA },
@@ -98,7 +98,10 @@ const KNOWN: Known[] = [
   { x: 643.1, z: -498.3, ...PLAZA, wall: 0xe0c79c, faces: [SOUTH, NORTH] },
   // White painted brick with one arched window.
   { x: 675.5, z: -424.3, bare: NORTH, skin: 'brick', wall: 0xf1eee7, base: 0xe6e2d8, trim: 0x33312e, sash: 0x26282a, cloth: 0x26282a },
-  { x: 630.1, z: -437, skin: 'stucco', wall: 0xf3efe6, base: 0xe6e0d3, trim: 0xffffff, cloth: 0x33403c },
+  // The shops behind the pumps of the two downtown gas stations, finished to go with the tiled canopies
+  // in stations.ts. No photograph of these two.
+  { x: 652.6, z: -432.2, ...PLAZA, cloth: 0xdcc8a2, faces: [WEST] },
+  { x: 722.8, z: -523.3, ...PLAZA, cloth: 0xdcc8a2, faces: [SOUTH] },
   // Moraga Road.
   { x: 611.5, z: -265.9, skin: 'stucco', wall: 0xdccaa8, base: 0xc3ab84, trim: 0xf1e6ce, cloth: 0x2d5743, roof: 0x9d6a4e, cover: 'tile' },
   { x: 596.8, z: -353.9, skin: 'siding', wall: 0xf3f1eb, base: 0xe4e0d6, trim: 0xffffff, sash: 0x2b2b2b, cloth: 0x26282a, roof: 0x34343a, cover: 'shingle' },

@@ -63,7 +63,7 @@ function slopeTint(row: ShopRow, tile: boolean): number {
     sum = sum.map((v, i) => v + rgb(w[7])[i] * area(w))
     n += area(w)
   }
-  if (!n) return tile ? 0xb5684a : 0x6b665f
+  if (!n) return tile ? 0xad7159 : 0x6b665f
   const c = sum.map((v) => v / n)
   const mean = (c[0] + c[1] + c[2]) / 3
   const level = tile ? Math.max(118, mean * 0.95) : Math.max(72, 62 + (mean - 85) * 0.9)
