@@ -1,7 +1,8 @@
-import { clocktower, fiestaTower, garrett, pillar } from './boulevard.ts'
+import { clocktower, fiestaTower, garrett, pillar, safeway } from './boulevard.ts'
 import { communityHall, library, townHall } from './civic.ts'
 import { plazaPark, plazaRow } from './plaza.ts'
 import type { Site } from './site.ts'
+import { boulevard76, plazaChevron, westChevron } from './stations.ts'
 import { parkTheater } from './theater.ts'
 
 interface Landmark {
@@ -24,9 +25,12 @@ const KNOWN: Landmark[] = [
   { x: 580.3, z: -388.1, build: nothing },
   { x: 818, z: -436.1, build: library },
   { x: 777.6, z: -456.5, build: communityHall },
+  { x: 630.1, z: -437, build: plazaChevron },
+  { x: 715, z: -502.6, build: boulevard76 },
   { x: 286.5, z: -365, accent: clocktower },
-  { x: 438.1, z: -406.9, accent: fiestaTower },
+  { x: 440, z: -387.7, accent: fiestaTower },
   { x: 675.5, z: -424.3, accent: pillar },
+  { x: 486.2, z: -537.7, accent: safeway },
 ]
 
 /** Places the map has no outline for. Each belongs to the tile its middle falls in. */
@@ -34,6 +38,8 @@ const LOOSE: { x: number; z: number; build: (site: Site) => void }[] = [
   { x: 584, z: -427, build: plazaPark },
   { x: 331, z: -376, build: garrett },
   { x: 624, z: 20, build: townHall },
+  // Outside downtown, where an outline would come up as a house. scripts/roofs leaves it out of homes.json.
+  { x: -92.4, z: -376.3, build: westChevron },
 ]
 
 export function landmarkAt(x: number, z: number): Landmark | undefined {
@@ -49,6 +55,7 @@ const OPEN: [x: number, z: number, r: number][] = [
   [328, -404, 7],
   [282, -398, 9],
   [434, -420, 7],
+  [434, -378, 7],
   [676, -455, 8],
   [640, -404, 14],
   [600, -408, 12],
