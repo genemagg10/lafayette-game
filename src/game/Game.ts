@@ -1,3 +1,4 @@
+import { lettering } from './pieces.ts'
 import * as THREE from 'three'
 import { F_BUILDING, F_WATER, Heightfield } from './height.ts'
 import type { HomeRow } from './homes.ts'
@@ -395,6 +396,7 @@ export class Game {
         loadSplatManifest(base),
         loadEraCopy(base),
         loadHistory(base),
+        lettering(),
       ])
       this.hud.building(0.3)
       this.eraLines = eraLines
