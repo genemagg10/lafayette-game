@@ -1,6 +1,17 @@
 import * as THREE from 'three'
 import { Frame, type P, type Skins } from './kit.ts'
+import type { Ring } from './paving.ts'
 import type { Lettering, Panel } from './skins.ts'
+
+export interface Sheet {
+  /** Metres above the ground. */
+  lift?: number
+  holes?: Ring[]
+  /** Only these triangles of the ring. */
+  tris?: number[][]
+  /** Over the asphalt too, where there is any. */
+  street?: boolean
+}
 
 /** What a landmark needs from the tile it stands in. */
 export interface Site {
@@ -11,6 +22,10 @@ export interface Site {
   block(poly: number[], top: number): void
   /** A clump of leaves: a shrub, a vine, a hedge. Middle, then how wide and tall it is. */
   bush(x: number, y: number, z: number, wide: number, tall: number, tint?: number): void
+  /** A low mound of leaves without a shadow of its own, for beds that take hundreds. */
+  clump(x: number, y: number, z: number, wide: number, tall: number, tint?: number): void
+  /** Pavers, turf or bark, or concrete, laid over the ground in one sheet. Wild grass keeps off it. */
+  lay(what: 'paver' | 'sod' | 'slab', ring: Ring, color: THREE.Color, sheet?: Sheet): void
   /** Brick paving from the foot of a wall out to the street. */
   pave(x1: number, z1: number, x2: number, z2: number): void
 }

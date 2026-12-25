@@ -125,7 +125,7 @@ export class Discover {
       {
         id: 'plaza',
         name: 'Lafayette Plaza',
-        line: 'Elam and Margaret Brown Plaza. Lawn, a long pergola, the mill wheel, and the Lafayette statue.',
+        line: 'Elam and Margaret Brown Plaza. A lawn between two vine pergolas, the millstone, the flagpole, and the Marquis de Lafayette in bronze.',
         x: 584,
         z: -428,
         radius: 34,
@@ -433,7 +433,10 @@ export class Discover {
     return out
   }
 
-  /** Fifteen public spots from the part-2 spec. The license age and the Power Plant name are left out. */
+  /**
+   * Fifteen public spots from the part-2 spec, then downtown's art from the city's own list. The license
+   * age and the Power Plant name are left out.
+   */
   private addHiddenGems(origin: { lat: number; lon: number }): void {
     const mLat = 111320
     const mLon = 111320 * Math.cos((origin.lat * Math.PI) / 180)
@@ -453,6 +456,10 @@ export class Discover {
       { id: 'gem-jakovina', name: 'Petar Jakovina Trail footbridge', line: 'A footbridge on a neighborhood trail.', lat: 37.90115, lon: -122.11671 },
       { id: 'gem-trail-bridge', name: 'Lafayette-Moraga Trail footbridge', line: 'A footbridge by Stanley on the electric railway line that ran from 1913 to 1957.', lat: 37.88793, lon: -122.11291 },
       { id: 'gem-leigh', name: 'Leigh Creekside Park', line: 'A small park on the creek, off the main road.', lat: 37.89118, lon: -122.11169 },
+      { id: 'gem-mural', name: 'Unity in Diversity', line: 'A panther, a dragon and monarchs among flowers. Artists of 333 Arts painted the wall at Oak Hill Road in 2020 and 2021.', lat: 37.892051, lon: -122.12072 },
+      { id: 'gem-boxes', name: 'Early Downtown', line: 'A signal box wrapped in old photographs. Four more stand along the boulevard, each with its own chapter of town history.', lat: 37.891827, lon: -122.118825 },
+      { id: 'gem-mercantile', name: 'Mercantile fountain', line: 'Laurel True’s sea of broken tile, in the brick court behind the arch.', lat: 37.89127, lon: -122.12327 },
+      { id: 'gem-bronze', name: 'Bronze water sculpture', line: 'Archie Held’s six wavy exclamation points, standing in a curved pool since 2013.', lat: 37.892882, lon: -122.113521 },
     ]
     for (const gem of gems) {
       let x = (gem.lon - origin.lon) * mLon

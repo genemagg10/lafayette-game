@@ -1,4 +1,6 @@
+import { bannerBoard, historyBoxes, mercantileArch, mercantileCourt, unityMural, waterSculpture } from './art.ts'
 import { clocktower, fiestaTower, garrett, pillar, safeway } from './boulevard.ts'
+import { parkingDeck } from './deck.ts'
 import { communityHall, library, townHall } from './civic.ts'
 import {
   birdRow, blossoms, brant, cemetery, donsField, fireFlag, komorebi, memorialGazebo, methodistTower, overEasy, parkHotel,
@@ -35,11 +37,18 @@ const KNOWN: Landmark[] = [
   { x: 440, z: -387.7, accent: fiestaTower },
   { x: 675.5, z: -424.3, accent: pillar },
   { x: 486.2, z: -537.7, accent: safeway },
+  { x: 358.1, z: -448.6, accent: unityMural },
+  { x: 151.6, z: -351.9, build: mercantileArch },
 ]
 
 /** Places the map has no outline for. Each belongs to the tile its middle falls in. */
 const LOOSE: { x: number; z: number; build: (site: Site) => void }[] = [
   { x: 584, z: -427, build: plazaPark },
+  { x: 911, z: -430, build: parkingDeck },
+  { x: 152, z: -364, build: mercantileCourt },
+  { x: 1011.2, z: -545.8, build: waterSculpture },
+  { x: 534, z: -463.6, build: bannerBoard },
+  ...historyBoxes,
   { x: 331, z: -376, build: garrett },
   { x: 624, z: 20, build: townHall },
   // Outside downtown, where an outline would come up as a house. scripts/roofs leaves it out of homes.json.

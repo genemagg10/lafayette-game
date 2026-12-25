@@ -1,147 +1,229 @@
 import * as THREE from 'three'
-import { Frame, rect } from './kit.ts'
-import { SERIF, frontage, hex, words, write, type Site } from './site.ts'
+import { bench, bin, foot, planter } from './furniture.ts'
+import { Frame, rect, type P } from './kit.ts'
 import { hash01 } from './math.ts'
+import type { Ring } from './paving.ts'
+import { bed, inset } from './planting.ts'
+import { SERIF, frontage, hex, words, write, type Paint, type Site } from './site.ts'
 
 const TIMBER = 0x4a3426
-const STONE = 0xb9ab95
+const STONE = 0xb3a58f
+/** Laid over red clay in the picture of the pavers, these two come out as the plaza's own colors. */
+const PAVER = new THREE.Color(0.87, 1.05, 1.27)
+const WAY = new THREE.Color(0.6, 0.92, 1.12)
 
-/** The park's own corners: Mt. Diablo Boulevard, Golden Gate Way, Plaza Drive, Moraga Road. */
-const EDGE: [number, number][] = [
-  [563.8, -437],
-  [566.2, -439.6],
-  [601, -445.4],
-  [604.2, -442.8],
-  [606, -438],
-  [610.2, -430],
-  [614.6, -425.2],
-  [610.8, -421.6],
-  [601, -420.6],
-  [564.2, -412.4],
+/**
+ * Plaza Park as the laser scan of 2018 saw it, checked against the city's and the history societies'
+ * notes: a lawn between two vine pergolas that run with Moraga Road, not along Plaza Way. Everything is
+ * in map metres, north up, going round each shape.
+ */
+const LAWN: Ring = [[571, -432.5], [586, -434.1], [601, -435.5], [602.3, -422.5], [592, -421.2], [571.8, -418.7]]
+
+/** Paving from the back of one planting strip to the back of the next. */
+const FLOOR: Ring = [
+  [563, -436.8], [563.6, -438], [564.7, -438.8], [566, -439.2], [566.4, -436.9], [571.2, -437.9], [580, -438.7], [590, -440.5], [600.6, -442.3], [600.4, -445.3], [602, -444.8],
+  [603.4, -443.3], [603.9, -441.6], [605.2, -438], [606, -434], [607, -430.2], [608, -427.4], [609.2, -425], [609.3, -421.5], [607.9, -421.4], [601, -419.8], [600.4, -420.1],
+  [599, -421.5], [595.4, -421.3], [590.8, -418.8], [587.4, -420.3], [585.4, -420.1], [581.2, -417], [577.4, -418.8], [574.9, -418.6], [572.6, -417.1], [569.2, -416.6], [567.9, -415.8],
+  [567.2, -416.2], [566.2, -416.4], [565.8, -421], [565.2, -429], [564.8, -433.9], [563, -434.4],
 ]
 
-/** Plaza Park: the lawn, the stage, the long vine pergola and the old mill wheel. No fountain. */
-export function plazaPark(site: Site): void {
-  const { skins, ground } = site
-  const cx = 584
-  const cz = -427.5
-  const lift = 0.09
-  const flat = (skin: 'stone' | 'trim' | 'turf', ring: [number, number][], up: number, color: THREE.Color) => {
-    // A fan about the middle, following the ground. Rings here run clockwise on the map, so they face up.
-    const mid = ring.reduce((a, p) => [a[0] + p[0] / ring.length, a[1] + p[1] / ring.length], [0, 0])
-    const put = ([x, z]: number[]) => skins[skin].vertex(x, ground(x, z) + up, z, 0, 1, 0, x / 3.2, -z / 3.2, color)
-    for (let i = 0; i < ring.length; i++) {
-      const a = ring[i]
-      const b = ring[(i + 1) % ring.length]
-      const turn = (a[0] - mid[0]) * (b[1] - mid[1]) - (a[1] - mid[1]) * (b[0] - mid[0])
-      put(mid)
-      put(turn > 0 ? b : a)
-      put(turn > 0 ? a : b)
-    }
-  }
-  flat('stone', EDGE, lift, hex(0xc9b698))
-  const lawn: [number, number][] = []
-  for (let i = 0; i < 28; i++) {
-    const t = (i / 28) * Math.PI * 2
-    lawn.push([577.5 + Math.cos(t) * 11.6 - Math.sin(t) * 0.8, -426.6 + Math.sin(t) * 5.6 + Math.cos(t) * -1.6])
-  }
-  flat('trim', lawn.map(([x, z]) => [577.5 + (x - 577.5) * 1.05, -426.6 + (z + 426.6) * 1.08]), lift + 0.03, hex(0xa99a84))
-  flat('turf', lawn, lift + 0.06, hex(0x5f7d38))
+/** The strips along the curbs, and the bed that ends in the statue. */
+const STRIPS: Ring[] = [
+  [[571.2, -437.9], [571.4, -440.4], [577.8, -441.7], [585.7, -443.2], [597.7, -445.3], [600.4, -445.3], [600.6, -442.3], [590, -440.5], [580, -438.7]],
+  [[563, -434.4], [564.8, -433.9], [565.2, -429], [565.8, -421], [566.2, -416.4], [567.9, -415.8], [567.7, -412.9], [564.1, -412.5], [563.7, -418], [563.2, -426]],
+  [[603.9, -441.6], [604.7, -440.3], [607.3, -434.6], [608.3, -432.7], [610.8, -429.4], [614.6, -425.1], [614.5, -424.5], [613.3, -423.9], [611, -421.7], [609.3, -421.5], [609.2, -425], [608, -427.4], [607, -430.2], [606, -434], [605.2, -438]],
+]
+const CORNER_BED: Ring = [[566, -439.2], [571.4, -440.4], [571.2, -437.9], [566.4, -436.9]]
 
-  // Frame along Plaza Drive, facing the boulevard: s runs west, d runs north into the park.
-  const y = ground(cx, cz)
-  const f = new Frame(skins, 602.5, -420.8, -0.9884, 0.1519, y)
-  pergola(site, f)
-  stage(site, f)
-  wheel(site)
+/** Knee high boxes, each with its tree: middle, and half their width. */
+const PLANTERS: [number, number, number][] = [
+  [569.7, -434.9, 0.95], [574.5, -434.9, 1.1], [579.3, -435.6, 1.15], [589.5, -437.1, 1.2], [594.6, -437.5, 1.2], [599.7, -437.7, 1.1],
+  [572.2, -416, 1.1], [581.8, -417.7, 1.2], [591.8, -419.5, 1.2], [602, -420.3, 1],
+]
+
+/** Plaza Way is paved from the park to the shops, and as far as Golden Gate Way. */
+const PLAZA_WAY: Ring = [
+  [563.9, -412.3], [567.6, -412.6], [567.9, -415.9], [569.3, -416.8], [572.6, -417.3], [574.9, -418.8], [577.4, -419], [581.2, -417.2], [585.4, -420.3], [587.4, -420.5], [590.8, -419],
+  [595.4, -421.5], [599, -421.7], [600.7, -420], [607.9, -421.6], [610.9, -421.4], [613.6, -423.8], [618.6, -422.1], [621.4, -420.4], [628.2, -415.8], [630.2, -414],
+  [632.1, -411.4], [631.2, -405.2], [626.9, -402.3], [626, -403.6], [613, -402], [612, -400], [599, -399], [598, -399.6], [568, -396.2], [566.6, -397.4], [567.2, -400], [567, -402.3], [567.6, -404.4], [564.6, -404.9],
+]
+const WAY_BEDS: Ring[] = [
+  [[571.6, -404.4], [571.4, -407], [572.6, -409], [575.4, -409.1], [577.1, -407.6], [577.1, -405.2], [575.6, -403.9], [573, -403.7]],
+  [[607, -402.5], [606.9, -405], [607.7, -405.6], [609, -405.7], [609.6, -405.2], [609.4, -403]],
+  [[615.3, -418.7], [617.8, -421.6], [618.8, -421.8], [620.6, -420.4], [619, -416.9], [615.8, -416.6]],
+  [[611, -413], [614.4, -416.4], [616.2, -414.6], [616.6, -410.6], [613.2, -409.1], [612.2, -409.5]],
+  [[621, -413.4], [621.6, -417.8], [625.6, -416], [625.2, -412.4]],
+  [[626.8, -413.8], [628.4, -415.2], [629.9, -414.1], [628.3, -412.4], [627, -411.8]],
+  [[564.7, -404.6], [567.3, -404.2], [566.8, -402.3], [567, -400], [566, -398.4], [565.2, -399]],
+]
+const DRAIN: Ring = [[571.9, -404.2], [592, -407.2], [613, -410.2], [613.1, -409.85], [592, -406.85], [572, -403.85]]
+
+/** Plaza Park: the lawn, the two pergolas, the millstone, the flagpole and the Marquis. No fountain. */
+export function plazaPark(site: Site): void {
+  site.lay('paver', PLAZA_WAY, WAY, { street: true, lift: 0.018 })
+  site.lay('slab', DRAIN, hex(0x77726b), { street: true, lift: 0.026 })
+  site.lay('paver', FLOOR, PAVER, { lift: 0.022, holes: [LAWN] })
+  site.lay('slab', LAWN, hex(0xc9c0b0), { lift: 0.03, holes: [inset(LAWN, 0.18)] })
+  site.lay('sod', inset(LAWN, 0.16), hex(0x4f6f2e), { lift: 0.045 })
+  for (const ring of STRIPS) bed(site, ring, { tall: 0.46 })
+  bed(site, CORNER_BED, { tall: 0.34, gap: 0.6, edge: 0.25, kinds: [0xd8574e, 0xe8c04e, 0xf1ece0] })
+  for (const [i, ring] of WAY_BEDS.entries()) bed(site, ring, { tall: 0.5, kinds: i % 2 ? [undefined, 0x8f7fc0, undefined] : [undefined, undefined, 0xb9a95a] })
+
+  const south = new Frame(site.skins, 584, -428, 0.9925, -0.1222, site.ground(584, -428))
+  for (const [i, [x, z, half]] of PLANTERS.entries()) {
+    const [s, d] = [(x - south.x) * south.ux + (z - south.z) * south.uz, (x - south.x) * south.nx + (z - south.z) * south.nz]
+    planter(site, south, s, d, half, STONE, [0xd8574e, 0x8f7fc0, 0xe8c04e][i % 3])
+  }
+  // Benches look at the lawn from both long sides.
+  const north = south.at(0, 0, Math.PI)
+  for (const s of [-7.1, 3.1, 8.05]) bench(site, south, s, -8.05)
+  for (const s of [-12, -1.7, 7.5]) bench(site, north, s, -8.5)
+  bin(site, south, -2.9, -8.3)
+  bin(site, south, -6.6, 9)
+
+  westPergola(site)
+  eastPergola(site)
   statue(site)
-  beds(site)
+  flagpole(site)
   sign(site)
 }
 
-/** Twin rows of dark posts under crossed beams, with wisteria over the top. */
-function pergola(site: Site, f: Frame): void {
+/** One level stretch of a pergola's roof. */
+interface Bay {
+  from: number
+  to: number
+  top: number
+}
+
+interface Pergola {
+  /** Between the two rows of posts, and how far the rafters reach past each. */
+  gauge: number
+  over: [number, number]
+  bays: Bay[]
+  /** Low rock walls under the posts: which row, from, to. */
+  walls: [row: 0 | 1, from: number, to: number][]
+  salt: number
+}
+
+/** Timber posts on low rock walls, beams, close rafters, and years of vine on top. The frame runs along one row of posts and faces the other. */
+function pergola(site: Site, f: Frame, { gauge, over, bays, walls, salt }: Pergola): void {
   const wood = hex(TIMBER)
-  const long = 37
-  const [near, far] = [4.6, 1.2]
-  const bays = 9
-  for (let i = 0; i <= bays; i++) {
-    const s = 1.5 + (long / bays) * i
-    for (const d of [near, far]) {
-      const [x, , z] = f.world([s, 0, d])
-      const y = site.ground(x, z) - f.y
-      f.box('stone', s - 0.26, s + 0.26, y - 0.4, y + 0.55, d - 0.26, d + 0.26, hex(STONE))
-      f.box('trim', s - 0.11, s + 0.11, y + 0.55, 2.9, d - 0.11, d + 0.11, wood, 'ut')
-      if (d === near) site.block(f.plot(s - 0.26, s + 0.26, d - 0.26, d + 0.26), f.y + 2.8)
+  const dark = hex(TIMBER, 0.8)
+  const rows = [0, gauge]
+  for (const { from, to, top } of bays) {
+    const count = Math.max(1, Math.round((to - from) / 2.9))
+    for (const d of rows) {
+      for (let i = 0; i <= count; i++) {
+        const s = from + 0.15 + ((to - from - 0.3) * i) / count
+        const y = foot(site, f, s, d)
+        f.box('stone', s - 0.27, s + 0.27, y - 0.3, y + 0.72, d - 0.27, d + 0.27, hex(STONE), 'u')
+        f.box('trim', s - 0.1, s + 0.1, y + 0.72, top - 0.42, d - 0.1, d + 0.1, wood, 'ut')
+        site.block(f.plot(s - 0.27, s + 0.27, d - 0.27, d + 0.27), f.y + y + 0.72)
+        for (const k of [-1, 1]) if (i + k >= 0 && i + k <= count) f.bar('trim', [s, top - 0.95, d], [s + k * 0.55, top - 0.42, d], 0.09, wood)
+      }
+      for (const k of [-0.13, 0.13]) f.box('trim', from - 0.25, to + 0.25, top - 0.44, top - 0.2, d + k - 0.04, d + k + 0.04, wood, '')
     }
-    f.box('trim', s - 0.07, s + 0.07, 3.1, 3.3, far - 0.7, near + 0.7, wood, '')
+    const rafters = Math.round((to - from) / 0.62)
+    for (let i = 0; i <= rafters; i++) {
+      const s = from + ((to - from) * i) / rafters
+      f.box('trim', s - 0.035, s + 0.035, top - 0.2, top, -over[0], gauge + over[1], i % 2 ? wood : dark, '')
+    }
+    // Wisteria lies thick along the middle and hangs over the edges.
+    const across = gauge + over[0] + over[1]
+    const long = to - from
+    for (let i = 0; i < long * 2.1; i++) {
+      const [n, m, k] = [hash01(i * 7 + salt), hash01(i * 13 + salt + 5), hash01(i * 5 + salt + 9)]
+      const [x, y, z] = f.world([from + long * ((i + 0.5) / (long * 2.1)), top - 0.18 + k * 0.1, -over[0] + 0.7 + m * (across - 1.4)])
+      site.bush(x, y, z, 1.9 + n * 0.9, 0.55 + k * 0.5, n > 0.8 ? 0xa48ccc : undefined)
+    }
+    for (let i = 0; i < long * 1.5; i++) {
+      const [n, m] = [hash01(i * 17 + salt), hash01(i * 3 + salt + 2)]
+      const [x, y, z] = f.world([from + long * n, top - 0.5 - m * 0.4, i % 2 ? -over[0] : gauge + over[1]])
+      site.clump(x, y, z, 0.9 + m * 0.4, 0.75 + m * 0.4, n > 0.62 ? 0xa48ccc : undefined)
+    }
   }
-  for (const d of [near, far]) f.box('trim', 0.8, long + 2.2, 2.88, 3.12, d - 0.09, d + 0.09, wood, '')
-  // Vines along the top, spilling over the park side.
-  for (let i = 0; i < 26; i++) {
-    const n = hash01(i * 7)
-    const m = hash01(i * 13 + 2)
-    const [x, y, z] = f.world([1 + (long * i) / 25 + n * 0.6, 2.95 + n * 0.12, far + 0.6 + m * 2.6])
-    site.bush(x, y, z, 2.1 + m * 0.9, 0.85 + n * 0.35, m > 0.74 ? 0xa48ccc : undefined)
-    if (i % 3 === 0) site.bush(x + f.nx * 1.2, y - 0.75, z + f.nz * 1.2, 0.8, 1.1, n > 0.5 ? 0xa48ccc : undefined)
+  for (const [row, from, to] of walls) rockWall(site, f, from, to, rows[row])
+}
+
+/** A knee-high wall of field stone with a flat cap, stepping down with the ground. */
+function rockWall(site: Site, f: Frame, from: number, to: number, d: number): void {
+  const steps = Math.max(1, Math.round((to - from) / 2.4))
+  for (let i = 0; i < steps; i++) {
+    const [a, b] = [from + ((to - from) * i) / steps, from + ((to - from) * (i + 1)) / steps]
+    const [ya, yb] = [foot(site, f, a, d), foot(site, f, b, d)]
+    const y = (ya + yb) / 2 + 0.44
+    f.box('stone', a, b, Math.min(ya, yb) - 0.2, y, d - 0.2, d + 0.2, hex(STONE, 0.94), 'ut')
+    f.box('stone', a - 0.02, b + 0.02, y, y + 0.08, d - 0.26, d + 0.26, hex(0xcabda6), 'u')
+    site.block(f.plot(a, b, d - 0.26, d + 0.26), f.y + y + 0.08)
   }
 }
 
-/** The flagstone stage at the Golden Gate Way end, with its low wall to sit on. */
-function stage(site: Site, f: Frame): void {
-  const g = f.at(5.5, 10.6)
-  const stone = hex(0xb39d80)
-  const ring = Array.from({ length: 17 }, (_, i) => {
-    const t = (i / 16) * Math.PI
-    return [Math.cos(t) * 4.6, Math.sin(t) * 3.6] as const
+/** A bronze plate with raised letters. */
+function plaque(site: Site, f: Frame, s: number, y: number, d: number, wide: number, tall: number, lines: string[]): void {
+  f.box('trim', s - wide / 2 - 0.03, s + wide / 2 + 0.03, y - 0.03, y + tall + 0.03, d - 0.02, d + 0.02, hex(0x3f2f1f), 'ub')
+  write(site, f, s - wide / 2, s + wide / 2, y, y + tall, d + 0.026, words(lines, { paper: '#4f3c26', ink: '#e8d6a8', font: SERIF, size: 0.66 }), 0.25, 190)
+}
+
+/** Along Moraga Road, in three level stretches that step down the slope. Runs south from the boulevard end. */
+function westPergola(site: Site): void {
+  const [x, z] = [565.5, -433.2]
+  const f = new Frame(site.skins, x, z, 0.0799, 0.9968, site.ground(x, z))
+  // Facing the street, the lawn is behind.
+  const g = f.at(17.6, 0, Math.PI)
+  const at = (level: number) => level - f.y
+  pergola(site, g, {
+    gauge: 3.35,
+    over: [0.75, 0.75],
+    bays: [{ from: 0, to: 5.6, top: at(93.25) }, { from: 5.6, to: 12.6, top: at(93.72) }, { from: 12.6, to: 17.6, top: at(93.98) }],
+    walls: [[0, 0, 17.6], [1, 0, 8.3], [1, 10.4, 17.6]],
+    salt: 11,
   })
-  for (let i = 0; i < 16; i++) {
-    const [a, b] = [ring[i], ring[i + 1]]
-    g.face('stone', [[a[0], 0.55, a[1]], [a[0], -0.4, a[1]], [b[0], -0.4, b[1]], [b[0], 0.55, b[1]]], stone)
-    g.face('stone', [[0, 0.55, 0], [a[0], 0.55, a[1]], [b[0], 0.55, b[1]]], hex(0xd0bea0))
-    g.face('stone', [[0, 0.55, 0], [b[0], 0.55, b[1]], [a[0], 0.55, a[1]]], hex(0xd0bea0))
-  }
-  g.box('stone', -4.9, 4.9, -0.4, 0.98, -0.5, 0, hex(STONE), 'u')
-  g.box('trim', -5, 5, 0.98, 1.08, -0.6, 0.1, hex(0xd8ccb6), 'u')
-  site.block(g.plot(-4.9, 4.9, -0.5, 0), g.y + 0.98)
+  // The Pony Express marker sits on the lawn side's wall, read from inside.
+  const w = g.at(10.9, 3.35 - 0.21, Math.PI)
+  const y = foot(site, w, 0, 0)
+  w.box('stone', -0.5, 0.5, y, y + 0.98, -0.36, 0, hex(STONE), 'u')
+  plaque(site, w, 0, y + 0.42, 0.02, 0.72, 0.46, ['PONY EXPRESS', '1860 · 1861', 'LAFAYETTE'])
 }
 
-/** The millstone wheel from Elam Brown's mill, set against its wall by the corner. */
-function wheel(site: Site): void {
-  const x = 565.8
-  const z = -426.4
-  const f = new Frame(site.skins, x, z, -0.35, -0.9367, site.ground(x, z) + 0.05)
-  const stone = hex(STONE)
-  f.box('stone', -2.6, 2.6, -0.4, 1.25, -0.5, 0, stone, 'u')
-  f.box('trim', -2.7, 2.7, 1.25, 1.36, -0.6, 0.1, hex(0xd8ccb6), 'u')
-  const iron = hex(0x6b4a34)
-  const n = 20
-  const r = 1.18
-  const ring: [number, number][] = []
-  for (let i = 0; i < n; i++) ring.push([Math.cos((i / n) * Math.PI * 2) * r, 1.5 + Math.sin((i / n) * Math.PI * 2) * r])
+/** Along Golden Gate Way, with the old millstone on its street side. Runs north toward the boulevard. */
+function eastPergola(site: Site): void {
+  const [x, z] = [602.8, -421.1]
+  const f = new Frame(site.skins, x, z, -0.0822, -0.9966, site.ground(x, z))
+  const at = (level: number) => level - f.y
+  pergola(site, f, {
+    gauge: 3.55,
+    over: [0.45, 1.25],
+    bays: [{ from: 0, to: 6, top: at(93.75) }, { from: 6, to: 17, top: at(94.05) }],
+    walls: [[0, 0, 7], [0, 9, 17], [1, 0, 17]],
+    salt: 47,
+  })
+  // From the flour mill of 1853: one stone, hung on the wall with its eye showing.
+  const w = f.at(7.4, 3.55 + 0.22)
+  const y = foot(site, w, 0, 0.3)
+  const stone = hex(0xc2baa8)
+  w.box('stone', -1.5, 1.5, y - 0.2, y + 1.36, -0.44, 0, hex(STONE), 'u')
+  w.box('stone', -1.56, 1.56, y + 1.36, y + 1.44, -0.5, 0.05, hex(0xcabda6), 'u')
+  const [r, mid, n] = [0.62, y + 0.7, 24]
+  const rim = (i: number, k: number, d: number): P => [-0.62 + Math.cos((i / n) * Math.PI * 2) * k, mid + Math.sin((i / n) * Math.PI * 2) * k, d]
   for (let i = 0; i < n; i++) {
-    const [a, b] = [ring[i], ring[(i + 1) % n]]
-    f.bar('trim', [a[0], a[1], 0.22], [b[0], b[1], 0.22], 0.2, iron)
+    w.face('stone', [rim(i, r, 0), rim(i + 1, r, 0), rim(i + 1, r, 0.2), rim(i, r, 0.2)].reverse() as P[], hex(0x867e70))
+    w.face('stone', [rim(i, 0.13, 0.2), rim(i, r, 0.2), rim(i + 1, r, 0.2), rim(i + 1, 0.13, 0.2)], i % 2 ? stone : hex(0xa9a190))
+    w.face('trim', [rim(i, 0, 0.06), rim(i, 0.13, 0.06), rim(i + 1, 0.13, 0.06)], hex(0x2f2a24))
+    w.face('stone', [rim(i, 0.13, 0.06), rim(i, 0.13, 0.2), rim(i + 1, 0.13, 0.2), rim(i + 1, 0.13, 0.06)], hex(0x6f685c))
   }
-  for (let i = 0; i < 4; i++) {
-    const t = (i / 4) * Math.PI
-    f.bar('trim', [Math.cos(t) * r, 1.5 + Math.sin(t) * r, 0.22], [-Math.cos(t) * r, 1.5 - Math.sin(t) * r, 0.22], 0.12, iron)
-  }
-  f.box('trim', -0.18, 0.18, 1.32, 1.68, 0.06, 0.4, iron)
-  write(site, f, -2.35, -1.35, 0.35, 0.95, 0.02, words(['MILL', '1853'], { paper: '#57462f', ink: '#e8d6a8', font: SERIF, size: 0.62 }), 0.2, 120)
-  site.block(f.plot(-2.6, 2.6, -0.5, 0.35), f.y + 1.3)
+  plaque(site, w, 0.78, y + 0.42, 0.02, 1.05, 0.62, ['MILLSTONE', "LAFAYETTE'S FIRST", 'FLOUR MILL · 1853'])
+  site.block(w.plot(-1.56, 1.56, -0.5, 0.2), w.y + y + 1.44)
 }
 
-/** The Marquis de Lafayette in bronze, hat in hand. */
+/** The Marquis de Lafayette in bronze, hat in hand, looking across Golden Gate Way. */
 function statue(site: Site): void {
-  const x = 590.6
-  const z = -429.8
-  const f = new Frame(site.skins, x, z, -0.9864, 0.1644, site.ground(x, z) + 0.05)
+  const [x, z] = [612.4, -424.3]
+  const f = new Frame(site.skins, x, z, -0.342, -0.9397, site.ground(x, z) + 0.05)
   const bronze = hex(0x5d4a30)
-  f.box('stone', -0.62, 0.62, -0.3, 0.3, -0.62, 0.62, hex(STONE, 0.95))
-  f.box('stone', -0.46, 0.46, 0.3, 1.15, -0.46, 0.46, hex(STONE))
-  write(site, f, -0.4, 0.4, 0.5, 0.95, 0.47, words(['LAFAYETTE'], { paper: '#57462f', ink: '#e8d6a8', font: SERIF, size: 0.42 }), 0.2, 160)
-  const y = 1.15
+  f.box('stone', -0.62, 0.62, -0.3, 0.16, -0.62, 0.62, hex(STONE, 0.95))
+  f.box('stone', -0.46, 0.46, 0.16, 0.86, -0.46, 0.46, hex(STONE))
+  write(site, f, -0.4, 0.4, 0.36, 0.72, 0.47, words(['LAFAYETTE'], { paper: '#57462f', ink: '#e8d6a8', font: SERIF, size: 0.42 }), 0.2, 160)
+  const y = 0.86
   for (const s of [-0.12, 0.13]) f.round('trim', s, s > 0 ? 0.08 : -0.02, y, y + 0.85, 0.085, 0.11, bronze, 7)
   f.round('trim', 0, 0, y + 0.72, y + 1.12, 0.27, 0.17, bronze, 9)
   f.round('trim', 0, 0, y + 1.05, y + 1.5, 0.17, 0.23, bronze, 9)
@@ -152,38 +234,64 @@ function statue(site: Site): void {
   f.bar('trim', [0.24, y + 1.45, 0], [0.34, y + 1.1, 0.12], 0.11, bronze)
   f.bar('trim', [0.34, y + 1.1, 0.12], [0.2, y + 1.0, 0.36], 0.09, bronze)
   f.bar('trim', [-0.36, y + 1.02, 0.1], [-0.36, y + 0.1, 0.24], 0.035, bronze)
-  site.block(f.plot(-0.62, 0.62, -0.62, 0.62), f.y + 1.2)
+  site.block(f.plot(-0.62, 0.62, -0.62, 0.62), f.y + 0.9)
 }
 
-function beds(site: Site): void {
-  const spots: [number, number, number, number, number][] = [
-    [598.6, -437.4, 4.6, 1.5, 0.16],
-    [573.6, -434.2, 5.4, 1.3, 0.16],
-    [607, -426.6, 2.6, 1.2, -0.9],
-  ]
-  let k = 0
-  for (const [x, z, long, wide, turn] of spots) {
-    const f = new Frame(site.skins, x, z, -Math.cos(turn), Math.sin(turn), site.ground(x, z))
-    f.box('stone', -long / 2, long / 2, -0.3, 0.42, -wide / 2, wide / 2, hex(STONE))
-    for (let i = 0; i < 9; i++) {
-      const n = hash01(++k * 7)
-      const m = hash01(k * 11 + 3)
-      const [px, py, pz] = f.world([((i + 0.5) / 9 - 0.5) * (long - 0.5), 0.36, (n - 0.5) * (wide - 0.7)])
-      site.bush(px, py, pz, 0.7 + n * 0.4, 0.45 + m * 0.4, [undefined, 0xd8574e, undefined, 0xe8c04e, 0xa48ccc][k % 5])
+/** Twelve metres of pole, and the flag in a light west wind. */
+function flagpole(site: Site): void {
+  const f = new Frame(site.skins, 608.75, -423.05, 1, 0, site.ground(608.75, -423.05))
+  f.round('stone', 0, 0, -0.2, 0.3, 0.42, 0.38, hex(STONE), 12)
+  f.round('trim', 0, 0, 0.3, 11.8, 0.075, 0.045, hex(0xd9dbdc), 8)
+  f.round('trim', 0, 0, 11.8, 11.95, 0.02, 0.1, hex(0xd9b871), 8)
+  f.round('trim', 0, 0, 11.95, 12.05, 0.1, 0.02, hex(0xd9b871), 8)
+  const [long, tall, folds] = [2.44, 1.52, 8]
+  const at = (i: number): [number, number, number] => {
+    const t = i / folds
+    return [0.06 + long * t * 0.95, Math.sin(t * 7.2) * 0.17 * Math.sqrt(t), -0.3 * t * t]
+  }
+  for (let i = 0; i < folds; i++) {
+    const panel = site.text.panel(28, 140, flag(i, folds))
+    const [[s0, d0, y0], [s1, d1, y1]] = [at(i), at(i + 1)]
+    const quad: P[] = [[s0, 10.1 + y0, d0], [s1, 10.1 + y1, d1], [s1, 10.1 + tall + y1, d1], [s0, 10.1 + tall + y0, d0]]
+    site.text.hang(panel, quad.map((p) => f.world(p)), 0.4)
+    // From behind, the same slice reads the other way round.
+    const back = site.text.panel(28, 140, flag(i, folds, true))
+    site.text.hang(back, [quad[1], quad[0], quad[3], quad[2]].map((p) => f.world(p)), 0.4)
+  }
+  site.block(f.plot(-0.38, 0.38, -0.38, 0.38), f.y + 0.4)
+}
+
+/** One upright slice of the stars and stripes. */
+function flag(slice: number, of: number, mirrored = false): Paint {
+  return (g, w, h) => {
+    if (mirrored) g.transform(-1, 0, 0, 1, w, 0)
+    g.translate(-slice * w, 0)
+    const long = w * of
+    for (let i = 0; i < 13; i++) {
+      g.fillStyle = i % 2 ? '#f4f1ea' : '#a8283a'
+      g.fillRect(0, (i * h) / 13, long, h / 13 + 1)
     }
-    site.block(f.plot(-long / 2, long / 2, -wide / 2, wide / 2), f.y + 0.42)
+    g.fillStyle = '#2b3560'
+    g.fillRect(0, 0, long * 0.4, (h * 7) / 13)
+    g.fillStyle = '#f4f1ea'
+    for (let row = 0; row < 9; row++) {
+      for (let k = 0; k < (row % 2 ? 5 : 6); k++) {
+        g.beginPath()
+        g.arc(long * 0.4 * ((k * 2 + (row % 2 ? 2 : 1)) / 12), ((h * 7) / 13) * ((row + 1) / 10), h * 0.016, 0, 7)
+        g.fill()
+      }
+    }
   }
 }
 
-/** The name on a low wall at the corner of the boulevard and Moraga Road. */
+/** The name on a low wall in the corner bed, facing the big intersection. */
 function sign(site: Site): void {
-  const x = 563.9
-  const z = -432.2
-  const f = new Frame(site.skins, x, z, -0.6, 0.8, site.ground(x, z))
-  f.box('stone', -1.9, 1.9, -0.4, 0.95, -0.42, 0, hex(STONE), 'u')
-  f.box('trim', -2, 2, 0.95, 1.05, -0.5, 0.08, hex(0xd8ccb6), 'u')
-  write(site, f, -1.65, 1.65, 0.26, 0.8, 0.02, words('PLAZA PARK', { ink: '#2a241c', font: SERIF, size: 0.8 }), 0.4, 120)
-  site.block(f.plot(-1.9, 1.9, -0.42, 0), f.y + 0.95)
+  const [x, z] = [568.7, -438.1]
+  const f = new Frame(site.skins, x, z, -0.9781, -0.2079, site.ground(x, z))
+  f.box('stone', -2.2, 2.2, -0.4, 0.8, -0.4, 0, hex(STONE), 'u')
+  f.box('stone', -2.28, 2.28, 0.8, 0.88, -0.46, 0.06, hex(0xcabda6), 'u')
+  write(site, f, -1.9, 1.9, 0.2, 0.74, 0.02, words('PLAZA PARK', { ink: '#2a241c', font: SERIF, size: 0.86 }), 0.4, 120)
+  site.block(f.plot(-2.28, 2.28, -0.46, 0.06), f.y + 0.88)
 }
 
 const CLAP = 0xd9d3c2
@@ -198,9 +306,6 @@ function falseFront(f: Frame, s0: number, s1: number, top: number, color: THREE.
 
 /** Plaza Way's old row, from Golden Gate Way west: the Wayside Inn, the Geils Building, the Pioneer Store. */
 export function plazaRow(site: Site): void {
-  site.pave(625.8, -404.4, 613, -402.9)
-  site.pave(613, -402.6, 598, -400.8)
-  site.pave(598, -400.6, 568.2, -397)
   wayside(site)
   geils(site)
   pioneer(site)

@@ -3,43 +3,30 @@ import type { Heightfield } from './height.ts'
 import type { PostsFile } from './posts.ts'
 import { Instances } from './instances.ts'
 import { hash01 } from './math.ts'
-import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
-import { foliageMaterial } from './materials.ts'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { plantClumps, type Bush } from './downtown.ts'
 
-/** A clipped shrub: a ball with its leaves standing off it. */
-function shrub(): THREE.BufferGeometry {
-  const geo = mergeVertices(new THREE.IcosahedronGeometry(0.42, 3).deleteAttribute('uv').deleteAttribute('normal'))
-  const pos = geo.getAttribute('position')
-  for (let i = 0; i < pos.count; i++) {
-    const push = 0.86 + hash01(i * 7) * 0.24
-    pos.setXYZ(i, pos.getX(i) * push, pos.getY(i) * push * 0.9 + 0.82, pos.getZ(i) * push)
-  }
-  geo.computeVertexNormals()
-  return geo
-}
-
-/** Seat and back of a street bench, one slat at a time. Local z runs along the bench. */
-function slats(): THREE.BufferGeometry {
+/** The city's bench: six feet of black steel with upright slats in its back. Local z runs along it, and it faces -x. */
+function steelBench(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = []
-  for (let i = 0; i < 4; i++) parts.push(new THREE.BoxGeometry(0.095, 0.035, 1.7).translate(-0.17 + i * 0.112, 0.45, 0))
-  for (let i = 0; i < 3; i++) parts.push(new THREE.BoxGeometry(0.03, 0.095, 1.7).rotateZ(-0.2).translate(0.235 + i * 0.024, 0.57 + i * 0.118, 0))
-  return mergeGeometries(parts) ?? parts[0]
-}
-
-function ironwork(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = []
-  for (const z of [-0.72, 0.72]) {
-    parts.push(new THREE.BoxGeometry(0.045, 0.43, 0.05).translate(-0.17, 0.215, z))
-    parts.push(new THREE.BoxGeometry(0.045, 0.9, 0.05).rotateZ(-0.16).translate(0.245, 0.44, z))
-    parts.push(new THREE.BoxGeometry(0.42, 0.035, 0.05).translate(0.01, 0.42, z))
-    parts.push(new THREE.BoxGeometry(0.4, 0.03, 0.05).translate(0.02, 0.66, z))
-    parts.push(new THREE.BoxGeometry(0.03, 0.23, 0.05).translate(-0.16, 0.54, z))
+  const add = (w: number, h: number, l: number, x: number, y: number, z: number) => parts.push(new THREE.BoxGeometry(w, h, l).translate(x, y, z))
+  for (let i = 0; i < 5; i++) add(0.066, 0.03, 1.8, -0.19 + i * 0.09, 0.44, 0)
+  add(0.04, 0.05, 1.8, 0.26, 0.85, 0)
+  add(0.04, 0.04, 1.8, 0.24, 0.5, 0)
+  for (let i = 0; i <= 14; i++) add(0.018, 0.33, 0.045, 0.25, 0.68, -0.8 + (i * 1.6) / 14)
+  for (const z of [-0.84, 0.84]) {
+    add(0.055, 0.66, 0.06, -0.2, 0.33, z)
+    add(0.055, 0.86, 0.06, 0.25, 0.43, z)
+    add(0.5, 0.04, 0.06, 0.02, 0.66, z)
+    add(0.42, 0.04, 0.05, 0.02, 0.41, z)
   }
   return mergeGeometries(parts) ?? parts[0]
 }
+
+const BLOOMS = [0xc94f7c, 0xe9e2d0, 0xb03a3a, 0x8a5fb0]
 
 /** Planters and benches along Mt. Diablo Boulevard. */
-export function dressTown(root: THREE.Object3D, posts: PostsFile, height: Heightfield): void {
+export function dressTown(root: THREE.Group, posts: PostsFile, height: Heightfield, leaves: THREE.Material): void {
   const put = (mesh: Instances, i: number, x: number, z: number, turn: number) => {
     dummy.position.set(x, height.sample(x, z) + 0.12, z)
     dummy.rotation.set(0, turn, 0)
@@ -52,23 +39,26 @@ export function dressTown(root: THREE.Object3D, posts: PostsFile, height: Height
     12,
   )
   const pots = new Instances(potGeo, new THREE.MeshStandardMaterial({ color: 0x8c8780, roughness: 0.85 }), posts.pots.length)
-  const shrubs = new Instances(shrub(), foliageMaterial(0x4a6b36, 0.9, 0.08), posts.pots.length)
-  for (const mesh of [pots, shrubs]) {
-    mesh.castShadow = true
-    mesh.receiveShadow = true
+  pots.castShadow = true
+  pots.receiveShadow = true
+  root.add(pots)
+  const plants: Bush[] = []
+  for (const [i, [x, z]] of posts.pots.entries()) {
+    put(pots, i, x, z, i * 2.4)
+    const y = height.sample(x, z) + 0.5
+    plants.push({ x, y, z, wide: 0.86, tall: 0.62 + hash01(i * 3) * 0.3 })
+    for (let k = 0; k < 3; k++) {
+      const a = k * 2.09 + i
+      plants.push({ x: x + Math.cos(a) * 0.24, y, z: z + Math.sin(a) * 0.24, wide: 0.42, tall: 0.26, tint: BLOOMS[i % BLOOMS.length] })
+    }
   }
-  for (const [i, [x, z]] of posts.pots.entries()) for (const mesh of [pots, shrubs]) put(mesh, i, x, z, i * 2.4)
-  root.add(pots, shrubs)
+  plantClumps(root, plants, leaves)
 
-  const wood = new THREE.MeshStandardMaterial({ color: 0x7a5236, roughness: 0.75 })
-  const iron = new THREE.MeshStandardMaterial({ color: 0x1f2526, roughness: 0.5, metalness: 0.4 })
-  const seats = new Instances(slats(), wood, posts.seats.length)
-  const legs = new Instances(ironwork(), iron, posts.seats.length)
+  const steel = new THREE.MeshStandardMaterial({ color: 0x24282a, roughness: 0.5, metalness: 0.35 })
+  const seats = new Instances(steelBench(), steel, posts.seats.length)
   // The back is toward the shops, and the seat looks at the road.
-  for (const [i, [x, z, h]] of posts.seats.entries()) for (const mesh of [seats, legs]) put(mesh, i, x, z, Math.PI / 2 - (h * Math.PI) / 180)
-  for (const mesh of [seats, legs]) {
-    mesh.castShadow = true
-    mesh.receiveShadow = true
-  }
-  root.add(seats, legs)
+  for (const [i, [x, z, h]] of posts.seats.entries()) put(seats, i, x, z, Math.PI / 2 - (h * Math.PI) / 180)
+  seats.castShadow = true
+  seats.receiveShadow = true
+  root.add(seats)
 }

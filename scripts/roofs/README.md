@@ -29,7 +29,7 @@ Oakland East, from the USGS National Map. The county's 2022 scan does not reach 
 
 A building is a set of rectangular wings. For each one the fit finds the plan, the height of the
 eaves, the pitch, and which sides slope, by trying every combination against the scan points and
-keeping the one that lies closest. 6,314 of 6,344 houses and all 147 downtown buildings are fitted.
+keeping the one that lies closest. All but about 30 of 6,500 houses and other buildings and all 147 downtown buildings are fitted.
 In half of the downtown buildings, 96% or more of the points lie within 25 cm of the drawn roof.
 
 The scan and the photographs look straight down, so they say nothing about walls. Siding, windows,
@@ -37,12 +37,15 @@ doors, garages and porches are chosen in `bake_houses.py` and `src/game/homeplan
 the pitch, the roofing and the years each neighborhood was built. Downtown's walls come from
 photographs where we found one; `src/game/blocks.ts` lists which.
 
+Downtown's tiles leave out 96 houses and small buildings round its edges, so `bake_houses.py` adds those
+from Overture's outlines.
+
 Overhanging trees and anything built since 2018 are the usual reasons for a poor fit. `BY_HAND` in
 `bake_downtown.py` holds roofs read off the scan by eye.
 
 `homes.json` in the repository is an older run of `bake_houses.py` with the buildings of `halls.txt` taken
-out by hand, because the streets it turns houses toward have been measured again since. A fresh run moves
-some front doors.
+out and the 96 of downtown added at its end by hand, because the streets it turns houses toward have been
+measured again since. A fresh run moves some front doors.
 
 ## Schools, shops and churches outside downtown
 

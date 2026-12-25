@@ -112,8 +112,49 @@ export interface Bush {
   tint?: number
 }
 
+/** A mound of nine twigs, one metre across and one tall. */
+function mound(): THREE.BufferGeometry {
+  const pos: number[] = []
+  const nor: number[] = []
+  const uvs: number[] = []
+  const col: number[] = []
+  const index: number[] = []
+  const q = new THREE.Quaternion()
+  const tilt = new THREE.Quaternion()
+  const out = new THREE.Vector3()
+  const v = new THREE.Vector3()
+  const forward = new THREE.Vector3(0, 0, 1)
+  const cards = 9
+  for (let i = 0; i < cards; i++) {
+    const y = 1 - (i + 0.4) / cards
+    const ring = Math.sqrt(1 - y * y)
+    const ang = i * 2.399963
+    out.set(Math.cos(ang) * ring, y, Math.sin(ang) * ring)
+    q.setFromUnitVectors(forward, out).multiply(tilt.setFromAxisAngle(forward, hash01(i * 7) * 6.28))
+    const at = pos.length / 3
+    for (const [u, w] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      v.set(u * 0.3, w * 0.3, 0).applyQuaternion(q)
+      const [x, up, z] = [out.x * 0.3 + v.x, Math.max(0, out.y * 0.62 + 0.12 + v.y * 1.2), out.z * 0.3 + v.z]
+      pos.push(x, up, z)
+      v.set(x, up * 0.7 + 0.35, z).normalize()
+      nor.push(v.x, v.y, v.z)
+      uvs.push((u + 1) / 2, (w + 1) / 2)
+      const ao = 0.42 + Math.min(1, up) * 0.6
+      col.push(ao, ao, ao * 0.94)
+    }
+    index.push(at, at + 1, at + 2, at, at + 2, at + 3)
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3))
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
+  geo.setIndex(index)
+  return geo
+}
+
 /** Every shrub, hedge and vine in a tile, from the light version of a tree's crown. */
-export function plantBushes(group: THREE.Group, bushes: Bush[], material: THREE.Material, shadow: boolean): void {
+export function plantBushes(group: THREE.Group, bushes: Bush[], material: THREE.Material): void {
   if (!bushes.length) return
   const geo = clusterCanopy(1)
   const { full, far } = geo.userData.crown as { full: number; far: number }
@@ -121,17 +162,26 @@ export function plantBushes(group: THREE.Group, bushes: Bush[], material: THREE.
   if (index) geo.setIndex(Array.from(index.array).slice(full, full + far))
   geo.setDrawRange(0, far)
   geo.userData = {}
+  // The crown is about 2.4 across and 1.9 tall, with its foot just above zero.
+  spread(group, geo, bushes, material, 2.4, 1.9, CANOPY_BOTTOM).castShadow = true
+}
+
+/** Ground cover: far more of it, so far less in each. */
+export function plantClumps(group: THREE.Group, clumps: Bush[], material: THREE.Material): void {
+  if (clumps.length) spread(group, mound(), clumps, material, 1, 1, 0)
+}
+
+function spread(group: THREE.Group, geo: THREE.BufferGeometry, bushes: Bush[], material: THREE.Material, wide: number, tall: number, foot: number): Instances {
   assignPhase(geo, bushes.length, 5)
   geo.setAttribute('fade', new THREE.InstancedBufferAttribute(new Float32Array(bushes.length).fill(1), 1))
   const mesh = new Instances(geo, material, bushes.length)
   const dummy = new THREE.Object3D()
   const color = new THREE.Color()
   bushes.forEach((bush, i) => {
-    // The crown is about 2.4 across and 1.9 tall, with its foot just above zero.
-    const k = bush.tall / 1.9
-    dummy.position.set(bush.x, bush.y - CANOPY_BOTTOM * k - 0.04, bush.z)
+    const k = bush.tall / tall
+    dummy.position.set(bush.x, bush.y - foot * k - 0.04, bush.z)
     dummy.rotation.set(0, hash01(i * 7) * 6.28, 0)
-    dummy.scale.set(bush.wide / 2.4, k, bush.wide / 2.4)
+    dummy.scale.set(bush.wide / wide, k, bush.wide / wide)
     dummy.updateMatrix()
     mesh.setMatrixAt(i, dummy.matrix)
     // Leaves are green in the texture. A flower tint has to push past that.
@@ -143,7 +193,7 @@ export function plantBushes(group: THREE.Group, bushes: Bush[], material: THREE.
     mesh.setColorAt(i, color)
   })
   mesh.receiveShadow = true
-  mesh.castShadow = shadow
   mesh.userData.unique = true
   group.add(mesh)
+  return mesh
 }

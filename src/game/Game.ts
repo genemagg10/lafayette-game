@@ -477,7 +477,7 @@ export class Game {
     })
     world.later((stage) => {
       this.meadow = new Meadow(stage, height, this.quality)
-      this.meadow.keepOff = (x, z) => world.paved(x, z)
+      this.meadow.keepOff = (x, z) => world.paved(x, z) || world.planted(x, z)
       this.meadow.cover = (x, z) => world.coverAt(x, z)
       this.meadow.setSeason(this.atmo.season)
     })
@@ -674,6 +674,7 @@ export class Game {
     this.unveiling = true
     this.tickFrame(performance.now())
     while (this.world.finished.length) this.world.show(this.world.finished.shift()!)
+    this.meadow?.bump()
     await picture.warm(this.scene, true, (share) => this.hud.building(0.75 + share * 0.24))
     picture.held = false
     this.last = 0
@@ -698,6 +699,8 @@ export class Game {
         if (this.world.dropped(piece)) continue
         await this.prepare(piece)
         this.world.show(piece)
+        // Wild grass keeps off whatever the tile has laid on the ground.
+        if (piece.userData.center) this.meadow?.bump()
         continue
       }
       const old = this.backstage.shift()!

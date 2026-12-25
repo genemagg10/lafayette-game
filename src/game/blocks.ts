@@ -94,6 +94,8 @@ const KNOWN: Known[] = [
   { x: 218, z: -420.8, skin: 'stucco', wall: 0xf3efe5, base: 0x6f9c97, trim: 0x2f6350, sash: 0x2f6350, cloth: 0x2f6350, roof: 0x7b766d, cover: 'seam' },
   // A low dark pavilion under deep eaves.
   { x: 25.3, z: -393, skin: 'shingle', wall: 0x6a5241, base: 0x5a4536, trim: 0x3f3129, cloth: 0x5a4536, roof: 0x5f554b, cover: 'shingle', arcade: { post: 0x4b3a2e, thick: 0.3 } },
+  // Painted over from end to end: see unityMural in art.ts.
+  { x: 358.1, z: -448.6, bare: EAST },
   { x: 330.5, z: -444.9, skin: 'siding', wall: 0x8c5a48, base: 0x6d4537, trim: 0xe8dcc6, cloth: 0x5a2a24 },
   // Whole Foods: brown shingle along a covered walk. McCaulou's and Plaza Center: orange tile.
   { x: 682.8, z: -621.9, skin: 'shingle', wall: 0x88705a, base: 0x76604c, trim: 0x5b4a3b, cloth: 0x76604c, roof: 0x5c534a, cover: 'shingle', faces: [SOUTH, WEST] },

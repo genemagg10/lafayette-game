@@ -4,7 +4,7 @@ import { uniform } from 'three/tsl'
 import { WaterMesh } from 'three/addons/objects/WaterMesh.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Blockers, MeshBuilder, drapePath, pointInPoly, tint } from './geom.ts'
-import { Heightfield, F_WATER } from './height.ts'
+import { Heightfield, F_BUILDING, F_WATER } from './height.ts'
 import { badgeTexture, facadeMaterial, foliageMaterial, glassMaterial, waterMaterial, pavingMaterial, hillDry, pillTexture, poiAccent, roadMaterial, roadPaintMaterial, flatworkMaterial, streetMaterial, streetNameTexture, structureMaterial, townLeafMaterial, type Textures } from './materials.ts'
 import { dressTown } from './dress.ts'
 import { dressFacade, runsOf, type Front } from './facades.ts'
@@ -18,10 +18,11 @@ import { spanVisible } from './eras.ts'
 import { Fixtures, type FixturesFile } from './fixtures.ts'
 import { Freeway, type FreewayFile } from './freeway.ts'
 import { dressFifties } from './period.ts'
-import { forwardFromHeading, hash01, headingFromForward, wrapAngle } from './math.ts'
+import { clamp, forwardFromHeading, hash01, headingFromForward, lerp, wrapAngle } from './math.ts'
 import { Homes, type HomeRow } from './homes.ts'
 import { parseOsmColor, town } from './palette.ts'
-import { coreBoulevard, inDowntown, plantBushes, type Bush } from './downtown.ts'
+import { DECK_FLOORS } from './deck.ts'
+import { coreBoulevard, inDowntown, plantBushes, plantClumps, type Bush } from './downtown.ts'
 import type { Forest } from './forest.ts'
 import { Cover, type GroundCover } from './ground.ts'
 import { TENANTS, lookFor, type Look } from './blocks.ts'
@@ -30,6 +31,9 @@ import { partOf } from './whereabouts.ts'
 import { SKINS, makeSkins, type SkinName, type Skins } from './kit.ts'
 import { landmarkAt, looseLandmarks } from './landmarks.ts'
 import { Pavement, type Edging, type PavingMaterials } from './pavement.ts'
+import { bends } from './roads.ts'
+import { drape, faces, heart, toEdge, within, type Ring } from './paving.ts'
+import { plantIsland } from './planting.ts'
 import { layPaint, symbolSheet } from './paint.ts'
 import { layTrails, trailMaterial } from './trails.ts'
 import { Lettering, neonMaterial, paverMaterial, seamMaterial, shingleMaterial, sidingMaterial, stoneMaterial, tileMaterial } from './skins.ts'
@@ -98,6 +102,8 @@ function reedClump(): THREE.BufferGeometry {
 const BUILD_MS = 5
 /** Tiles this many metres away come before any scenery. */
 const CLOSE = 320
+/** Side of a square of `wheels`, in metres. */
+const LANE_CELL = 32
 /** As steep as a parked car stands. Where it would be more, the stall was traced over a bank or a curb. */
 const STEEP = 0.26
 
@@ -153,6 +159,10 @@ export class World {
   private fixtures: Fixtures | null = null
   private readonly poles: { x: number; z: number; r: number }[] = []
   private readonly drivePolys: number[][] = []
+  /** Where traffic drives, a point every few metres, x and z in turn. */
+  private readonly wheels = new Map<string, number[]>()
+  /** Beds, lawns and paving laid by hand, tile by tile. */
+  private readonly laid = new Map<string, Ring[]>()
   private readonly driveGrid = new Map<string, number[]>()
   /** Tiles whose driveways are in `drivePolys`. */
   private readonly driven = new Set<string>()
@@ -325,7 +335,7 @@ export class World {
 
   /** Benches and planters along the boulevard. */
   dressStreets(): void {
-    dressTown(this.root, this.postsFile, this.height)
+    dressTown(this.root, this.postsFile, this.height, this.bushMat)
   }
 
   /** Scenery for the slack in later frames. */
@@ -542,7 +552,7 @@ export class World {
   }
 
   /** Floors above the ground or the water, such as a pier. */
-  readonly decks: Deck[] = []
+  readonly decks: Deck[] = [...DECK_FLOORS]
 
   private deckAt(x: number, z: number): number {
     let y = -Infinity
@@ -569,6 +579,7 @@ export class World {
   onPaved(x: number, z: number, y: number): boolean {
     const street = this.pavement.asphalt(x, z)
     if (street !== null && Math.abs(street - y) < 2.2) return true
+    if (Math.abs(this.deckAt(x, z) - y) < 2.2) return true
     const road = this.highway(x, z)
     return road !== null && Math.abs(road - y) < 2.2
   }
@@ -587,6 +598,44 @@ export class World {
   /** Closest paved approach, used to keep a house off the asphalt. */
   nearestRoad(x: number, z: number, max = 72): { x: number; z: number; dx: number; dz: number; w: number } | null {
     return this.closestRoad(x, z, max, 2, () => true)
+  }
+
+  /** Whether a lane of traffic runs over a ring, or too close beside it for a car. */
+  private drivenOver(ring: Ring): boolean {
+    if (!this.wheels.size) {
+      for (const road of this.roads) {
+        if (road.d || road.w < 6 || /service|motorway|trunk|_link/.test(road.t)) continue
+        const line = bends(road)
+        // Where no lane was measured, cars keep a quarter of the street from its middle.
+        const guess = clamp(road.w * 0.25, 1.55, 3.1)
+        for (let i = 0; i + 1 < line.length; i++) {
+          const { x, z, lanes = road.o ? [0] : [guess, guess, guess, guess] } = line[i]
+          const [dx, dz] = [line[i + 1].x - x, line[i + 1].z - z]
+          const len = Math.hypot(dx, dz) || 1
+          // Onward first, then back, each to the right of its own way. Every five metres is often enough.
+          for (const [k, off] of lanes.entries()) {
+            for (let d = 0; d < len; d += 5) {
+              const side = lerp(off, line[i + 1].lanes?.[k] ?? off, d / len) * (k < 2 ? 1 : -1)
+              const [px, pz] = [x + (dx * d - dz * side) / len, z + (dz * d + dx * side) / len]
+              const key = `${Math.floor(px / LANE_CELL)},${Math.floor(pz / LANE_CELL)}`
+              const list = this.wheels.get(key)
+              if (list) list.push(px, pz)
+              else this.wheels.set(key, [px, pz])
+            }
+          }
+        }
+      }
+    }
+    const xs = ring.map((p) => p[0])
+    const zs = ring.map((p) => p[1])
+    const cell = (v: number) => Math.floor(v / LANE_CELL)
+    for (let i = cell(Math.min(...xs) - 1); i <= cell(Math.max(...xs) + 1); i++) {
+      for (let j = cell(Math.min(...zs) - 1); j <= cell(Math.max(...zs) + 1); j++) {
+        const list = this.wheels.get(`${i},${j}`) ?? []
+        for (let k = 0; k < list.length; k += 2) if (within(ring, list[k], list[k + 1]) || toEdge(ring, list[k], list[k + 1]) < 0.8) return true
+      }
+    }
+    return false
   }
 
   /** On a footpath or a cycle path, or right beside one. */
@@ -695,6 +744,13 @@ export class World {
   /** Asphalt, a sidewalk, a house driveway or the freeway. Grass tufts stay off these. */
   paved(x: number, z: number): boolean {
     return this.pavement.at(x, z) !== null || this.onDrive(x, z) || this.highway(x, z) !== null
+  }
+
+  /** On a bed, a lawn or paving that was laid by hand. */
+  planted(x: number, z: number): boolean {
+    const i = Math.floor((x - this.tileset.originX) / this.tileset.tileMeters)
+    const j = Math.floor((z - this.tileset.originZ) / this.tileset.tileMeters)
+    return this.laid.get(`${i},${j}`)?.some((ring) => within(ring, x, z)) ?? false
   }
 
   noteDrives(polys: number[][]): void {
@@ -1154,6 +1210,7 @@ export class World {
     if (drop.size) this.labels.splice(0, this.labels.length, ...this.labels.filter((sprite) => !drop.has(sprite)))
     this.blockers.clear(key)
     this.parkedCars.delete(key)
+    this.laid.delete(key)
     this.streetNames.splice(
       0,
       this.streetNames.length,
@@ -1270,7 +1327,12 @@ export class World {
     const signs = new SignBoard(lettering)
     const pavers = new MeshBuilder()
     const slabs = new MeshBuilder()
+    const sod = new MeshBuilder()
+    const sheets = { paver: pavers, slab: slabs, sod }
     const bushes: Bush[] = []
+    const clumps: Bush[] = []
+    const laid: Ring[] = []
+    this.laid.set(key, laid)
     const ground = (x: number, z: number) => this.height.sample(x, z)
     const site: Site = {
       skins,
@@ -1279,6 +1341,12 @@ export class World {
       block: (poly, top) => this.blockers.add(key, poly, top, null),
       // The survey already has every tree in town, in its own spot.
       bush: (x, y, z, wide, tall, tint) => bushes.push({ x, y, z, wide, tall, tint }),
+      clump: (x, y, z, wide, tall, tint) => clumps.push({ x, y, z, wide, tall, tint }),
+      lay: (what, ring, color, { lift = 0.02, holes = [], tris = faces(ring, holes), street = false } = {}) => {
+        const under = street ? (x: number, z: number) => Math.max(ground(x, z), this.pavement.asphalt(x, z) ?? -Infinity) : ground
+        drape(sheets[what], [ring, ...holes].flat(), tris, (x, z) => under(x, z) + lift, color)
+        laid.push(ring)
+      },
       pave: (x1, z1, x2, z2) => {
         const len = Math.hypot(x2 - x1, z2 - z1)
         this.apron(pavers, { x1, z1, x2, z2, nx: -(z2 - z1) / len, nz: (x2 - x1) / len }, 12)
@@ -1385,6 +1453,14 @@ export class World {
       place.build(site)
       yield
     }
+    for (const rim of this.pavement.islands(tx, tz)) {
+      // The plaza lays its own, and what stands under a station's canopy is no garden. A few islands were
+      // measured where cars drive, so they stay bare.
+      const [x, z] = heart(rim)
+      if (laid.some((ring) => within(ring, x, z)) || this.height.flag(x, z) & F_BUILDING || this.drivenOver(rim)) continue
+      plantIsland(site, rim)
+    }
+    yield
     this.addMesh(group, walls, this.windowMat, true)
     this.addMesh(group, shops, this.storeMat, true)
     this.addMesh(group, paper, this.paperMat, true)
@@ -1404,8 +1480,10 @@ export class World {
     yield
     this.addMesh(group, pavers, this.paverMat, false, true)
     this.addMesh(group, slabs, this.walkMat, false, true)
+    this.addMesh(group, sod, this.skinMats.turf, false, true)
     yield* this.addRoads(group, data.transportation ?? [], rich)
-    plantBushes(group, bushes, this.bushMat, true)
+    plantBushes(group, bushes, this.bushMat)
+    plantClumps(group, clumps, this.bushMat)
     yield
     this.addLabels(group, data, rich, signs, fronts)
     this.addTenants(group, signs, fronts)
@@ -1443,7 +1521,7 @@ export class World {
     const [fx, fz] = [Math.sin(heading), -Math.cos(heading)]
     const at = (along: number, across: number) => {
       const [px, pz] = [x + fx * along - fz * across, z + fz * along + fx * across]
-      return this.pavement.asphalt(px, pz) ?? this.height.sample(px, pz) + 0.03
+      return Math.max(this.pavement.asphalt(px, pz) ?? this.height.sample(px, pz) + 0.03, this.deckAt(px, pz))
     }
     const [front, back, right, left] = [at(1.4, 0), at(-1.4, 0), at(0, 0.8), at(0, -0.8)]
     const car = parkedCar(x, (front + back) / 2, z, heading, x * 0.37 + z, this.eraYear)
