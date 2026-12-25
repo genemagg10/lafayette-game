@@ -983,7 +983,7 @@ export class World {
         for (const trunk of this.forest?.trunks(px, pz, 0.6) ?? []) if (y < trunk.y + 5) keep(trunk.x, trunk.z, trunk.r + 0.6)
       }
     }
-    const floor = this.height.sample(px, pz) + 0.55
+    const floor = (this.memoryFloor ?? this.height.sample(px, pz)) + 0.55
     return { x: px, y: y < floor ? floor : y, z: pz }
   }
 

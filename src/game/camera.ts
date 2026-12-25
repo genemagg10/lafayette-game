@@ -123,7 +123,8 @@ export class ChaseCamera {
         ty = target.y + rig.look + (dy - rig.look) * t
       }
     }
-    const floor = world.height.sample(tx, tz) + 0.4
+    // A memory is off the map, where the terrain answers with its lowest point, high above the room.
+    const floor = (world.memoryFloor ?? world.height.sample(tx, tz)) + 0.4
     if (ty < floor) ty = floor
 
     const lambda = cine ? 2.1 : 7.5 * (1 - this.elastic * 0.38)
