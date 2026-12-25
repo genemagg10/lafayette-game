@@ -1013,7 +1013,7 @@ export class World {
         }
       }
     }
-    const floor = this.height.sample(px, pz) + 0.55
+    const floor = (this.memoryFloor ?? this.height.sample(px, pz)) + 0.55
     return { x: px, y: y < floor ? floor : y, z: pz }
   }
 

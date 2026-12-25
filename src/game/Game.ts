@@ -463,6 +463,7 @@ export class Game {
       }
       this.portals = new MemoryPortals(this.scene, base, splats)
       this.portals.onSwap = (swap) => this.swapMemory(swap)
+      this.portals.prepare = (what) => this.prepare(what)
       this.portals.anchor(
         this.discover.places,
         meta.origin,
@@ -850,6 +851,8 @@ export class Game {
       if (this.portals && this.mode !== 'boot') {
         const view = this.mode === 'title' ? this.camera.position : pos
         this.portals.update(dt, view.x, view.y, view.z, this.mode === 'play' || this.mode === 'pause', this.picture.renderer, this.camera, this.quality)
+        // Enter was pressed a moment too early. Go now if the door is open.
+        if (playing && this.portals.waiting && this.portals.tryUse(this.ride === 'foot' && !this.walker.flying) === 'go') this.audio.portal()
       }
     }
     this.picture.syncBloom(gradeGolden.value)
@@ -1059,7 +1062,7 @@ export class Game {
       return
     }
     if (portal === 'wait') {
-      this.hud.toast('The memory is still gathering.')
+      this.hud.toast('Still gathering. You’ll step in as soon as it’s ready.')
       return
     }
     if (portal === 'error') {

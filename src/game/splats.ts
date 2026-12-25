@@ -14,6 +14,7 @@ import {
   TorusGeometry,
   type Camera,
   type Material,
+  type Object3D,
   type Scene,
 } from 'three'
 import type { WebGPURenderer } from 'three/webgpu'
@@ -25,32 +26,19 @@ type SplatCtor = new (geometry: BufferGeometry) => SplatMesh
 interface SplatLibs {
   Splat: SplatCtor
   create: (centers: Float32Array, covariances: Float32Array, colors: Uint8ClampedArray) => BufferGeometry
-  load: (url: string, format: SplatRecord['format']) => Promise<BufferGeometry>
 }
 
 let libsPromise: Promise<SplatLibs> | null = null
 
-/** Loaders stay out of the boot bundle until a door is close enough to stream. */
+/** The splat code stays out of the boot bundle until a door is close enough to stream. */
 function splatLibs(): Promise<SplatLibs> {
-  if (!libsPromise) {
-    libsPromise = Promise.all([
-      import('three/addons/loaders/GaussianSplatPLYLoader.js'),
-      import('three/addons/loaders/SPLATLoader.js'),
-      import('three/addons/loaders/KSPLATLoader.js'),
-      import('three/addons/loaders/SPZLoader.js'),
-      import('three/addons/utils/GaussianSplatUtils.js'),
-      import('three/addons/objects/GaussianSplat.js'),
-    ]).then(([ply, splat, ksplat, spz, utils, objects]) => ({
-      Splat: objects.GaussianSplat as unknown as SplatCtor,
-      create: utils.createGaussianSplatGeometry,
-      load: (url, format) => {
-        if (format === 'ply') return new ply.GaussianSplatPLYLoader().loadAsync(url)
-        if (format === 'splat') return new splat.SPLATLoader().loadAsync(url)
-        if (format === 'ksplat') return new ksplat.KSPLATLoader().loadAsync(url)
-        return new spz.SPZLoader().loadAsync(url)
-      },
-    }))
-  }
+  libsPromise ??= Promise.all([
+    import('three/addons/utils/GaussianSplatUtils.js'),
+    import('three/addons/objects/GaussianSplat.js'),
+  ]).then(([utils, objects]) => ({
+    Splat: objects.GaussianSplat as unknown as SplatCtor,
+    create: utils.createGaussianSplatGeometry,
+  }))
   return libsPromise
 }
 
@@ -212,8 +200,11 @@ export async function loadSplatManifest(base: string): Promise<SplatRecord[]> {
 }
 
 async function loadGeometry(url: string, format: SplatRecord['format']): Promise<BufferGeometry> {
-  const libs = await splatLibs()
-  return libs.load(url, format)
+  void splatLibs()
+  if (format === 'ply') return new (await import('three/addons/loaders/GaussianSplatPLYLoader.js')).GaussianSplatPLYLoader().loadAsync(url)
+  if (format === 'splat') return new (await import('three/addons/loaders/SPLATLoader.js')).SPLATLoader().loadAsync(url)
+  if (format === 'ksplat') return new (await import('three/addons/loaders/KSPLATLoader.js')).KSPLATLoader().loadAsync(url)
+  return new (await import('three/addons/loaders/SPZLoader.js')).SPZLoader().loadAsync(url)
 }
 
 function measure(geometry: BufferGeometry): Fit {
@@ -266,7 +257,7 @@ function headingToward(yaw: number): number {
   return Math.atan2(-Math.sin(yaw), Math.cos(yaw))
 }
 
-function buildDoor(frame: MeshStandardMaterial, glow: MeshBasicMaterial): { group: Group; light: PointLight } {
+function buildDoor(frame: MeshStandardMaterial, glow: MeshBasicMaterial): Group {
   const group = new Group()
   const post = new BoxGeometry(0.16, 3.05, 0.18)
   const left = new Mesh(post, frame)
@@ -282,17 +273,18 @@ function buildDoor(frame: MeshStandardMaterial, glow: MeshBasicMaterial): { grou
   ring.position.set(0, 1.72, 0.08)
   const veil = new Mesh(new CircleGeometry(0.72, 28), glow)
   veil.position.set(0, 1.72, 0.02)
-  const light = new PointLight(0xffc56a, 2.2, 8, 2)
-  light.position.set(0, 1.8, 0.7)
-  light.castShadow = false
-  group.add(left, right, lintel, sill, ring, veil, light)
-  return { group, light }
+  group.add(left, right, lintel, sill, ring, veil)
+  return group
 }
 
 export class MemoryPortals {
   onSwap: ((swap: MemorySwap) => void) | null = null
+  /** Compiles a mesh before it is shown. */
+  prepare: ((what: Object3D) => Promise<unknown>) | null = null
   inside = false
   locked = false
+  /** Enter was pressed before the memory was ready. */
+  waiting = false
   holdX = 0
   holdZ = 0
   label = ''
@@ -301,7 +293,11 @@ export class MemoryPortals {
   private readonly frameMat: MeshStandardMaterial
   private readonly glowMat: MeshBasicMaterial
   private readonly returnDoor: Group
-  private readonly returnLight: PointLight
+  /**
+   * One light for every door. Three writes the number of lights into each shader, so a light that
+   * appears or goes away rebuilds the whole town's shaders in one frame. This one only moves.
+   */
+  private readonly light: PointLight
   private readonly disc: Mesh
   private active: Capture | null = null
   private memory: Capture | null = null
@@ -314,6 +310,8 @@ export class MemoryPortals {
   private nearReturn = false
   private webgpu = false
   private broken = false
+  /** Goes up when the graphics device is replaced. */
+  private device = 0
   private readonly returnPose = { x: 0, y: 0, z: 0, heading: 0 }
   private readonly base: string
 
@@ -334,14 +332,15 @@ export class MemoryPortals {
       side: DoubleSide,
       blending: AdditiveBlending,
     })
-    const back = buildDoor(this.frameMat, this.glowMat)
-    this.returnDoor = back.group
+    this.returnDoor = buildDoor(this.frameMat, this.glowMat)
     this.returnDoor.name = 'memory-return'
-    this.returnLight = back.light
     this.returnDoor.position.set(POCKET_X, POCKET_Y, POCKET_Z + 5.2)
     this.returnDoor.rotation.y = Math.PI
     this.returnDoor.visible = false
     scene.add(this.returnDoor)
+    this.light = new PointLight(0xffc56a, 0, 8, 2)
+    this.light.castShadow = false
+    scene.add(this.light)
 
     this.disc = new Mesh(
       new CylinderGeometry(14, 14.8, 0.32, 36),
@@ -356,7 +355,7 @@ export class MemoryPortals {
       const rig = new Group()
       rig.name = `splat-${record.id}`
       scene.add(rig)
-      const door = buildDoor(this.frameMat, this.glowMat).group
+      const door = buildDoor(this.frameMat, this.glowMat)
       door.name = `portal-${record.id}`
       door.visible = false
       scene.add(door)
@@ -442,7 +441,7 @@ export class MemoryPortals {
     if (!this.nearWorld || !onFoot) return { prompt: null, use: null }
     const cap = this.active
     if (!cap || cap.state === 'error') return { prompt: 'This memory couldn’t be opened', use: null }
-    if (cap.state !== 'ready') return { prompt: 'The memory is still gathering', use: 'Enter' }
+    if (!this.open(cap)) return { prompt: this.waiting ? 'Stepping in as soon as it’s ready…' : 'The memory is still gathering', use: 'Enter' }
     return {
       prompt: touch ? 'Tap Enter to step through' : 'Press E to step into the memory',
       use: 'Enter',
@@ -463,10 +462,12 @@ export class MemoryPortals {
     if (!onFoot || !this.nearWorld || !this.active) return null
     const cap = this.active
     if (cap.state === 'error') return 'error'
-    if (cap.state !== 'ready') {
+    if (!this.open(cap)) {
       this.ensure(cap)
+      this.waiting = true
       return 'wait'
     }
+    this.waiting = false
     this.pending = 'enter'
     this.memory = cap
     this.phase = 'cover'
@@ -476,7 +477,13 @@ export class MemoryPortals {
     return 'go'
   }
 
+  /** Loaded, built and compiled, so stepping in costs nothing. */
+  private open(cap: Capture): boolean {
+    return cap.state === 'ready' && cap.mesh !== null
+  }
+
   forceExit(): void {
+    this.waiting = false
     const wasInside = this.inside
     this.phase = 'idle'
     this.phaseT = 0
@@ -518,6 +525,9 @@ export class MemoryPortals {
       this.veil(true)
       if (this.phaseT >= 0.42) {
         this.finish(this.pending)
+        // The player has just been moved. Going by the old spot would throw the capture away.
+        if (this.inside) [x, y, z] = [POCKET_X, POCKET_Y, POCKET_Z]
+        else ({ x, y, z } = this.returnPose)
         this.phase = 'reveal'
         this.phaseT = 0
         this.veil(false)
@@ -547,7 +557,7 @@ export class MemoryPortals {
     if (this.active?.source && this.active.fit && budget > 0 && this.active.applied !== budget && !this.active.mounting) {
       this.active.mounting = true
       const cap = this.active
-      void this.mount(cap, budget).finally(() => {
+      void this.mount(cap, budget, renderer, camera).finally(() => {
         cap.mounting = false
       })
     }
@@ -570,7 +580,8 @@ export class MemoryPortals {
     }
 
     this.returnDoor.visible = this.inside
-    this.returnLight.intensity = this.inside ? 1.5 + pulse * 2.2 : 0
+    this.shine(pulse)
+    if (!this.nearWorld) this.waiting = false
     this.disc.visible = this.inside
     this.label = this.inside && this.memory ? `Memory · ${this.memory.placeName}` : ''
 
@@ -592,6 +603,15 @@ export class MemoryPortals {
         mesh.visible = false
       }
     }
+  }
+
+  /** Put the light in front of the door that is in use. */
+  private shine(pulse: number): void {
+    const cap = this.active ?? this.captures.find((row) => row.placed)
+    const door = this.inside ? this.returnDoor : cap?.door
+    if (!door) return
+    this.light.position.set(0, 1.8, 0.7).applyEuler(door.rotation).add(door.position)
+    this.light.intensity = this.inside ? 1.5 + pulse * 2.2 : 2.2
   }
 
   private sorted(mesh: SplatMesh): boolean {
@@ -673,16 +693,17 @@ export class MemoryPortals {
   /** Drop resident splat meshes so the next stream rebuilds them on the new device. */
   releaseGpu(): void {
     this.broken = false
+    this.device += 1
     for (const cap of this.captures) {
       if (cap.mesh) this.dropMesh(cap)
     }
   }
 
-  private async mount(cap: Capture, budget: number): Promise<void> {
+  private async mount(cap: Capture, budget: number, renderer: WebGPURenderer, camera: Camera): Promise<void> {
     if (!cap.source || !cap.fit) return
     const libs = await splatLibs()
     if (!cap.source || !cap.fit) return
-    this.dropMesh(cap)
+    const device = this.device
     try {
       const geometry = budgetGeometry(cap.source, budget, libs.create)
       const mesh = new libs.Splat(geometry)
@@ -698,7 +719,16 @@ export class MemoryPortals {
       material.depthWrite = false
       material.opacityNode = fade
       mesh.position.set(-cap.fit.cx, -cap.fit.minY, -cap.fit.cz)
+      // Sort and compile it out of sight. The one it replaces, if any, stays up until then.
+      mesh.visible = false
       cap.rig.add(mesh)
+      mesh.updateSort(renderer, camera)
+      await this.prepare?.(mesh)
+      if (device !== this.device || this.active !== cap) {
+        this.discard(mesh, cap)
+        return
+      }
+      this.dropMesh(cap)
       cap.mesh = mesh
       cap.fade = fade
       cap.applied = budget
@@ -711,17 +741,20 @@ export class MemoryPortals {
   }
 
   private dropMesh(cap: Capture): void {
-    const mesh = cap.mesh
-    if (!mesh) return
+    if (!cap.mesh) return
+    this.discard(cap.mesh, cap)
+    cap.mesh = null
+    cap.fade = null
+    cap.sorted = false
+    cap.applied = 0
+  }
+
+  private discard(mesh: SplatMesh, cap: Capture): void {
     mesh.removeFromParent()
     mesh.geometry.dispose()
     if (mesh.splatGeometry !== cap.source) mesh.splatGeometry.dispose()
     const material = mesh.material
     if (!Array.isArray(material)) material.dispose()
-    cap.mesh = null
-    cap.fade = null
-    cap.sorted = false
-    cap.applied = 0
   }
 
   private finish(kind: 'enter' | 'exit'): void {
