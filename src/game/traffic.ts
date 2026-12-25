@@ -9,6 +9,7 @@ import { lightAt } from './posts.ts'
 import { clamp, damp, hash01, headingFromForward, lerp, wrapAngle } from './math.ts'
 import { loadPerson, Person, type Look } from './people.ts'
 import { bends, type Bend } from './roads.ts'
+import type { Draw } from './sights.ts'
 
 /** `one` when traffic runs one way, which is onward. */
 interface Route { pts: Bend[]; cum: number[]; len: number; name: string; width: number; speed: number; walk: boolean; one: boolean }
@@ -359,6 +360,14 @@ export class Traffic {
     this.flow?.setYear(year)
     this.drivers.forEach((car, i) => Object.assign(car, carLook(i + 1, year)))
     for (const car of this.world.parked()) Object.assign(car, carLook(car.x * 0.37 + car.z, year))
+  }
+
+  /** People, moving cars and ducks near enough to turn a head. */
+  sights(x: number, z: number, into: Draw[]): void {
+    const near = (at: { x: number; z: number }, reach: number) => Math.hypot(at.x - x, at.z - z) < reach
+    for (const walker of this.walkers) if (walker.person.root.visible && near(walker, 11)) into.push({ at: walker, lift: 1.5, pull: 1.4, reach: 11, mood: 'warm' })
+    for (const car of this.drivers) if (car.v > 2 && near(car, 24)) into.push({ at: car, lift: 1, pull: Math.min(1.6, car.v / 8), reach: 24 })
+    for (const { mesh } of this.ducks) if (mesh.visible && near(mesh.position, 16)) into.push({ at: mesh.position, lift: 0.1, pull: 1.3, reach: 16, mood: 'warm' })
   }
 
   honk(x: number, z: number): void {

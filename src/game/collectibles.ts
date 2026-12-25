@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { CollectibleDef } from './types.ts'
+import type { Draw } from './sights.ts'
 import type { World } from './world.ts'
 
 const KEY = 'lafayette-days-found'
@@ -117,6 +118,11 @@ export class Collectibles {
   get keepsakes(): { found: number; total: number } {
     const all = this.items
     return { found: all.filter((i) => this.found.has(i.def.id)).length, total: all.length }
+  }
+
+  /** What is still out there and close enough to catch the eye. */
+  sights(x: number, z: number, into: Draw[]): void {
+    for (const { def, mesh } of this.items) if (mesh.visible && Math.hypot(def.x - x, def.z - z) < 22) into.push({ at: mesh.position, lift: 0, pull: 2.6, reach: 22, mood: 'wow' })
   }
 
   update(dt: number, x: number, y: number, z: number, onFound: (note: string, done: boolean) => void): void {
