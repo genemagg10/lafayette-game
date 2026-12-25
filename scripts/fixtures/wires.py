@@ -8,7 +8,7 @@ import numpy as np
 from scipy.ndimage import gaussian_filter1d
 from scipy.spatial import cKDTree
 
-from town import off_street, roads, step_off
+from town import indoors, off_street, roads, step_off
 
 STREETS = ("primary", "secondary", "tertiary", "residential", "unclassified", "living_street")
 SPAN = 43
@@ -198,8 +198,13 @@ def wires(scan, posts):
                 continue
             used += [p[:2] for p in row]
             lines.append((name, row))
-    hills = every(np.array(ACROSS, float), 62)
-    lines.append(("across", [(x, z, 10.8, 0, 0) for x, z in hills if off_street(x, z) > 1.5]))
+    path = every(np.array(ACROSS, float))
+    hills = []
+    for at in range(0, len(path), 62):
+        # A step along where a house or a street is in the way.
+        spots = [path[at + k] for k in (0, 9, -9, 18, -18) if 0 <= at + k < len(path)]
+        hills += [(x, z, 10.8, 0, 0) for x, z in spots if off_street(x, z) > 1.5 and not indoors(x, z)][:1]
+    lines.append(("across", hills))
     lines += [("over the freeway", [(*step_off(x, z, 0.8), h, 0, 0) for x, z, h in row]) for row in HIGH]
     out = []
     for name, row in lines:

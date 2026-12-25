@@ -78,6 +78,33 @@ def asphalt():
 
 
 @lru_cache(1)
+def walls():
+    """Every building with its eaves, as a picture like that of the asphalt."""
+    import cv2
+
+    seen = np.zeros((round(DEEP / CELL), round(WIDE / CELL)), np.uint8)
+    plans = []
+    for row in json.loads((PUBLIC / "data/homes.json").read_text()):
+        plans.append((*row[:3], [[v / 10 for v in row[i : i + 4]] for i in range(5, len(row) - 6, 7)]))
+    for name in ("halls", "shops"):
+        plans += [(row["x"], row["z"], row["yaw"], [w[:4] for w in row["wings"]]) for row in json.loads((PUBLIC / f"data/{name}.json").read_text())]
+    for x, z, yaw, wings in plans:
+        c, s = np.cos(yaw), np.sin(yaw)
+        for x0, z0, x1, z1 in wings:
+            u, v = np.array([x0, x1, x1, x0]), np.array([z0, z0, z1, z1])
+            dots = np.stack([x + c * u + s * v - WEST, z - s * u + c * v - NORTH], 1) / CELL
+            cv2.fillConvexPoly(seen, np.round(dots * 16).astype(np.int32), 255, cv2.LINE_8, 4)
+    return seen
+
+
+def indoors(x, z):
+    seen = walls()
+    i = np.clip(((np.asarray(x) - WEST) / CELL).astype(int), 0, seen.shape[1] - 1)
+    j = np.clip(((np.asarray(z) - NORTH) / CELL).astype(int), 0, seen.shape[0] - 1)
+    return seen[j, i] > 0
+
+
+@lru_cache(1)
 def _clearance():
     import cv2
 
@@ -94,13 +121,13 @@ def off_street(x, z):
 
 
 def step_off(x, z, room):
-    """The closest place at least `room` metres from any asphalt."""
+    """The closest place out of doors at least `room` metres from any asphalt."""
     if off_street(x, z) >= room:
         return x, z
     turn = np.linspace(0, 2 * np.pi, 32, endpoint=False)
     for r in np.arange(0.25, 9, 0.25):
         u, v = x + np.sin(turn) * r, z - np.cos(turn) * r
-        free = off_street(u, v)
+        free = np.where(indoors(u, v), -1, off_street(u, v))
         if free.max() >= room:
             k = int(free.argmax())
             return float(u[k]), float(v[k])
