@@ -67,7 +67,9 @@ export class Discover {
 
   constructor(scene: THREE.Scene, world: World, meta: Meta) {
     const place = (id: string) => meta.places.find((p) => p.id === id)
-    const reservoir = place('reservoir') ?? { x: -813, z: 845 }
+    /** The top of the dam, beside the parking lot, where most people first see the water. */
+    const dam = { x: -1190, z: 416 }
+    const shore = place('reservoir') ?? { x: -813, z: 845 }
     const bart = place('bart') ?? { x: 32, z: -577 }
     const cross = meta.memorial
     const library = meta.pois.find((p) => /library and learning/i.test(p.n))
@@ -77,9 +79,8 @@ export class Discover {
         id: 'reservoir',
         name: 'Lafayette Reservoir',
         line: 'The Res. The rim trail is the long way around.',
-        x: reservoir.x,
-        z: reservoir.z,
-        radius: 110,
+        ...dam,
+        radius: 90,
       },
       {
         id: 'reservoir-rim',
@@ -148,18 +149,17 @@ export class Discover {
         x: rim.x,
         z: rim.z,
         radius: 55,
-        lookX: reservoir.x,
-        lookZ: reservoir.z,
+        lookX: shore.x,
+        lookZ: shore.z,
       },
       {
         id: 'view-shore',
         name: 'Across the water',
         line: 'The dam road is behind you. The oaks are the far bank.',
-        x: reservoir.x,
-        z: reservoir.z,
+        ...dam,
         radius: 70,
-        lookX: rim.x,
-        lookZ: rim.z,
+        lookX: -1210,
+        lookZ: 900,
       },
     ]
     this.ground = world.height

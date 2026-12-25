@@ -244,11 +244,11 @@ export class Sheet {
     this.stale = this.dirty = true
   }
 
-  /** Never past the edge of the town, and never so far out that it does not fill the screen. */
+  /** Never past the edge of the town, and never farther out than all of it. */
   private hold(): void {
     const { at, w, h } = this
     const { x0, z0, x1, z1 } = this.chart.edge
-    at.k = Math.max(w / (x1 - x0), h / (z1 - z0), Math.min(MOST, at.k))
+    at.k = Math.max(Math.min(w / (x1 - x0), h / (z1 - z0)), Math.min(MOST, at.k))
     const room = this.room()
     const clamp = (v: number, from: number, to: number) => (from > to ? (from + to) / 2 : Math.max(from, Math.min(to, v)))
     at.x = clamp(at.x, x0 + (w / 2 - room.left) / at.k, x1 - w / 2 / at.k)
