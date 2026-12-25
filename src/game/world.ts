@@ -307,6 +307,10 @@ export class World {
     yield* bart.build(structure)
     this.root.add(bart.root)
     this.tagSpan(bart.root, BART_YEAR, null)
+    yield
+    const { lid, plugs } = bart.concourse((poly, top) => this.blockers.add('concourse', poly, top, BART_YEAR), this.decks)
+    this.root.add(lid, plugs)
+    this.tagSpan(plugs, null, BART_YEAR - 1)
     this.bart = bart
   }
 
@@ -563,8 +567,11 @@ export class World {
    */
   surface(x: number, z: number, refY: number | null): number {
     if (this.memoryFloor !== null) return this.memoryFloor
-    const ground = Math.max(this.pavement.at(x, z) ?? this.height.sample(x, z), this.deckAt(x, z))
-    const road = this.highway(x, z)
+    let ground = Math.max(this.pavement.at(x, z) ?? this.height.sample(x, z), this.deckAt(x, z))
+    const over = this.bart?.over(x, z) ?? null
+    // Before the station came, there was no hall to stand in.
+    if (over !== null && this.eraYear < BART_YEAR) ground = over
+    const road = this.highway(x, z) ?? over
     if (road === null) return ground
     return (refY === null ? road <= ground + 2.4 : refY > road - 2.1) ? road : ground
   }
@@ -737,7 +744,7 @@ export class World {
 
   /** Asphalt, a sidewalk, a house driveway or the freeway. Grass tufts stay off these. */
   paved(x: number, z: number): boolean {
-    return this.pavement.at(x, z) !== null || this.onDrive(x, z) || this.highway(x, z) !== null
+    return this.pavement.at(x, z) !== null || this.onDrive(x, z) || this.highway(x, z) !== null || this.height.before(x, z) !== null
   }
 
   /** On a bed, a lawn or paving that was laid by hand. */
@@ -1689,6 +1696,8 @@ export class World {
     for (const raw of data.poi ?? []) {
       if (!Array.isArray(raw) || raw.length < 4) continue
       const [name, x, z] = [String(raw[0]), Number(raw[2]), Number(raw[3])]
+      // A painting indoors has no sign outside.
+      if (raw[1] === 'artwork') continue
       if (name.length < 2 || /^\d+$/.test(name.trim()) || seen.has(name.toLowerCase()) || !inDowntown(x, z)) continue
       seen.add(name.toLowerCase())
       // These have their own lettering.

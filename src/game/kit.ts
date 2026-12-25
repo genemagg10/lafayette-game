@@ -39,6 +39,8 @@ export class Frame {
   readonly y: number
   readonly nx: number
   readonly nz: number
+  /** How much smaller than usual the pattern on its faces is: courses of stone, boards. */
+  fine = 1
   private readonly o = new THREE.Vector3()
   private readonly a = new THREE.Vector3()
   private readonly b = new THREE.Vector3()
@@ -60,7 +62,9 @@ export class Frame {
     const [x, , z] = this.world([s, 0, d])
     const c = Math.cos(turn)
     const k = Math.sin(turn)
-    return new Frame(this.skins, x, z, this.ux * c + this.uz * k, this.uz * c - this.ux * k, this.y + y)
+    const made = new Frame(this.skins, x, z, this.ux * c + this.uz * k, this.uz * c - this.ux * k, this.y + y)
+    made.fine = this.fine
+    return made
   }
 
   world([s, y, d]: P): P {
@@ -100,7 +104,7 @@ export class Frame {
     const put = (p: P) => {
       o.set(p[0], p[1], p[2])
       const [x, y, z] = this.world(p)
-      this.skins[skin].vertex(x, y, z, nx, n.y, nz, o.dot(a) * UV, o.dot(b) * UV, color)
+      this.skins[skin].vertex(x, y, z, nx, n.y, nz, o.dot(a) * UV * this.fine, o.dot(b) * UV * this.fine, color)
     }
     for (let i = 1; i < pts.length - 1; i++) {
       put(pts[0])
@@ -277,6 +281,27 @@ export class Frame {
       else this.face(skin, [at(i, r0, y0), at(i + 1, r0, y0), [s, y1, d]], color)
     }
     if (cap && r1 > 0.001) this.face(skin, Array.from({ length: sides }, (_, i) => at(i, r1, y1)), color)
+  }
+
+  /** One smooth body cast through rings, from the foot up or from a shoulder out: middle, then half as wide and half as deep. */
+  cast(skin: SkinName, rings: [s: number, y: number, d: number, wide: number, deep: number][], color: THREE.Color, sides = 14): void {
+    const { a, b, n } = this
+    const at = (k: number, i: number): THREE.Vector3 => {
+      const [s, y, d, wide, deep] = rings[k]
+      const t = (i / sides) * Math.PI * 2
+      return new THREE.Vector3(s + Math.sin(t) * wide, y, d + Math.cos(t) * deep)
+    }
+    const put = (k: number, i: number) => {
+      const p = at(k, i)
+      a.subVectors(at(k, i + 1), at(k, i - 1))
+      b.subVectors(at(Math.min(rings.length - 1, k + 1), i), at(Math.max(0, k - 1), i))
+      n.crossVectors(a, b).normalize()
+      const [x, y, z] = this.world([p.x, p.y, p.z])
+      this.skins[skin].vertex(x, y, z, this.ux * n.x + this.nx * n.z, n.y, this.uz * n.x + this.nz * n.z, (i / sides) * UV, p.y * UV, color)
+    }
+    for (let k = 0; k < rings.length - 1; k++) {
+      for (let i = 0; i < sides; i++) for (const [u, v] of [[k, i], [k, i + 1], [k + 1, i + 1], [k, i], [k + 1, i + 1], [k + 1, i]]) put(u, v)
+    }
   }
 
   /** A straight bar between two points, square in section. */
