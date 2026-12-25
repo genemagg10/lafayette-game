@@ -126,7 +126,7 @@ export function townHall(site: Site): void {
   f.window(w / 2 - 1.3, w / 2 + 1.3, 0.05, 2.6, 0, 0.5, white, { cols: 2, rows: 2, upstairs: false })
   for (const s of [1.2, w - 2.9]) f.window(s, s + 1.7, 1, 2.9, 0, 0.3, white, { cols: 2, rows: 3, sill: true })
   f.window(w / 2 - 1.5, w / 2 + 1.5, 6, 7.9, 0, 0.7, white, { cols: 3, rows: 2, sill: true, floor: 5 })
-  write(site, f, w / 2 - 3.6, w / 2 + 3.6, 4.95, 5.75, 0.05, words('TOWN HALL THEATRE', { ink: '#f3e6c4', font: SERIF, size: 0.74 }), 0.7)
+  write(site, f, w / 2 - 2.5, w / 2 + 2.5, 3.02, 3.62, 2.44, words('TOWN HALL THEATRE', { ink: '#f3e6c4', font: SERIF, size: 0.78 }), 0.7)
   for (const turn of [-1, 1]) {
     const g = turn < 0 ? f.at(0, deep, -Math.PI / 2) : f.at(w, 0, Math.PI / 2)
     for (let i = 0; i < 6; i++) g.window(2 + i * 4, 3.3 + i * 4, 1.4, 3.9, 0, 0.1 + i * 0.17, white, { cols: 2, rows: 4, sill: true })

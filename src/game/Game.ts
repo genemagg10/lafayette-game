@@ -1568,7 +1568,6 @@ export class Game {
     this.discover.setYear(spec.year)
     this.world.setEra(spec.year)
     this.traffic.setYear(spec.year)
-    this.discover.setMarquee(id === 'fifties')
     this.showEraRides(spec)
     this.audio.setEraBed(id === 'fifties')
     this.hud.setEra(id, spec.id === 'today' ? 'Today' : `${spec.short} · ${spec.label}`)
@@ -1994,8 +1993,9 @@ export class Game {
     const r = place('reservoir')
     const o = place('overlook')
     const keys = [
-      { p: [d.x + 50, 150, d.z + 110], l: [d.x, 96, d.z] },
-      { p: [d.x - 90, 112, d.z + 16], l: [d.x + 70, 94, d.z - 6] },
+      // Over the boulevard to Plaza Park, the old row and the Park Theater, then west to the clock tower.
+      { p: [566, 121, -486], l: [622, 93, -408] },
+      { p: [d.x - 18, 111, d.z - 6], l: [330, 93, -402] },
       { p: [o.x + 24, 168, o.z + 70], l: [o.x, 145, o.z] },
       { p: [r.x + 160, 180, r.z - 10], l: [r.x - 30, 142, r.z] },
       { p: [r.x - 240, 210, r.z + 80], l: [r.x, 140, r.z] },

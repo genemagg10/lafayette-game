@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { inDowntown } from './downtown.ts'
 import type { ThenNow } from './eras.ts'
 import {
   historyApproximate,
@@ -62,7 +63,6 @@ export class Discover {
   private readonly viewFound = new Set<string>()
   private readonly stories = new Map<string, StoryPoi>()
   private readonly propGroups = new Map<string, THREE.Group>()
-  private readonly marquee: { mat: THREE.MeshStandardMaterial; base: number }[] = []
   private readonly historyNotes = new Map<string, ThenNow>()
   private year = 2026
   private readonly ground: { sample: (x: number, z: number) => number; flag: (x: number, z: number) => number; inBounds: (x: number, z: number, margin?: number) => boolean }
@@ -259,7 +259,7 @@ export class Discover {
         line: row.poi.history,
         x: row.x,
         z: row.z,
-        radius: 42,
+        radius: chime(row.x, row.z),
       })
       this.stories.set(id, row.poi)
     })
@@ -291,7 +291,7 @@ export class Discover {
           line: feature.description,
           x,
           z,
-          radius: 42,
+          radius: chime(x, z),
         }
         this.places.push(spot)
         this.stories.set(id, {
@@ -628,11 +628,6 @@ export class Discover {
     return arrived
   }
 
-  /** Brighter marquee in 1955. Today restores the stand-in glow. */
-  setMarquee(hot: boolean): void {
-    for (const lamp of this.marquee) lamp.mat.emissiveIntensity = hot ? Math.max(1.15, lamp.base * 3) : lamp.base
-  }
-
   nearestUnfound(x: number, z: number): Spot | null {
     let best: Spot | null = null
     let bestD = 80
@@ -671,6 +666,9 @@ export class Discover {
 const LANDMARK_IDS = new Set(['reservoir', 'bart', 'cross', 'theater', 'library', 'plaza'])
 
 /** Invented meshes. The sentence is the only [Placeholder] on an otherwise sourced card. */
+/** How close you come before a researched place speaks up. Downtown they stand shoulder to shoulder. */
+const chime = (x: number, z: number) => (inDowntown(x, z) ? 16 : 42)
+
 const INVENTED_LOOK: Record<string, string> = {
   theater: 'Drawn from photographs of the front. The sizes, and the films on the posters, are made up.',
   plaza: 'The layout follows photographs and the map. No fountain is documented.',
