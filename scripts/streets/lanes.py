@@ -27,10 +27,10 @@ CLEAR = 1.6
 
 
 def edges(s):
-    """The north and south edge of the median at `s`, a little past its ends too, or nothing."""
+    """The north and south edge of the median at `s`, a car's length and more past its ends too, or nothing."""
     for m in streets.MEDIANS:
         r = np.array(m, float)
-        if r[0, 0] - 2 <= s <= r[-1, 0] + 2:
+        if r[0, 0] - 8 <= s <= r[-1, 0] + 8:
             return np.interp(s, r[:, 0], r[:, 1]), np.interp(s, r[:, 0], r[:, 2])
     return None
 

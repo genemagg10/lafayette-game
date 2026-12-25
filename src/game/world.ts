@@ -17,7 +17,7 @@ import { Bart } from './bart.ts'
 import { spanVisible } from './eras.ts'
 import { Freeway, type FreewayFile } from './freeway.ts'
 import { dressFifties } from './period.ts'
-import { forwardFromHeading, hash01, headingFromForward, wrapAngle } from './math.ts'
+import { clamp, forwardFromHeading, hash01, headingFromForward, lerp, wrapAngle } from './math.ts'
 import { Homes, type HomeRow } from './homes.ts'
 import { parseOsmColor, town } from './palette.ts'
 import { DECK_FLOORS } from './deck.ts'
@@ -572,16 +572,18 @@ export class World {
   private drivenOver(ring: Ring): boolean {
     if (!this.wheels.size) {
       for (const road of this.roads) {
+        if (road.d || road.w < 6 || /service|motorway|trunk|_link/.test(road.t)) continue
         const line = bends(road)
+        // Where no lane was measured, cars keep a quarter of the street from its middle.
+        const guess = clamp(road.w * 0.25, 1.55, 3.1)
         for (let i = 0; i + 1 < line.length; i++) {
-          const { x, z, lanes } = line[i]
-          if (!lanes) break
+          const { x, z, lanes = road.o ? [0] : [guess, guess, guess, guess] } = line[i]
           const [dx, dz] = [line[i + 1].x - x, line[i + 1].z - z]
           const len = Math.hypot(dx, dz) || 1
           // Onward first, then back, each to the right of its own way. Every five metres is often enough.
           for (const [k, off] of lanes.entries()) {
             for (let d = 0; d < len; d += 5) {
-              const side = k < 2 ? off : -off
+              const side = lerp(off, line[i + 1].lanes?.[k] ?? off, d / len) * (k < 2 ? 1 : -1)
               const [px, pz] = [x + (dx * d - dz * side) / len, z + (dz * d + dx * side) / len]
               const key = `${Math.floor(px / LANE_CELL)},${Math.floor(pz / LANE_CELL)}`
               const list = this.wheels.get(key)

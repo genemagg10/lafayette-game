@@ -609,27 +609,43 @@ export class Traffic {
     return false
   }
 
+  /** Whether the way from a car into another street is clear of medians and islands. */
+  private open(car: Driver, stop: Stop, dir: 1 | -1, lane: number): boolean {
+    const d = clamp(stop.d + dir * 6, 0, stop.route.len)
+    const offset = this.laneAt(stop.route, d, dir, lane)
+    const p = sample(stop.route, d)
+    const [dx, dz] = [p.x - p.dz * dir * offset - car.x, p.z + p.dx * dir * offset - car.z]
+    const steps = Math.ceil(Math.hypot(dx, dz))
+    for (let k = 1; k <= steps; k++) if (this.world.planted(car.x + (dx * k) / steps, car.z + (dz * k) / steps)) return false
+    return true
+  }
+
   /** Carry on to a street that starts where this one ends. */
   private turnOff(car: Driver): boolean {
     const fx = Math.sin(car.heading)
     const fz = -Math.cos(car.heading)
-    const options: { stop: Stop; dir: 1 | -1 }[] = []
+    const options: { stop: Stop; dir: 1 | -1; lane: number }[] = []
     for (const stop of this.driving.around(car.x + fx * 12, car.z + fz * 12, 0, 30)) {
       if (stop.route === car.route) continue
       const p = sample(stop.route, stop.d)
       for (const dir of [1, -1] as const) {
         const ahead = (stop.x - car.x) * fx + (stop.z - car.z) * fz
-        if (ahead > 4 && (p.dx * fx + p.dz * fz) * dir > -0.2 && (dir > 0 || !stop.route.one)) options.push({ stop, dir })
+        if (ahead <= 4 || (p.dx * fx + p.dz * fz) * dir <= -0.2 || (dir < 0 && stop.route.one)) continue
+        // A right turn ends in the right lane, and a left turn in the left one.
+        const swing = (fx * p.dz - fz * p.dx) * dir
+        const lane = Math.abs(swing) < 0.5 ? car.lane : swing > 0 ? 1 : 0
+        if (this.open(car, stop, dir, lane)) options.push({ stop, dir, lane })
       }
     }
     if (!options.length) return false
     // The same street carries on where it splits in two, or the halves come together again.
     const on = options.filter(({ stop }) => car.route?.name && stop.route.name === car.route.name)
     if (on.length) options.splice(0, options.length, ...on)
-    const { stop, dir } = options[Math.floor(hash01(this.seed++ * 23) * options.length) % options.length]
+    const { stop, dir, lane } = options[Math.floor(hash01(this.seed++ * 23) * options.length) % options.length]
     car.route = stop.route
     car.d = stop.d
     car.dir = dir
+    car.lane = lane
     return true
   }
 
