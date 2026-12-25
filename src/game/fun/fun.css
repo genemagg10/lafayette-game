@@ -5,7 +5,7 @@
   .fun-open.primary .fun-name { display: none; }
   .fun-open.primary .fun-name + span { display: inline; }
   /* Under the small map, so the street sign keeps the top line. */
-  .fun-open { position: absolute; right: 0; top: calc(var(--tap) + 88px + 1rem); }
+  .fun-open { position: absolute; right: 0; top: calc(var(--tap) + 104px + 1rem); }
   #speed { margin-top: calc(var(--tap) + 0.5rem); }
 }
 .fun-open .icon, .fun-stars .won { fill: currentColor; }

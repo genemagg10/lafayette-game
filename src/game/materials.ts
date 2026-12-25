@@ -1,4 +1,5 @@
 import { UI_FONT } from './pieces.ts'
+import { shorten } from './streetname.ts'
 import {
   BackSide,
   CanvasTexture,
@@ -943,10 +944,7 @@ const badgeCache = new Map<string, CanvasTexture>()
 
 /** White street name, meant to lie flat on the asphalt. */
 export function streetNameTexture(title: string): CanvasTexture {
-  const text = title.replace(/\b(Street|Avenue|Boulevard|Road|Drive|Lane|Way|Court|Place)\b/gi, (w) => {
-    const short: Record<string, string> = { street: 'St', avenue: 'Ave', boulevard: 'Blvd', road: 'Rd', drive: 'Dr', lane: 'Ln', way: 'Way', court: 'Ct', place: 'Pl' }
-    return short[w.toLowerCase()] ?? w
-  }).toUpperCase()
+  const text = shorten(title).toUpperCase()
   const cached = streetCache.get(text)
   if (cached) return cached
   const canvas = document.createElement('canvas')

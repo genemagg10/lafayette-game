@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { forwardFromHeading, headingFromForward } from '../math.ts'
+import { feet, inches } from '../units.ts'
 import { Book, limb, type Hands, type Host, type Pastime, type Who } from './types.ts'
 
 interface Kind {
@@ -87,7 +88,7 @@ export class Fishing implements Pastime {
   get record(): string {
     const { longest } = this.book.data
     const best = FISH.filter((fish) => longest[fish.id]).sort((a, b) => longest[b.id] - longest[a.id])[0]
-    return best ? `${Object.keys(longest).length} of ${FISH.length} kinds · biggest ${longest[best.id]} cm` : ''
+    return best ? `${Object.keys(longest).length} of ${FISH.length} kinds · biggest ${inches(longest[best.id])}` : ''
   }
 
   get next(): string {
@@ -344,7 +345,7 @@ export class Fishing implements Pastime {
       title: fish.name,
       stars: this.stars,
       best: beat,
-      lines: [`${this.length} cm`, was ? (beat ? `Your longest yet, by ${this.length - was} cm` : `Your longest is ${was} cm`) : 'A new kind for your list', this.next],
+      lines: [inches(this.length), was ? (beat ? (this.length - was > 1 ? `Your longest yet, by ${inches(this.length - was)}` : 'Your longest yet, by a whisker') : `Your longest is ${inches(was)}`) : 'A new kind for your list', this.next],
     })
     this.from.copy(this.float)
     this.go('show')
@@ -430,7 +431,7 @@ export class Fishing implements Pastime {
   }
 
   label(): string {
-    return this.phase === 'fight' ? `${Math.max(0, this.out - 2.6).toFixed(0)} m of line` : this.phase === 'wait' ? 'Watch the float' : ''
+    return this.phase === 'fight' ? `${feet(Math.max(0, this.out - 2.6))} of line` : this.phase === 'wait' ? 'Watch the float' : ''
   }
 
   stop(): void {

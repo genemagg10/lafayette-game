@@ -1,3 +1,5 @@
+import { MILE, far } from './units.ts'
+
 const GEMS_KEY = 'lafayette-days-gems'
 const BADGES_KEY = 'lafayette-days-badges'
 const DIST_KEY = 'lafayette-days-distance'
@@ -21,6 +23,11 @@ export class Feats {
   }
 }
 
+/** The next distance worth a word: half a mile, then every mile. */
+function milestone(distance: number): number {
+  return distance < MILE / 2 ? MILE / 2 : (Math.floor(distance / MILE) + 1) * MILE
+}
+
 /** Distance, gems, and Explorer notes. Nothing here can be lost. */
 export class Rewards {
   gems = 0
@@ -28,14 +35,14 @@ export class Rewards {
   private readonly badges = new Set<string>()
   private lastX = Number.NaN
   private lastZ = Number.NaN
-  private nextMark = 100
+  private nextMark = milestone(0)
   private saving = false
 
   constructor() {
     try {
       this.gems = Math.max(0, Number(localStorage.getItem(GEMS_KEY)) || 0)
       this.distance = Math.max(0, Number(localStorage.getItem(DIST_KEY)) || 0)
-      this.nextMark = Math.floor(this.distance / 100) * 100 + 100
+      this.nextMark = milestone(this.distance)
       const raw = localStorage.getItem(BADGES_KEY)
       if (raw) {
         const list = JSON.parse(raw) as unknown
@@ -51,8 +58,7 @@ export class Rewards {
   }
 
   distanceLabel(): string {
-    if (this.distance >= 1000) return `${(this.distance / 1000).toFixed(1)} km`
-    return `${Math.floor(this.distance)} m`
+    return far(this.distance)
   }
 
   step(x: number, z: number, places: number): void {
@@ -67,9 +73,9 @@ export class Rewards {
     if (moved > 80) return
     this.distance += moved
     if (this.distance >= this.nextMark) {
-      const at = Math.floor(this.distance / 100) * 100
-      this.nextMark = at + 100
-      this.pop(`${at} m`)
+      const miles = this.nextMark / MILE
+      this.nextMark = milestone(this.distance)
+      this.pop(`${miles === 0.5 ? 'Half a mile' : miles === 1 ? 'A whole mile' : `${Math.round(miles)} miles`} explored`)
       this.save()
     }
     if (this.distance >= 500) this.badge('explorer-walk')

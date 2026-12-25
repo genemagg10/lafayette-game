@@ -1,25 +1,17 @@
 import type { Quality } from './pipeline.ts'
-import type { HallCredit } from './discover.ts'
 import { isPlaceholderText } from './stories.ts'
-import type { Road, Season, StoryPerson, WaterFile, WeatherId } from './types.ts'
-import type { Heightfield } from './height.ts'
+import type { Season, StoryPerson, WeatherId } from './types.ts'
 import type { KidId } from './kids.ts'
 import { ERAS, type EraId } from './eras.ts'
-import type { StreetAtlas } from './streets.ts'
-import { UI_FONT, icon } from './pieces.ts'
-
-interface Todo {
-  x: number
-  z: number
-  done: boolean
-}
+import { icon } from './pieces.ts'
 
 export class Hud {
-  mapOpen = false
   debugOpen = false
   onPlay = () => {}
   onTitle = () => {}
   onTravel = (_x: number, _z: number, _name?: string) => {}
+  /** The map, on or off. */
+  onMap = (_open?: boolean) => {}
   onWeather = (_id: WeatherId | 'auto') => {}
   onSeason = (_season?: Season) => {}
   onHour = (_h: number) => {}
@@ -38,20 +30,7 @@ export class Hud {
   onTour = () => {}
   onTrain = () => {}
 
-  private roads: Road[] = []
-  private atlas: StreetAtlas | null = null
-  private water: WaterFile | null = null
-  private minX = 0
-  private maxX = 1
-  private minZ = 0
-  private maxZ = 1
-  private mapFit = { ox: 0, oy: 0, scale: 1 }
   private readonly dev: boolean
-  private pin: { x: number; z: number } | null = null
-  private pinName = ''
-  private mapZoom = 1
-  private mapFocus: { x: number; z: number } | null = null
-  private nibs: { ax: number; az: number; bx: number; bz: number; at: number }[] = []
   private stationTaps = 0
   private stationAt = 0
   private toastUntil = 0
@@ -59,14 +38,6 @@ export class Hud {
   private stampTimer = 0
   private shownPrompt = ''
   private shownSpeed = ''
-  private hereX = 0
-  private hereZ = 0
-  private miniSpan = 220
-  private route: number[] | null = null
-  private todo: Todo[] = []
-  private reveal: ((x: number, z: number) => boolean) | null = null
-  private marks: { name: string; x: number; z: number }[] = []
-  private seals: { name: string; x: number; z: number; found: boolean }[] = []
 
   constructor() {
     this.dev = new URLSearchParams(location.search).has('debug')
@@ -83,8 +54,6 @@ export class Hud {
     document.getElementById('pause-btn')?.addEventListener('click', () => this.onPause())
     document.getElementById('photo-btn')?.addEventListener('click', () => this.onPhoto())
     document.getElementById('card')?.addEventListener('click', () => this.hideCard())
-    document.getElementById('tab-places')?.addEventListener('click', () => this.showJournal('places'))
-    document.getElementById('tab-hall')?.addEventListener('click', () => this.showJournal('hall'))
     document.querySelectorAll<HTMLButtonElement>('#cast [data-kid]').forEach((button) => {
       const id = (button.dataset.kid || 'milo') as KidId
       button.addEventListener('click', () => this.onKid(id))
@@ -112,15 +81,12 @@ export class Hud {
     document.getElementById('mute')?.addEventListener('click', () => this.onMute())
     document.getElementById('map-btn')?.addEventListener('click', () => {
       this.toggleMenu(false)
-      this.toggleMap()
+      this.onMap()
     })
-    document.getElementById('map-close')?.addEventListener('click', () => this.toggleMap(false))
-    document.getElementById('mini')?.addEventListener('click', () => this.toggleMap(true))
-    document.getElementById('travel')?.addEventListener('click', () => {
-      if (this.pin) this.onTravel(this.pin.x, this.pin.z, this.pinName)
-    })
+    document.getElementById('map-close')?.addEventListener('click', () => this.onMap(false))
+    document.getElementById('mini')?.addEventListener('click', () => this.onMap(true))
     document.getElementById('tour')?.addEventListener('click', () => this.onTour())
-    document.getElementById('open-travel')?.addEventListener('click', () => this.toggleMap(true))
+    document.getElementById('open-travel')?.addEventListener('click', () => this.onMap(true))
     document.querySelectorAll<HTMLButtonElement>('[data-season]').forEach((button) => {
       button.addEventListener('click', () => this.onSeason(button.dataset.season as Season))
     })
@@ -139,8 +105,6 @@ export class Hud {
         this.onTeleport(button.dataset.tp || 'downtown')
       })
     })
-    document.getElementById('map-in')?.addEventListener('click', () => this.zoomMap(1.35))
-    document.getElementById('map-out')?.addEventListener('click', () => this.zoomMap(1 / 1.35))
     const time = document.getElementById('time') as HTMLInputElement | null
     const scale = document.getElementById('tscale') as HTMLInputElement | null
     time?.addEventListener('input', () => this.onHour(Number(time.value)))
@@ -224,60 +188,6 @@ export class Hud {
       if (!on?.closest('#menu-sheet, #menu-btn')) this.toggleMenu(false)
       if (!on?.closest('#wheel, #wheel-btn')) this.toggleWheel(false)
     })
-    const mapc = document.getElementById('mapc') as HTMLCanvasElement | null
-    mapc?.addEventListener('click', (event) => {
-      const rect = mapc.getBoundingClientRect()
-      const sx = ((event.clientX - rect.left) / rect.width) * mapc.width
-      const sy = ((event.clientY - rect.top) / rect.height) * mapc.height
-      const hit = this.pickOnMap(sx, sy)
-      const travel = document.getElementById('travel') as HTMLButtonElement | null
-      if (!hit) {
-        this.pin = null
-        this.pinName = ''
-        if (travel) travel.disabled = true
-      } else {
-        this.pin = { x: hit.x, z: hit.z }
-        this.pinName = hit.name
-        if (travel) travel.disabled = false
-      }
-      this.paintMap()
-    })
-    mapc?.addEventListener(
-      'wheel',
-      (event) => {
-        event.preventDefault()
-        const rect = mapc.getBoundingClientRect()
-        const sx = ((event.clientX - rect.left) / rect.width) * mapc.width
-        const sy = ((event.clientY - rect.top) / rect.height) * mapc.height
-        this.zoomMap(event.deltaY > 0 ? 1 / 1.18 : 1.18, sx, sy)
-      },
-      { passive: false },
-    )
-  }
-
-  setMap(roads: Road[], water: WaterFile, height: Heightfield, atlas: StreetAtlas | null = null): void {
-    this.roads = roads
-    this.atlas = atlas
-    this.water = water
-    if (atlas && atlas.count > 0) {
-      this.minX = atlas.minX
-      this.maxX = atlas.maxX
-      this.minZ = atlas.minZ
-      this.maxZ = atlas.maxZ
-    } else {
-      this.minX = height.originX
-      this.maxX = height.originX + height.sizeX
-      this.minZ = height.originZ
-      this.maxZ = height.originZ + height.sizeZ
-    }
-  }
-
-  setStreetProgress(share: number): void {
-    const el = document.getElementById('map-progress')
-    const pct = share * 100
-    const shown = pct > 0 && pct < 1 ? '<1' : String(Math.round(pct))
-    const text = `${shown}% of streets walked`
-    if (el && el.textContent !== text) el.textContent = text
   }
 
   /** A street walked end to end, or a round share of the town. Shown on a street sign. */
@@ -372,45 +282,6 @@ export class Hud {
     })
     const who = document.getElementById('who')
     if (who) who.textContent = id === 'juniper' ? 'Juniper' : 'Milo'
-  }
-
-  toggleMap(force?: boolean): void {
-    this.mapOpen = force ?? !this.mapOpen
-    const map = document.getElementById('map')
-    if (map) map.hidden = !this.mapOpen
-    if (this.mapOpen) this.paintMap()
-  }
-
-  setRoam(
-    reveal: (x: number, z: number) => boolean,
-    marks: { name: string; x: number; z: number; line?: string }[],
-    hall: HallCredit[] = [],
-    seals: { name: string; x: number; z: number; found: boolean }[] = [],
-  ): void {
-    this.reveal = reveal
-    this.marks = marks
-    this.seals = seals
-    this.setPlaceList(marks)
-    this.setTravelList(marks)
-    this.setHall(hall)
-    if (this.mapOpen) this.paintMap()
-  }
-
-  private showJournal(which: 'places' | 'hall'): void {
-    const places = document.getElementById('journal-places')
-    const hall = document.getElementById('journal-hall')
-    if (places) places.hidden = which !== 'places'
-    if (hall) hall.hidden = which !== 'hall'
-    for (const id of ['tab-places', 'tab-hall'] as const) {
-      const button = document.getElementById(id)
-      const on = (id === 'tab-places' && which === 'places') || (id === 'tab-hall' && which === 'hall')
-      button?.classList.toggle('on', on)
-      button?.setAttribute('aria-selected', on ? 'true' : 'false')
-    }
-  }
-
-  private paintMap(): void {
-    this.drawMap(this.hereX, this.hereZ, this.reveal ?? undefined, this.marks)
   }
 
   toggleDebug(force?: boolean): void {
@@ -617,7 +488,8 @@ export class Hud {
     relabel(el, on ? 'End the tour' : 'Tour')
   }
 
-  private setTravelList(marks: { name: string; x: number; z: number }[]): void {
+  /** Places that have been found, on the pause sheet. */
+  setTravelList(marks: { name: string; x: number; z: number }[]): void {
     const list = document.getElementById('travel-spots')
     if (!list) return
     list.replaceChildren()
@@ -637,77 +509,6 @@ export class Hud {
       button.addEventListener('click', () => this.onTravel(mark.x, mark.z, mark.name))
       li.append(button)
       list.append(li)
-    }
-  }
-
-  setPlaceList(marks: { name: string; line?: string }[]): void {
-    const list = document.getElementById('found-list')
-    if (!list) return
-    list.replaceChildren()
-    if (marks.length === 0) {
-      const empty = document.createElement('li')
-      empty.textContent = 'Nothing pinned yet. Walk somewhere new.'
-      list.append(empty)
-      return
-    }
-    for (const mark of marks) {
-      const li = document.createElement('li')
-      const name = document.createElement('strong')
-      name.textContent = mark.name
-      li.append(name)
-      if (mark.line) {
-        const note = document.createElement('p')
-        note.textContent = mark.line
-        li.append(note)
-      }
-      list.append(li)
-    }
-  }
-
-  setHall(credits: HallCredit[]): void {
-    const list = document.getElementById('hall-list')
-    const note = document.getElementById('hall-note')
-    if (!list) return
-    list.replaceChildren()
-    if (credits.length === 0) {
-      if (note) note.textContent = 'The hall is quiet. Visit a landmark and the people who helped build it are entered here.'
-      return
-    }
-    const placeholder = credits.some((credit) =>
-      isPlaceholderText(`${credit.name} ${credit.role} ${credit.contribution} ${credit.source}`),
-    )
-    if (note) {
-      note.textContent = placeholder
-        ? 'Stand-in names. Researched credits replace them when the Lafayette research files are in.'
-        : 'People and organizations behind the places you have found.'
-    }
-    const groups = new Map<string, { credit: HallCredit; places: string[] }>()
-    for (const credit of credits) {
-      const key = `${credit.name}\n${credit.role}\n${credit.contribution}\n${credit.source}`
-      const existing = groups.get(key)
-      if (existing) {
-        if (!existing.places.includes(credit.place)) existing.places.push(credit.place)
-      } else groups.set(key, { credit, places: [credit.place] })
-    }
-    for (const { credit, places } of groups.values()) {
-      const article = document.createElement('article')
-      article.className = 'hall-person'
-      const name = document.createElement('h4')
-      name.textContent = credit.name
-      const role = document.createElement('p')
-      role.className = 'hall-role'
-      role.textContent = credit.role
-      const contribution = document.createElement('p')
-      contribution.className = 'hall-contribution'
-      contribution.textContent = credit.contribution
-      const source = document.createElement('p')
-      source.className = 'hall-source'
-      source.textContent = credit.source
-      const where = document.createElement('p')
-      where.className = 'hall-places'
-      where.textContent = places.join(' · ')
-      article.append(name, role, contribution, source, where)
-      list.append(article)
     }
   }
 
@@ -792,11 +593,6 @@ export class Hud {
       }
     }
     quailFrame = requestAnimationFrame(step)
-  }
-
-  noteInk(ax: number, az: number, bx: number, bz: number): void {
-    this.nibs.push({ ax, az, bx, bz, at: performance.now() })
-    if (this.nibs.length > 6) this.nibs.shift()
   }
 
   /** A few words at the side of the screen, gone in a moment. For rewards and small news. */
@@ -887,16 +683,9 @@ export class Hud {
     hint: string
     speed: string
     fps: string
-    x: number
-    z: number
-    heading: number
     gems: string
     distance: string
     activity: string
-    /** Flat x, z pairs to draw as the way to go. */
-    route: number[] | null
-    todo: Todo[]
-    miniSpan: number
   }): void {
     const set = (id: string, text: string) => {
       const el = document.getElementById(id)
@@ -923,13 +712,6 @@ export class Hud {
       activity.hidden = state.activity.length === 0
       if (!activity.hidden && activity.textContent !== state.activity) activity.textContent = state.activity
     }
-    this.hereX = state.x
-    this.hereZ = state.z
-    this.miniSpan = state.miniSpan
-    this.route = state.route
-    this.todo = state.todo
-    this.drawMini(state.x, state.z, state.heading)
-    if (this.mapOpen) this.paintMap()
   }
 
   /** "Press E to…" shows the E as a key. */
@@ -949,7 +731,7 @@ export class Hud {
     el.replaceChildren(key, press[2].charAt(0).toUpperCase() + press[2].slice(1))
   }
 
-  /** "32 km/h · 12 m up" shows the number large and the rest small. */
+  /** "20 mph · 40 ft up" shows the number large and the rest small. */
   private setSpeed(text: string): void {
     if (text === this.shownSpeed) return
     this.shownSpeed = text
@@ -986,57 +768,6 @@ export class Hud {
     el.classList.add('spring')
   }
 
-  /** Keep the you-are-here pulse moving while the sheet is open and the walk is paused. */
-  track(x: number, z: number): void {
-    this.hereX = x
-    this.hereZ = z
-    if (this.mapOpen) this.paintMap()
-  }
-
-  private layout(w: number, h: number): void {
-    const pad = 24
-    const spanX = Math.max(1, this.maxX - this.minX)
-    const spanZ = Math.max(1, this.maxZ - this.minZ)
-    const fit = Math.min(Math.max(1, w - pad * 2) / spanX, Math.max(1, h - pad * 2) / spanZ)
-    if (this.mapZoom <= 1.02 || !this.mapFocus) {
-      this.mapFit = { scale: fit, ox: (w - spanX * fit) / 2, oy: (h - spanZ * fit) / 2 }
-      return
-    }
-    const scale = fit * this.mapZoom
-    this.mapFit = {
-      scale,
-      ox: w / 2 - (this.mapFocus.x - this.minX) * scale,
-      oy: h / 2 - (this.mapFocus.z - this.minZ) * scale,
-    }
-  }
-
-  private zoomMap(factor: number, sx?: number, sy?: number): void {
-    const next = Math.min(8, Math.max(1, this.mapZoom * factor))
-    const canvas = document.getElementById('mapc') as HTMLCanvasElement | null
-    const w = canvas?.width || 2
-    const h = canvas?.height || 2
-    const old = this.mapFit.scale || 1
-    const wx = sx != null ? this.minX + (sx - this.mapFit.ox) / old : (this.mapFocus?.x ?? this.hereX)
-    const wz = sy != null ? this.minZ + (sy - this.mapFit.oy) / old : (this.mapFocus?.z ?? this.hereZ)
-    this.mapZoom = next
-    if (next <= 1.02) {
-      this.mapFocus = null
-      this.paintMap()
-      return
-    }
-    const pad = 24
-    const spanX = Math.max(1, this.maxX - this.minX)
-    const spanZ = Math.max(1, this.maxZ - this.minZ)
-    const fit = Math.min(Math.max(1, w - pad * 2) / spanX, Math.max(1, h - pad * 2) / spanZ)
-    const scale = fit * next
-    if (sx != null && sy != null) {
-      this.mapFocus = { x: wx + (w / 2 - sx) / scale, z: wz + (h / 2 - sy) / scale }
-    } else {
-      this.mapFocus = { x: wx, z: wz }
-    }
-    this.paintMap()
-  }
-
   private noteStationTap(): void {
     const now = performance.now()
     if (now - this.stationAt > 4000) this.stationTaps = 0
@@ -1048,364 +779,6 @@ export class Hud {
     }
   }
 
-  private pickOnMap(sx: number, sy: number): { x: number; z: number; name: string } | null {
-    let best: { x: number; z: number; name: string; d: number } | null = null
-    for (const seal of this.seals) {
-      if (!seal.found) continue
-      const [px, py] = this.project(seal.x, seal.z)
-      const d = Math.hypot(px - sx, py - sy)
-      if (d < 18 && (!best || d < best.d)) best = { x: seal.x, z: seal.z, name: seal.name, d }
-    }
-    if (best) return best
-    const atlas = this.atlas
-    if (!atlas) return null
-    const scale = this.mapFit.scale || 1
-    for (let i = 0; i < atlas.count; i++) {
-      const seg = atlas.segment(i)
-      const [ax, ay] = this.project(seg.ax, seg.az)
-      const [bx, by] = this.project(seg.bx, seg.bz)
-      const hit = segHit(sx, sy, ax, ay, bx, by)
-      if (hit.d > 16 || (best && hit.d >= best.d)) continue
-      best = {
-        x: this.minX + (hit.x - this.mapFit.ox) / scale,
-        z: this.minZ + (hit.y - this.mapFit.oy) / scale,
-        name: atlas.nameOf(i) || 'Selected street',
-        d: hit.d,
-      }
-    }
-    return best
-  }
-
-  private project(x: number, z: number): [number, number] {
-    return [this.mapFit.ox + (x - this.minX) * this.mapFit.scale, this.mapFit.oy + (z - this.minZ) * this.mapFit.scale]
-  }
-
-  private drawRoads(
-    ctx: CanvasRenderingContext2D,
-    w: number,
-    h: number,
-    near: { x: number; z: number; span: number } | null,
-    reveal: ((x: number, z: number) => boolean) | null,
-  ): void {
-    for (const road of this.roads) {
-      ctx.beginPath()
-      let started = false
-      const n = road.p.length / 3
-      for (let i = 0; i < n; i++) {
-        const x = road.p[i * 3]
-        const z = road.p[i * 3 + 1]
-        if (near && Math.hypot(x - near.x, z - near.z) > near.span) {
-          started = false
-          continue
-        }
-        if (reveal && i > 0) {
-          const px = road.p[(i - 1) * 3]
-          const pz = road.p[(i - 1) * 3 + 1]
-          if (!reveal(x, z) && !reveal(px, pz)) {
-            started = false
-            continue
-          }
-        }
-        const pt = near
-          ? [w / 2 + ((x - near.x) / near.span) * (w / 2), h / 2 + ((z - near.z) / near.span) * (h / 2)]
-          : this.project(x, z)
-        if (!started) {
-          ctx.moveTo(pt[0], pt[1])
-          started = true
-        } else ctx.lineTo(pt[0], pt[1])
-      }
-      ctx.strokeStyle = road.d ? '#b08968' : road.w >= 9 ? '#2c3340' : '#5c6570'
-      ctx.lineWidth = road.d ? 1.4 : Math.max(1, road.w / 8)
-      ctx.stroke()
-    }
-  }
-
-  /** Draw the way to go and return where it ends on the canvas. */
-  private drawRoute(ctx: CanvasRenderingContext2D, route: number[], width: number, to: (x: number, z: number) => [number, number]): [number, number] {
-    let end: [number, number] = [0, 0]
-    ctx.beginPath()
-    for (let i = 0; i < route.length; i += 2) {
-      end = to(route[i], route[i + 1])
-      if (i === 0) ctx.moveTo(end[0], end[1])
-      else ctx.lineTo(end[0], end[1])
-    }
-    ctx.lineCap = 'round'
-    ctx.lineJoin = 'round'
-    ctx.strokeStyle = '#7a4d05'
-    ctx.lineWidth = width + 2
-    ctx.stroke()
-    ctx.strokeStyle = '#f2b33d'
-    ctx.lineWidth = width
-    ctx.stroke()
-    return end
-  }
-
-  private drawTodo(ctx: CanvasRenderingContext2D, size: number, to: (x: number, z: number) => [number, number]): void {
-    ctx.lineWidth = size * 0.3
-    ctx.strokeStyle = '#1c2430'
-    for (const item of this.todo) {
-      const [x, y] = to(item.x, item.z)
-      ctx.beginPath()
-      for (let i = 0; i < 10; i++) {
-        const r = i % 2 ? size * 0.48 : size
-        const a = (i * Math.PI) / 5 - Math.PI / 2
-        ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r)
-      }
-      ctx.closePath()
-      ctx.stroke()
-      ctx.fillStyle = item.done ? '#8fc37e' : '#ffd257'
-      ctx.fill()
-    }
-  }
-
-  private drawFlag(ctx: CanvasRenderingContext2D, x: number, y: number): void {
-    ctx.beginPath()
-    ctx.arc(x, y, 7, 0, Math.PI * 2)
-    ctx.fillStyle = '#f2b33d'
-    ctx.fill()
-    ctx.lineWidth = 2.5
-    ctx.strokeStyle = '#1c2430'
-    ctx.stroke()
-  }
-
-  drawMini(x: number, z: number, heading: number): void {
-    const canvas = document.getElementById('mini') as HTMLCanvasElement | null
-    if (!canvas) return
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-    const w = canvas.width
-    const h = canvas.height
-    const span = this.miniSpan
-    ctx.clearRect(0, 0, w, h)
-    ctx.save()
-    ctx.beginPath()
-    ctx.arc(w / 2, h / 2, w / 2, 0, Math.PI * 2)
-    ctx.clip()
-    ctx.fillStyle = '#f4efe4'
-    ctx.fillRect(0, 0, w, h)
-    if (this.water) {
-      ctx.fillStyle = '#7eb8b8'
-      for (const body of this.water.bodies) {
-        ctx.beginPath()
-        const n = body.p.length / 2
-        for (let i = 0; i < n; i++) {
-          const px = w / 2 + ((body.p[i * 2] - x) / span) * (w / 2)
-          const py = h / 2 + ((body.p[i * 2 + 1] - z) / span) * (h / 2)
-          if (i === 0) ctx.moveTo(px, py)
-          else ctx.lineTo(px, py)
-        }
-        ctx.fill()
-      }
-    }
-    this.drawRoads(ctx, w, h, { x, z, span }, null)
-    this.drawTodo(ctx, 9, (px, pz) => [w / 2 + ((px - x) / span) * (w / 2), h / 2 + ((pz - z) / span) * (h / 2)])
-    if (this.route) {
-      const end = this.drawRoute(ctx, this.route, 5, (px, pz) => [w / 2 + ((px - x) / span) * (w / 2), h / 2 + ((pz - z) / span) * (h / 2)])
-      const ex = end[0] - w / 2
-      const ey = end[1] - h / 2
-      const inside = Math.min(1, (w / 2 - 12) / Math.max(1, Math.hypot(ex, ey)))
-      this.drawFlag(ctx, w / 2 + ex * inside, h / 2 + ey * inside)
-    }
-    const now = performance.now()
-    this.nibs = this.nibs.filter((nib) => now - nib.at < 700)
-    ctx.lineCap = 'round'
-    ctx.strokeStyle = '#1c2430'
-    ctx.fillStyle = '#1c2430'
-    ctx.lineWidth = 2.4
-    for (const nib of this.nibs) {
-      const u = Math.min(1, (now - nib.at) / 420)
-      const ax = w / 2 + ((nib.ax - x) / span) * (w / 2)
-      const ay = h / 2 + ((nib.az - z) / span) * (h / 2)
-      const bx = w / 2 + ((nib.bx - x) / span) * (w / 2)
-      const by = h / 2 + ((nib.bz - z) / span) * (h / 2)
-      const ex = ax + (bx - ax) * u
-      const ey = ay + (by - ay) * u
-      ctx.beginPath()
-      ctx.moveTo(ax, ay)
-      ctx.lineTo(ex, ey)
-      ctx.stroke()
-      ctx.beginPath()
-      ctx.arc(ex, ey, 2.4, 0, Math.PI * 2)
-      ctx.fill()
-    }
-    ctx.save()
-    ctx.translate(w / 2, h / 2)
-    ctx.rotate(-heading)
-    ctx.fillStyle = '#d64545'
-    ctx.beginPath()
-    ctx.moveTo(0, -7)
-    ctx.lineTo(5, 6)
-    ctx.lineTo(-5, 6)
-    ctx.fill()
-    ctx.restore()
-    ctx.restore()
-  }
-
-  drawMap(
-    px?: number,
-    pz?: number,
-    _reveal?: (x: number, z: number) => boolean,
-    _pins?: { name: string; x: number; z: number }[],
-  ): void {
-    const canvas = document.getElementById('mapc') as HTMLCanvasElement | null
-    if (!canvas) return
-    const rect = canvas.getBoundingClientRect()
-    canvas.width = Math.max(2, Math.floor(rect.width))
-    canvas.height = Math.max(2, Math.floor(rect.height))
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-    this.layout(canvas.width, canvas.height)
-    ctx.fillStyle = '#f6f1e6'
-    ctx.fillRect(0, 0, canvas.width, canvas.height)
-    ctx.lineCap = 'round'
-    ctx.lineJoin = 'round'
-    if (this.water) {
-      ctx.fillStyle = 'rgba(143, 208, 207, 0.85)'
-      for (const body of this.water.bodies) {
-        ctx.beginPath()
-        const n = body.p.length / 2
-        for (let i = 0; i < n; i++) {
-          const [sx, sy] = this.project(body.p[i * 2], body.p[i * 2 + 1])
-          if (i === 0) ctx.moveTo(sx, sy)
-          else ctx.lineTo(sx, sy)
-        }
-        ctx.fill()
-      }
-    }
-    const now = performance.now()
-    if (this.atlas) this.drawAtlas(ctx, now)
-    else this.drawRoads(ctx, canvas.width, canvas.height, null, null)
-    if (this.route) {
-      const [ex, ey] = this.drawRoute(ctx, this.route, 4, (x, z) => this.project(x, z))
-      this.drawFlag(ctx, ex, ey)
-    }
-    this.drawTodo(ctx, 10, (x, z) => this.project(x, z))
-    const pins = this.seals.length ? this.seals : this.marks.map((mark) => ({ ...mark, found: true }))
-    const colors = ['#2f5d34', '#1d4e89', '#9e2430', '#b8924a', '#7a4a36']
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.font = `700 13px ${UI_FONT}`
-    const unfound = pins.filter((pin) => !pin.found)
-    const cluster = this.mapZoom < 2.2
-    const drawn = new Set<number>()
-    if (cluster) {
-      unfound.forEach((pin, index) => {
-        if (drawn.has(index)) return
-        const [sx, sy] = this.project(pin.x, pin.z)
-        const group = [index]
-        for (let other = index + 1; other < unfound.length; other++) {
-          if (drawn.has(other)) continue
-          const [ox, oy] = this.project(unfound[other].x, unfound[other].z)
-          if (Math.hypot(ox - sx, oy - sy) < 28) group.push(other)
-        }
-        for (const item of group) drawn.add(item)
-        let cx = 0
-        let cy = 0
-        for (const item of group) {
-          const [gx, gy] = this.project(unfound[item].x, unfound[item].z)
-          cx += gx
-          cy += gy
-        }
-        cx /= group.length
-        cy /= group.length
-        this.drawSeal(ctx, cx, cy, group.length === 1 ? '?' : `?${group.length}`)
-      })
-    } else {
-      for (const pin of unfound) {
-        const [sx, sy] = this.project(pin.x, pin.z)
-        this.drawSeal(ctx, sx, sy, '?')
-      }
-    }
-    pins.forEach((pin, index) => {
-      if (!pin.found) return
-      const [sx, sy] = this.project(pin.x, pin.z)
-      ctx.fillStyle = colors[index % colors.length]
-      ctx.beginPath()
-      ctx.arc(sx, sy, 5, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.textAlign = 'left'
-      ctx.fillText(pin.name, sx + 8, sy + 4)
-      ctx.textAlign = 'center'
-    })
-    if (px != null && pz != null) {
-      const [sx, sy] = this.project(px, pz)
-      const pulse = (Math.sin(now / 320) + 1) / 2
-      ctx.beginPath()
-      ctx.arc(sx, sy, 8 + pulse * 7, 0, Math.PI * 2)
-      ctx.strokeStyle = `rgba(214, 69, 69, ${0.28 + (1 - pulse) * 0.45})`
-      ctx.lineWidth = 2
-      ctx.stroke()
-      ctx.fillStyle = '#d64545'
-      ctx.beginPath()
-      ctx.arc(sx, sy, 6, 0, Math.PI * 2)
-      ctx.fill()
-    }
-    if (this.pin) {
-      const [sx, sy] = this.project(this.pin.x, this.pin.z)
-      ctx.fillStyle = '#9e2430'
-      ctx.beginPath()
-      ctx.arc(sx, sy - 16, 7, Math.PI * 0.15, Math.PI * 0.85, true)
-      ctx.lineTo(sx, sy)
-      ctx.closePath()
-      ctx.fill()
-      ctx.fillStyle = '#f7f3ea'
-      ctx.beginPath()
-      ctx.arc(sx, sy - 16, 2.5, 0, Math.PI * 2)
-      ctx.fill()
-      if (this.pinName) {
-        ctx.font = `800 14px ${UI_FONT}`
-        ctx.textAlign = 'center'
-        ctx.fillStyle = '#1c2430'
-        ctx.fillText(this.pinName, sx, sy - 30)
-      }
-    }
-  }
-
-  private drawSeal(ctx: CanvasRenderingContext2D, sx: number, sy: number, label: string): void {
-    ctx.save()
-    ctx.setLineDash([3, 2])
-    ctx.strokeStyle = '#2a3340'
-    ctx.lineWidth = 1.25
-    ctx.beginPath()
-    ctx.arc(sx, sy, label.length > 2 ? 13 : 9, 0, Math.PI * 2)
-    ctx.stroke()
-    ctx.restore()
-    ctx.fillStyle = '#2a3340'
-    ctx.fillText(label, sx, sy + 0.5)
-  }
-
-  private drawAtlas(ctx: CanvasRenderingContext2D, now: number): void {
-    const atlas = this.atlas
-    if (!atlas) return
-    ctx.beginPath()
-    for (let i = 0; i < atlas.count; i++) {
-      const seg = atlas.segment(i)
-      const [ax, ay] = this.project(seg.ax, seg.az)
-      const [bx, by] = this.project(seg.bx, seg.bz)
-      ctx.moveTo(ax, ay)
-      ctx.lineTo(bx, by)
-    }
-    ctx.globalAlpha = 1
-    ctx.strokeStyle = '#d6cdbd'
-    ctx.lineWidth = 1.25
-    ctx.stroke()
-    ctx.globalAlpha = 1
-    ctx.strokeStyle = '#2a3340'
-    ctx.lineWidth = 2.5
-    ctx.beginPath()
-    let inked = false
-    for (let i = 0; i < atlas.count; i++) {
-      const t = atlas.ink(i, now)
-      if (t <= 0) continue
-      const seg = atlas.segment(i)
-      const [ax, ay] = this.project(seg.ax, seg.az)
-      const [bx, by] = this.project(seg.bx, seg.bz)
-      ctx.moveTo(ax, ay)
-      ctx.lineTo(ax + (bx - ax) * t, ay + (by - ay) * t)
-      inked = true
-    }
-    if (inked) ctx.stroke()
-  }
 }
 
 /** Change the words on a button and leave its icon alone. */
@@ -1416,17 +789,6 @@ function relabel(button: HTMLElement, text: string): void {
 
 let softToastShown = false
 let quailFrame = 0
-
-function segHit(px: number, py: number, ax: number, ay: number, bx: number, by: number): { d: number; x: number; y: number } {
-  const dx = bx - ax
-  const dy = by - ay
-  const l2 = dx * dx + dy * dy
-  if (l2 < 0.01) return { d: Math.hypot(px - ax, py - ay), x: ax, y: ay }
-  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2))
-  const x = ax + dx * t
-  const y = ay + dy * t
-  return { d: Math.hypot(px - x, py - y), x, y }
-}
 
 function paintQuail(canvas: HTMLCanvasElement): void {
   const g = canvas.getContext('2d')

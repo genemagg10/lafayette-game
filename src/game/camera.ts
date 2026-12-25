@@ -38,6 +38,9 @@ export class ChaseCamera {
   private lastHeading = 0
   private elastic = 0
   private droneArm = 0
+  /** Where the view is swinging to on its own, and for how many more seconds. */
+  private aim: number | null = null
+  private aiming = 0
   /** Seconds since the player last looked around by hand. */
   private sinceLook = 9
   private shake = 0
@@ -68,8 +71,15 @@ export class ChaseCamera {
   }
 
   snap(heading: number): void {
+    this.aim = null
     this.yaw = heading
     this.lastHeading = heading
+  }
+
+  /** Swing round to look this way. The player's own hand on the view ends it. */
+  turnTo(heading: number): void {
+    this.aim = heading
+    this.aiming = 1.4
   }
 
   /** Drop the chase rig on the target. Used when travel skips across town. */
@@ -95,6 +105,11 @@ export class ChaseCamera {
     }
     const sens = input.usingTouch ? 0.0042 : 0.0024
     this.yaw += input.lookX * sens
+    if (this.aim !== null) {
+      this.yaw = dampAngle(this.yaw, this.aim, 4.5, dt)
+      this.aiming -= dt
+      if (Math.abs(input.lookX) > 0.4 || this.aiming < 0) this.aim = null
+    }
     // Low enough to look up at a marquee. The floor test keeps the lens out of the road.
     const pitchMin = kind === 'fly' ? -0.5 : -0.32
     this.pitch = Math.max(pitchMin, Math.min(1.2, this.pitch - input.lookY * sens * 0.75))

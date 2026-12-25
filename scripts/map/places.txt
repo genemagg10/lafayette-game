@@ -1,0 +1,166 @@
+# Real places for the in-game map, picked by hand from Overture Maps places (see README.md).
+# colour | icon | how early it shows, 1 from far to 4 close up | name | x z in game metres
+# Without x and z the place stands where the game already puts its sign (public/data/businesses.json).
+# An old name after = is the one in that file. Icons are Lucide's, or drawn in src/game/map/icons.ts.
+
+# Food
+eat | utensils | 3 | Postino
+eat | utensils | 3 | Rustic Tavern
+eat | utensils | 3 | Barranco Cocina Peruana
+eat | utensils | 3 | El Jarro Mexican Cafe
+eat | utensils | 3 | Sideboard
+eat | utensils | 3 | Metro
+eat | utensils | 4 | American Kitchen
+eat | utensils | 3 | Millie’s = Millie's
+eat | utensils | 4 | The Cooperage = The cooperage
+eat | utensils | 4 | Tutu’s = Tutu's
+eat | utensils | 4 | Social Bird
+eat | utensils | 4 | Local Food Adventures
+eat | utensils | 4 | Lafayette Public House
+eat | utensils | 4 | Kabab Burger = Kabab Burger Mediterranean Grill
+eat | utensils | 4 | Panda Express
+eat | utensils | 4 | Headlands Brewing = Headlands Brewing Company
+eat | utensils | 4 | Roundup Saloon
+eat | utensils | 4 | Horn Barbeque
+eat | egg-fried | 3 | The Breakfast Club = The Breakfast Club at Midtown
+eat | pizza | 3 | Pizza Antica
+eat | pizza | 3 | Round Table Pizza
+eat | pizza | 4 | Zachary’s Pizza | -125 -267
+eat | pizza | 4 | Sliver Pizzeria | 507 -338
+eat | hamburger | 3 | Roam Artisan Burgers
+eat | hamburger | 4 | Batch & Brine = Batch and Brine
+eat | hamburger | 3 | McDonald’s = McDonald's
+eat | hamburger | 4 | Jack in the Box | 1335 -615
+eat | fish | 3 | Kiku Sushi = Kiku Sushi and Vegetarian
+eat | fish | 3 | Oyama Sushi
+eat | fish | 3 | Kane Sushi
+eat | fish | 4 | Poke Go
+eat | fish | 4 | Blue Ginkgo | 652 -568
+eat | soup | 3 | Uncle Yu’s = Uncle Yu's
+eat | soup | 4 | Amarin
+eat | soup | 4 | Pho Benny
+eat | soup | 4 | Great Wall | 748 -394
+eat | utensils | 4 | Taco Bell | 737 -451
+eat | utensils | 4 | Chipotle | 607 -569
+eat | utensils | 4 | Casper’s Hot Dogs | 717 -494
+eat | utensils | 4 | Rêve Bistro | 603 -279
+eat | utensils | 4 | Celia’s | -273 -278
+eat | utensils | 4 | Rancho Cantina | 15 -398
+eat | utensils | 3 | India Palace | -696 -174
+eat | utensils | 4 | Express Cafe | -662 -271
+eat | utensils | 4 | Bake N Take | -578 -159
+eat | utensils | 3 | The Hideout Kitchen | 1350 -658
+eat | utensils | 4 | Locanda Positano | 1261 -664
+eat | utensils | 4 | Local Kitchens | 1005 -503
+eat | sandwich | 4 | Cheese Steak Shop | 1013 -511
+eat | sandwich | 4 | Subway | 1914 -921
+eat | utensils | 4 | Casa Gourmet Burrito | 1934 -912
+eat | coffee | 3 | Philz Coffee
+eat | coffee | 3 | Peet’s Coffee = Peet's Coffee
+eat | coffee | 3 | Starbucks
+eat | coffee | 3 | Starbucks | 1770 -791
+eat | coffee | 3 | Starbucks | -2139 -249
+eat | coffee | 4 | Papillon Coffees | 485 -309
+eat | croissant | 3 | The Rising Loafer
+eat | croissant | 4 | Noah’s Bagels | 597 -567
+eat | donut | 3 | Johnny’s Donuts = Johnny's Donut Shop
+eat | cake-slice | 3 | SusieCakes
+eat | candy | 3 | See’s Candies | 620 -571
+eat | ice-cream-cone | 3 | Yogurt Shack | 651 -492
+eat | ice-cream-cone | 4 | Humphry Slocombe | 1028 -486
+
+# Shops
+shop | shopping-cart | 2 | Safeway
+shop | shopping-cart | 2 | Whole Foods Market
+shop | shopping-cart | 2 | Trader Joe’s = Trader Joe's
+shop | shopping-cart | 2 | Diablo Foods
+shop | store | 3 | CVS Pharmacy
+shop | store | 4 | Walgreens | 33 -398
+shop | store | 4 | 7-Eleven | 1744 -772
+shop | store | 4 | BevMo!
+shop | store | 4 | Jackson’s = Jackson's
+shop | shopping-bag | 2 | McCaulou’s | 556 -584
+shop | toy-brick | 3 | Learning Express Toys
+shop | toy-brick | 3 | Five Little Monkeys | 531 -269
+shop | book-open | 3 | Reasonable Books
+shop | book-open | 4 | Friends Corner Book Shop | 795 -398
+shop | bike | 3 | First Mile Cycle Works
+shop | bike | 4 | Trek Bicycle | 531 -292
+shop | bike | 3 | Hank & Frank Bicycles | 1525 -699
+shop | hammer | 3 | Lafayette Ace Hardware | 1974 -872
+shop | sprout | 2 | Orchard Nursery | -2378 -266
+shop | sprout | 3 | Mt Diablo Nursery | 2027 -870
+shop | flower | 4 | Floral Arts Florist
+shop | paw-print | 3 | Pet Food Express
+shop | paw-print | 4 | Big Woof | 578 -386
+shop | paw-print | 4 | Waiterock Pet Ranch | -1270 -441
+shop | gem | 4 | Solano Jewelers
+shop | music | 4 | Lamorinda Music | 407 -215
+shop | guitar | 4 | Mighty Fine Guitars | 403 -213
+shop | shopping-bag | 4 | The Cotton Patch | 1245 -752
+shop | shirt | 4 | Way Side Inn Thrift Shop | 621 -398
+shop | shirt | 4 | One Hour Cleaners
+shop | scissors | 4 | Supercuts
+shop | volleyball | 4 | Soccer Post | 1352 -651
+shop | shopping-bag | 4 | Misto Lino
+shop | shopping-bag | 4 | Luxe Home = Luxe Home by Douglah Designs
+shop | shopping-bag | 4 | Douglah Designs
+shop | smartphone | 4 | AT&T
+shop | landmark | 4 | BMO
+shop | landmark | 4 | Chase
+shop | landmark | 4 | Wells Fargo
+shop | landmark | 4 | Bank of America
+shop | landmark | 4 | Citibank
+
+# Getting around
+go | fuel | 3 | Chevron
+go | fuel | 3 | 76
+go | fuel | 3 | Shell | 1659 -795
+go | fuel | 3 | Shell | 2417 -1577
+go | bed-double | 2 | Lafayette Park Hotel | 2108 -889
+
+# Schools and the town itself
+town | graduation-cap | 2 | Lafayette Elementary School | 672 -91
+town | graduation-cap | 2 | Springhill Elementary School | 2041 -2185
+town | graduation-cap | 2 | Happy Valley Elementary School | -1528 -1834
+town | graduation-cap | 2 | Bentley School | -2314 -510
+town | graduation-cap | 3 | Contra Costa Jewish Day School | -1082 -188
+town | graduation-cap | 3 | Saint Perpetua School | 1081 722
+town | graduation-cap | 4 | Old Firehouse School | 572 -310
+town | graduation-cap | 4 | Lafayette Nursery School | 710 -314
+town | graduation-cap | 4 | The Child Day Schools | 1373 -802
+town | graduation-cap | 4 | Diablo Valley Montessori | 1482 -983
+town | graduation-cap | 4 | The Springstone School | 1927 -479
+town | graduation-cap | 4 | Building Bridges Preschool | 1996 -314
+town | graduation-cap | 4 | Growing Light Montessori | 2404 1882
+town | graduation-cap | 4 | Happy Days | 2687 -1739
+town | graduation-cap | 4 | Michael Lane Preschool | 2769 1560
+town | flame | 3 | Fire Station 15 | 1750 -841
+town | flame | 3 | Fire Station 16 | -2408 -811
+town | flame | 3 | Fire Station 17 | 2340 1918
+town | shield | 3 | Lafayette Police | 897 -493
+town | mail | 3 | Post Office | -104 -301
+town | mail | 4 | Post Office annex | 1175 -690
+
+# Churches and temples
+faith | star-of-david | 3 | Temple Isaiah | -1041 -144
+faith | church | 3 | Church of Jesus Christ of Latter-day Saints | -65 1634
+faith | church | 3 | Saint Perpetua Church | 1025 765
+faith | church | 3 | Our Savior’s Lutheran Church | 1913 -551
+faith | church | 3 | Lafayette Christian Church | 2425 1874
+faith | church | 3 | Saint Anselm’s Church | 2762 1584
+faith | church | 4 | Living Hope Fellowship | 2713 -1657
+
+# Theater, music and dance
+stage | drama | 4 | Lamorinda Theatre Academy | 403 -220
+stage | music | 4 | Lafayette Dance Center | 1567 -704
+
+# Outdoors and sport
+out | trees | 2 | Brook Street Park | 404 -51
+out | baseball | 2 | Saint Mary’s Ballfields | 2115 1284
+out | waves-ladder | 3 | Las Trampas Pool | 2381 1734
+out | waves-ladder | 3 | Springbrook Pool | 2636 -1879
+out | dumbbell | 2 | Oakwood Athletic Club | -2108 -251
+out | tractor | 2 | Sienna Ranch | 2228 -1542
+out | flower-2 | 3 | Lafayette Cemetery | 2225 -914
+out | footprints | 3 | Olympic trailhead | 2566 198

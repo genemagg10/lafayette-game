@@ -4,29 +4,25 @@ import { unpack } from './unpack.ts'
 const REACH = 16
 const CELL = 48
 
-/**
- * The street map draws every road at once. Walking inks a segment,
- * and a named road stamps when its last segment is walked.
- */
+/** Which streets have been walked, stretch by stretch. A street with a name is stamped once all of it has been. */
 export class StreetAtlas {
-  readonly minX: number
-  readonly maxX: number
-  readonly minZ: number
-  readonly maxZ: number
-  readonly count: number
+  /** Goes up with every stretch, so that whoever draws them can tell. */
+  version = 0
+  private readonly count: number
   private readonly ax: Float32Array
   private readonly az: Float32Array
   private readonly bx: Float32Array
   private readonly bz: Float32Array
+  /** 0 on the freeway, which nobody is asked to walk. */
   private readonly len: Float32Array
-  private readonly roadOf: Uint16Array
+  /** Which of `names` each stretch belongs to. */
+  private readonly street: Uint16Array
   private readonly walked: Uint8Array
-  /** performance.now() when the segment was walked. 0 means it was already inked. */
-  private readonly inkAt: Float64Array
-  private readonly names: string[]
-  private readonly roadTotal: Uint16Array
-  private readonly roadWalked: Uint16Array
-  private readonly roadDone: Uint8Array
+  /** Every name once. The first is empty and stands for all the ways without one. */
+  private readonly names = ['']
+  /** Metres of each, and how many of them have been walked. */
+  private readonly whole: Float32Array
+  private readonly done: Float32Array
   private readonly bins: number[][]
   private readonly cols: number
   private readonly rows: number
@@ -46,11 +42,9 @@ export class StreetAtlas {
     this.bx = new Float32Array(n)
     this.bz = new Float32Array(n)
     this.len = new Float32Array(n)
-    this.roadOf = new Uint16Array(n)
+    this.street = new Uint16Array(n)
     this.walked = new Uint8Array(n)
-    this.inkAt = new Float64Array(n)
-    this.names = []
-    const perRoad: number[] = []
+    const known = new Map([['', 0]])
     let minX = Infinity
     let maxX = -Infinity
     let minZ = Infinity
@@ -58,9 +52,9 @@ export class StreetAtlas {
     let cursor = 0
     for (const road of roads) {
       const name = road.n.trim()
-      const roadIndex = this.names.length
-      this.names.push(name)
-      let segs = 0
+      let street = known.get(name)
+      if (street === undefined) known.set(name, (street = this.names.push(name) - 1))
+      const open = !road.t.startsWith('motorway')
       const pts = road.p.length / 3
       for (let i = 0; i < pts - 1; i++) {
         const ax = road.p[i * 3]
@@ -73,9 +67,9 @@ export class StreetAtlas {
         this.az[cursor] = az
         this.bx[cursor] = bx
         this.bz[cursor] = bz
-        this.len[cursor] = len
-        this.roadOf[cursor] = roadIndex
-        this.totalLen += len
+        this.len[cursor] = open ? len : 0
+        this.street[cursor] = street
+        this.totalLen += this.len[cursor]
         if (ax < minX) minX = ax
         if (bx < minX) minX = bx
         if (ax > maxX) maxX = ax
@@ -85,23 +79,16 @@ export class StreetAtlas {
         if (az > maxZ) maxZ = az
         if (bz > maxZ) maxZ = bz
         cursor += 1
-        segs += 1
       }
-      perRoad.push(segs)
     }
     this.count = cursor
-    this.minX = Number.isFinite(minX) ? minX : 0
-    this.maxX = Number.isFinite(maxX) ? maxX : 1
-    this.minZ = Number.isFinite(minZ) ? minZ : 0
-    this.maxZ = Number.isFinite(maxZ) ? maxZ : 1
-    this.roadTotal = Uint16Array.from(perRoad)
-    this.roadWalked = new Uint16Array(perRoad.length)
-    this.roadDone = new Uint8Array(perRoad.length)
-    const spanX = Math.max(1, this.maxX - this.minX)
-    this.cols = Math.max(1, Math.ceil(spanX / CELL))
-    this.originX = this.minX
-    this.originZ = this.minZ
-    this.rows = Math.max(1, Math.ceil(Math.max(1, this.maxZ - this.minZ) / CELL))
+    this.whole = new Float32Array(this.names.length)
+    this.done = new Float32Array(this.names.length)
+    for (let i = 0; i < cursor; i++) this.whole[this.street[i]] += this.len[i]
+    this.originX = minX
+    this.originZ = minZ
+    this.cols = Math.max(1, Math.ceil((maxX - minX) / CELL))
+    this.rows = Math.max(1, Math.ceil((maxZ - minZ) / CELL))
     this.bins = Array.from({ length: this.cols * this.rows }, () => [])
     for (let i = 0; i < this.count; i++) this.bin(i)
     this.restore()
@@ -112,30 +99,34 @@ export class StreetAtlas {
     return this.walkedLen / this.totalLen
   }
 
-  /** 0–1 draw progress for a walked segment. Unwalked segments return 0. */
-  ink(index: number, now: number): number {
-    if (!this.walked[index]) return 0
-    const at = this.inkAt[index]
-    if (at <= 0) return 1
-    const u = Math.max(0, Math.min(1, (now - at) / 600))
-    return 1 - (1 - u) * (1 - u) * (1 - u)
+  /** Every street with a name, and the share of it that has been walked. */
+  list(): { name: string; share: number }[] {
+    const out = []
+    for (let s = 1; s < this.names.length; s++) if (this.whole[s] > 0) out.push({ name: this.names[s], share: this.full(s) ? 1 : this.done[s] / this.whole[s] })
+    return out
   }
 
-  segment(index: number): { ax: number; az: number; bx: number; bz: number } {
-    return { ax: this.ax[index], az: this.az[index], bx: this.bx[index], bz: this.bz[index] }
+  /** Adding up thousands of small numbers never comes out even. */
+  private full(street: number): boolean {
+    return this.whole[street] - this.done[street] < 0.5
   }
 
-  nameOf(index: number): string {
-    return this.names[this.roadOf[index]] ?? ''
+  /** Add every walked stretch in a box to the path being drawn. */
+  trace(g: CanvasPath, { x0, z0, x1, z1 }: { x0: number; z0: number; x1: number; z1: number }): void {
+    const { ax, az, bx, bz, walked } = this
+    for (let i = 0; i < this.count; i++) {
+      if (!walked[i] || Math.max(ax[i], bx[i]) < x0 || Math.min(ax[i], bx[i]) > x1 || Math.max(az[i], bz[i]) < z0 || Math.min(az[i], bz[i]) > z1) continue
+      g.moveTo(ax[i], az[i])
+      g.lineTo(bx[i], bz[i])
+    }
   }
 
-  /** Newly inked segments, plus the name when that street's last segment is walked. */
-  walk(x: number, z: number, now: number): { done: string[]; inked: { ax: number; az: number; bx: number; bz: number }[] } {
+  /** Somebody is here. Says whether that was new, and which streets are now walked from end to end. */
+  walk(x: number, z: number): { fresh: boolean; done: string[] } {
     const ix = Math.floor((x - this.originX) / CELL)
     const iz = Math.floor((z - this.originZ) / CELL)
     const done: string[] = []
-    const inked: { ax: number; az: number; bx: number; bz: number }[] = []
-    let dirty = false
+    let fresh = false
     for (let jz = iz - 1; jz <= iz + 1; jz++) {
       for (let jx = ix - 1; jx <= ix + 1; jx++) {
         const bin = this.bins[this.key(jx, jz)]
@@ -143,26 +134,26 @@ export class StreetAtlas {
         for (const i of bin) {
           if (this.walked[i]) continue
           if (distToSeg(x, z, this.ax[i], this.az[i], this.bx[i], this.bz[i]) > REACH) continue
-          this.walked[i] = 1
-          this.inkAt[i] = now
-          this.walkedLen += this.len[i]
-          inked.push({ ax: this.ax[i], az: this.az[i], bx: this.bx[i], bz: this.bz[i] })
-          const road = this.roadOf[i]
-          this.roadWalked[road] += 1
-          dirty = true
-          if (this.roadWalked[road] >= this.roadTotal[road] && !this.roadDone[road]) {
-            this.roadDone[road] = 1
-            const name = this.names[road]
-            if (name) done.push(name)
-          }
+          this.tick(i)
+          fresh = true
+          const street = this.street[i]
+          if (street && this.full(street)) done.push(this.names[street])
         }
       }
     }
-    if (dirty) this.persist()
-    return { done, inked }
+    if (fresh) this.persist()
+    return { fresh, done }
+  }
+
+  private tick(i: number): void {
+    this.walked[i] = 1
+    this.walkedLen += this.len[i]
+    this.done[this.street[i]] += this.len[i]
+    this.version++
   }
 
   private bin(index: number): void {
+    if (!this.len[index]) return
     const ax = this.ax[index]
     const az = this.az[index]
     const bx = this.bx[index]
@@ -199,13 +190,8 @@ export class StreetAtlas {
 
   /** Count a stretch as walked if the save says so of stretch `was`. */
   private mark(i: number, bytes: Uint8Array, was: number): void {
-    if (this.walked[i] || (bytes[was >> 3] & (1 << (was & 7))) === 0) return
-    this.walked[i] = 1
-    this.inkAt[i] = 0
-    this.walkedLen += this.len[i]
-    const road = this.roadOf[i]
-    this.roadWalked[road] += 1
-    if (this.roadWalked[road] >= this.roadTotal[road]) this.roadDone[road] = 1
+    if (this.walked[i] || !this.len[i] || (bytes[was >> 3] & (1 << (was & 7))) === 0) return
+    this.tick(i)
   }
 
   /** The streets were surveyed afresh since the last visit: carry over what had been walked. */

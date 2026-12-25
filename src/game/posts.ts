@@ -7,6 +7,7 @@ import { MAST_LAMP, type Lamp } from './lamps.ts'
 import { gradeNight } from './materials.ts'
 import { hash01 } from './math.ts'
 import { UI_FONT } from './pieces.ts'
+import { ENDINGS, shorten } from './streetname.ts'
 
 /**
  * What stands along the streets. Places come from the laser scan and from the painted corners;
@@ -198,16 +199,10 @@ class Ink {
   }
 }
 
-const SHORT: Record<string, string> = {
-  Avenue: 'Ave', Boulevard: 'Blvd', Circle: 'Cir', Court: 'Ct', Drive: 'Dr', Highway: 'Hwy', Lane: 'Ln', Mount: 'Mt',
-  Parkway: 'Pkwy', Place: 'Pl', Road: 'Rd', Street: 'St', Terrace: 'Ter',
-}
-const LAST = new Set(['Ave', 'Blvd', 'Cir', 'Ct', 'Dr', 'Ln', 'Pkwy', 'Pl', 'Rd', 'St', 'Ter', 'Way'])
-
 /** A street name as a sign writes it: the name large, and what kind of street it is small and raised. */
 function lettered(ink: Ink, name: string, h: number): { cell: Cell; aspect: number } {
-  const words = name.split(' ').map((word) => SHORT[word] ?? word)
-  const kind = words.length > 1 && LAST.has(words[words.length - 1]) ? words.pop() ?? '' : ''
+  const words = shorten(name).split(' ')
+  const kind = words.length > 1 && ENDINGS.has(words[words.length - 1]) ? words.pop() ?? '' : ''
   const main = words.join(' ')
   const big = `700 ${Math.round(h * 0.74)}px ${UI_FONT}`
   const small = `700 ${Math.round(h * 0.42)}px ${UI_FONT}`

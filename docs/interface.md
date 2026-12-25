@@ -22,4 +22,6 @@ Everything on screen uses the colors, type and pieces in [src/ui.css](../src/ui.
 | `.key` | A keyboard key: `Press <span class="key">E</span> to ride`. |
 | `<svg class="icon"><use href="#i-map" /></svg>` | An icon. In code, `icon('map')`. The sheet is at the top of `index.html`, from [Lucide](https://lucide.dev); add new ones there. |
 
+**On the map** the same rules hold, with three exceptions: house numbers are 12px, the credit line 11px, and badges use the colors of real road signs, which stay on the map (`KINDS` in `src/game/map/colors.ts`): brown for the outdoors, blue for getting around, red for food. Square badges are places, round yellow ones are things to do, and hollow ones are landmarks still to be found. Blue is only ever the way to go: the line, the arrows on the road, and the pin at the end.
+
 Tap targets are at least 44px (`--tap`). Keep clear of the notch and home bar with `--edge-t`, `--edge-r`, `--edge-b` and `--edge-l`.

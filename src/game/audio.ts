@@ -371,6 +371,12 @@ export class AudioBus {
     window.setTimeout(() => this.tone(1760, 0.2, 'sine', 0.028), 90)
   }
 
+  /** A corner is coming up. */
+  corner(): void {
+    this.tone(880, 0.16, 'sine', 0.05)
+    window.setTimeout(() => this.tone(1175, 0.24, 'sine', 0.05), 130)
+  }
+
   /** Two short blasts for the toy BART train. */
   toot(): void {
     this.ensure()
