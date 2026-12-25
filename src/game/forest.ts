@@ -204,7 +204,10 @@ function modelMaterial(files: ForestFiles): MeshStandardNodeMaterial {
   })() as never
   mat.normalNode = cameraViewMatrix.transformDirection(normalLocal).normalize() as never
   const tint = varying(iTint.xyz.mul(TINT_MAX)) as unknown as Vec3
-  const leaves = texture(files.leaf, at).rgb.mul(tint).mul(leafTone)
+  // Read a sharper copy than the distance asks for, and stretch its light and dark: a crown is a
+  // thousand small leaves, and the smooth copy turns it into a painting of one.
+  const sprig = texture(files.leaf, at).bias(float(-0.9)).rgb
+  const leaves = sprig.mul(sprig.g.div(0.3).pow(0.55).clamp(0.45, 1.75)).mul(tint).mul(leafTone)
   const wood = texture(files.bark, at.mul(8)).rgb.mul(barkTone)
   const dim = mix(float(1), shade, depth)
   const skin = mix(wood, leaves, leafy).mul(dim)
@@ -215,7 +218,7 @@ function modelMaterial(files: ForestFiles): MeshStandardNodeMaterial {
   mat.opacityNode = Fn(() => {
     const spread = at.mul(vec2(1536, 768))
     const blur = max(length(spread.dFdx()), length(spread.dFdy())).max(1).log2()
-    const cut = texture(files.leafCut, at).r.mul(blur.mul(0.24).add(1))
+    const cut = texture(files.leafCut, at).bias(float(-0.6)).r.mul(blur.mul(0.2).add(1))
     // A card seen edge-on is only a streak.
     const face = cross(positionWorld.dFdx(), positionWorld.dFdy()).normalize()
     const toEye = eye.sub(positionWorld)
@@ -310,7 +313,7 @@ function shadeMaterial(files: ForestFiles): MeshBasicNodeMaterial {
   const cut = mix(texture(files.farShape, at.xy).b, texture(files.farShape, at.zw).b, blend) as unknown as Float
   // Sun finds its way between the leaves.
   const gaps = texture(files.leafCut, at.xy.mul(vec2(ATLAS.across * 0.5, ATLAS.down)).add(varying(iSize.z))).r
-  mat.colorNode = vec4(0, 0, 0, step(0.42, cut.mul(gaps.mul(0.75).add(0.52)))) as never
+  mat.colorNode = vec4(0, 0, 0, step(0.42, cut.mul(gaps.mul(0.85).add(0.3)))) as never
   return mat
 }
 

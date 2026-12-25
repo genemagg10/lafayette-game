@@ -1,6 +1,6 @@
-import { DataTexture, MeshStandardNodeMaterial, SRGBColorSpace, type Texture, type WebGPURenderer } from 'three/webgpu'
+import { DataTexture, MeshStandardNodeMaterial, SRGBColorSpace, type WebGPURenderer } from 'three/webgpu'
 import { float, max, min, mix, positionWorld, smoothstep, texture, vec2, vec3 } from 'three/tsl'
-import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
+import { loadKtx } from './ktx.ts'
 import { broadGrain, dryness, fineNoise, grain, hillDry, macroNoise, turn, type SurfaceName } from './materials.ts'
 import { unpack } from './unpack.ts'
 
@@ -56,23 +56,12 @@ export function groundMaterial(): MeshStandardNodeMaterial {
 
 /** The small picture is ready before the first frame. The full one takes its place when it lands. */
 export async function loadGround(renderer: WebGPURenderer, base: string, size: 'small' | 'full'): Promise<void> {
-  const loader = new KTX2Loader().setTranscoderPath(`${base}basis/`)
-  try {
-    loader.detectSupport(renderer)
-    const tex: Texture = await loader.loadAsync(`${base}assets/land/${size === 'full' ? 'ground' : 'ground_s'}.ktx2`)
-    // The last few mips are smaller than a compressed block, which Safari reads as black.
-    tex.mipmaps!.length = Math.min(tex.mipmaps!.length, 9)
-    tex.colorSpace = SRGBColorSpace
-    tex.anisotropy = 8
-    tex.needsUpdate = true
-    const old = photo.value
-    photo.value = tex
-    old.dispose()
-  } catch (err) {
-    console.warn('ground', err)
-  } finally {
-    loader.dispose()
-  }
+  const tex = await loadKtx(renderer, base, `assets/land/${size === 'full' ? 'ground' : 'ground_s'}.ktx2`)
+  if (!tex) return
+  tex.anisotropy = 8
+  const old = photo.value
+  photo.value = tex
+  old.dispose()
 }
 
 /** What grows at a place. */

@@ -13,7 +13,6 @@ import type { Road, WaterFile } from './types.ts'
  * - Stanley's streets are ordinary house lots, not one campus slab.
  * - Springhill: warm-gray stucco; the largest wing is the brick multipurpose room kept from 1955.
  * - Acalanes rows: off-white stucco, dark window band, shallow roof.
- * - Moraga Rd and Deer Hill oaks: valley oak #6f7d4a, wide and low, planted sparsely.
  * - Helen Webber column colours are a stand-in for the 1970s enamel.
  * - The second play area sits just east of the mapped playground.
  * - The fish-cleaning roof sits beside the larger east pier.
@@ -335,18 +334,41 @@ export function dressDistricts(root: THREE.Object3D, height: Heightfield, water:
   play(-910.2, 549.9, 1)
   play(-868, 546, 0.72)
 
-  const clean = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.12, 3.2), lit(0xd9d3c6, 0.8))
-  const cleanAt = nudgeLand(height, -1087.6, 548.8)
-  clean.position.set(cleanAt.x, height.sample(cleanAt.x, cleanAt.z) + 2.4, cleanAt.z)
-  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.4, 5), lit(0x5c4636, 0.8))
-  post.position.set(cleanAt.x - 1.6, height.sample(cleanAt.x, cleanAt.z) + 1.2, cleanAt.z - 1.2)
-  group.add(clean, post)
+  shelter(group, height, nudgeLand(height, -1087.6, 548.8))
   sign('Boat rental', -1568, 470, height, group)
 
   schoolPath(group, height, roads)
   beacons(group, height)
   gemProps(group, height)
   root.add(mergeStill(group))
+}
+
+/** Four posts, a shallow gable and a counter: the fish-cleaning roof by the pier. */
+function shelter(group: THREE.Group, height: Heightfield, at: { x: number; z: number }): void {
+  const timber = lit(0x5c4636, 0.85)
+  const shingle = lit(0x6f675c, 0.95)
+  const top = Math.max(...[-1.7, 1.7].flatMap((dx) => [-1.2, 1.2].map((dz) => height.sample(at.x + dx, at.z + dz)))) + 2.35
+  for (const dx of [-1.7, 1.7]) {
+    for (const dz of [-1.2, 1.2]) {
+      const foot = height.sample(at.x + dx, at.z + dz) - 0.2
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, top - foot, 0.16), timber)
+      post.position.set(at.x + dx, (top + foot) / 2, at.z + dz)
+      group.add(post)
+    }
+  }
+  for (const side of [-1, 1]) {
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(4.3, 0.18, 0.12), timber)
+    beam.position.set(at.x, top, at.z + side * 1.2)
+    const slope = new THREE.Mesh(new THREE.BoxGeometry(4.7, 0.09, 1.95), shingle)
+    slope.position.set(at.x, top + 0.4, at.z + side * 0.88)
+    slope.rotation.x = side * 0.34
+    group.add(beam, slope)
+  }
+  const counter = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.08, 0.8), lit(0xc9ccca, 0.45))
+  counter.position.set(at.x, height.sample(at.x, at.z) + 0.92, at.z)
+  const base = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.1, 0.5), lit(0x9b9488, 0.9))
+  base.position.set(at.x, height.sample(at.x, at.z) + 0.34, at.z)
+  group.add(counter, base)
 }
 
 function nudgeLand(height: Heightfield, x: number, z: number): { x: number; z: number } {

@@ -5,7 +5,7 @@ import { WaterMesh } from 'three/addons/objects/WaterMesh.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Blockers, MeshBuilder, appendRibbon, drapePath, pointInPoly, tint } from './geom.ts'
 import { Heightfield, F_PARKING, F_ROAD, F_WATER } from './height.ts'
-import { badgeTexture, facadeMaterial, foliageMaterial, glassMaterial, waterMaterial, pavingMaterial, hillDry, makeSignTexture, pillTexture, poiAccent, streetNameTexture, townLeafMaterial, type Textures } from './materials.ts'
+import { badgeTexture, facadeMaterial, foliageMaterial, glassMaterial, waterMaterial, pavingMaterial, hillDry, makeSignTexture, pillTexture, poiAccent, roadMaterial, streetNameTexture, townLeafMaterial, type Textures } from './materials.ts'
 import { dressTown } from './dress.ts'
 import { dressFacade, type Front } from './facades.ts'
 import { SignBoard } from './signs.ts'
@@ -170,7 +170,7 @@ export class World {
     this.waterLevel = height.waterLevel
     scene.add(this.root)
 
-    this.roadMat = pavingMaterial('asphalt', 0.9, 0.34)
+    this.roadMat = roadMaterial()
     this.windowMat = new THREE.MeshStandardMaterial({
       map: textures.wall,
       emissiveMap: textures.windows,
@@ -1408,7 +1408,6 @@ export class World {
       ground,
       block: (poly, top) => this.blockers.add(key, poly, top, null),
       // The survey already has every tree in town, in its own spot.
-      tree: () => undefined,
       bush: (x, y, z, wide, tall, tint) => bushes.push({ x, y, z, wide, tall, tint }),
       pave: (x1, z1, x2, z2) => {
         const len = Math.hypot(x2 - x1, z2 - z1)
