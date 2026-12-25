@@ -271,6 +271,13 @@ button { cursor: pointer; }
   margin: 0; pointer-events: none; opacity: 0;
   font-family: var(--font); font-weight: 700; font-size: 2.6rem;
   color: #fff; text-shadow: 0 2px 0 #1c2430;
+  transition: opacity 0.25s; white-space: nowrap;
+}
+#drift.spring { animation: shout 0.32s ease; }
+@keyframes shout {
+  0% { transform: translate(-50%, -50%) scale(0.6); }
+  60% { transform: translate(-50%, -50%) scale(1.14); }
+  100% { transform: translate(-50%, -50%) scale(1); }
 }
 #pops {
   position: fixed; left: 1.1rem; top: 5.6rem; z-index: 6;
@@ -856,7 +863,12 @@ body:has(#cast:not([hidden])) #touch { display: none !important; }
   background: #9e2430; color: #fff; font-weight: 700;
   box-shadow: 0 10px 22px rgba(28, 36, 48, 0.28);
 }
-#pedals { display: flex; align-items: flex-end; gap: 0.55rem; }
+#pedals { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: flex-end; gap: 0.55rem; }
+/* Turbo and the horn sit in a row of their own above the thumb buttons. */
+#pedals i { flex-basis: 100%; height: 0; margin-top: -0.55rem; }
+#horn, #turbo { min-height: var(--tap); border-radius: 999px; padding: 0 1rem; font-weight: 700; color: #fff; background: var(--glass); }
+#turbo { background: linear-gradient(90deg, var(--poppy) var(--full, 0%), var(--glass) var(--full, 0%)); }
+#turbo.on { box-shadow: 0 0 0 3px var(--gem); }
 #pedals [hidden] { display: none; }
 #gas, #brake {
   width: 72px; height: 72px; border-radius: 22px; padding: 0; font-weight: 700; color: #fff;
