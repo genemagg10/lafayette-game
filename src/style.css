@@ -1,7 +1,7 @@
 :root {
-  color: #1c2430;
+  color: var(--ink);
   background: #9eb0c4;
-  font-family: Outfit, "Avenir Next", "Segoe UI", sans-serif;
+  font-family: var(--font);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
 }
@@ -42,7 +42,7 @@ button { cursor: pointer; }
 #era-veil.shut { opacity: 1; }
 #era-year {
   margin: 0;
-  font-family: Fraunces, Georgia, serif;
+  font-family: var(--font);
   font-size: clamp(4.2rem, 14vw, 8.5rem);
   letter-spacing: 0.06em;
   color: #f6e7c4;
@@ -68,7 +68,7 @@ button { cursor: pointer; }
 #open-travel { margin-top: 0.55rem; }
 #cast:not(.is-pause) #era { display: none; }
 #era-face {
-  font-family: Fraunces, Georgia, serif;
+  font-family: var(--font);
   font-size: 1.55rem;
   margin: 0 0 0.45rem;
 }
@@ -269,19 +269,14 @@ button { cursor: pointer; }
 #drift {
   position: fixed; left: 50%; top: 36%; transform: translate(-50%, -50%);
   margin: 0; pointer-events: none; opacity: 0;
-  font-family: Fraunces, Georgia, serif; font-weight: 700; font-size: 2.6rem;
+  font-family: var(--font); font-weight: 700; font-size: 2.6rem;
   color: #fff; text-shadow: 0 2px 0 #1c2430;
 }
 #pops {
   position: fixed; left: 1.1rem; top: 5.6rem; z-index: 6;
   display: flex; flex-direction: column; gap: 0.35rem; pointer-events: none;
 }
-.pop {
-  margin: 0; background: #fff; color: #1c2430; font-weight: 700;
-  border-radius: 999px; padding: 0.28rem 0.75rem;
-  box-shadow: 0 8px 20px rgba(28, 36, 48, 0.12);
-  animation: popfade 2.4s ease forwards;
-}
+.pop { animation: popfade 2.8s ease forwards; }
 @keyframes popfade {
   0% { opacity: 0; transform: translateY(8px); }
   14% { opacity: 1; transform: translateY(0); }
@@ -328,7 +323,7 @@ button { cursor: pointer; }
   letter-spacing: 0.16em; text-transform: uppercase;
   font-size: 0.72rem; margin: 0 0 0.4rem; color: #2f5d34;
 }
-h1, h2 { font-family: Fraunces, Georgia, serif; font-weight: 600; margin: 0; letter-spacing: -0.03em; }
+h1, h2 { font-family: var(--font); font-weight: 600; margin: 0; letter-spacing: -0.03em; }
 h1 { font-size: clamp(3rem, 7vw, 5.4rem); line-height: 0.9; color: #1c2430; }
 #title h1, #loading h1 { text-shadow: 0 1px 0 rgba(255,250,242,0.4); }
 #title .card {
@@ -362,7 +357,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 }
 #hud .top { top: max(0.55rem, env(safe-area-inset-top)); align-items: flex-start; }
 #hud .bottom { bottom: max(0.45rem, env(safe-area-inset-bottom)); align-items: flex-end; }
-#place { font-family: Fraunces, Georgia, serif; font-size: 1.15rem; font-weight: 700; margin: 0; line-height: 1.15; }
+#place { font-family: var(--font); font-size: 1.15rem; font-weight: 700; margin: 0; line-height: 1.15; }
 #era-pill { margin: 0.12rem 0 0; font-size: 0.78rem; font-weight: 650; color: #3d4a3a; }
 #weather, #found, #hint, #speed, .osm { margin: 0.15rem 0 0; font-size: 0.85rem; }
 #gems, #distance { margin: 0.2rem 0 0; font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; }
@@ -559,7 +554,7 @@ button:disabled { opacity: 0.45; cursor: default; }
   transform: scale(1.04);
   box-shadow: 0 12px 28px rgba(28, 36, 48, 0.16);
 }
-.kid-name { font-family: Fraunces, Georgia, serif; font-size: 1.15rem; line-height: 1; }
+.kid-name { font-family: var(--font); font-size: 1.15rem; line-height: 1; }
 .kid-line { font-size: 0.72rem; color: #243044; font-weight: 500; }
 .kid-face { display: none; width: 100%; height: 108px; border-radius: 14px 14px 0 0; }
 #cast.is-pause .kid {
@@ -663,7 +658,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 }
 #card[hidden] { display: none; }
 #card-kicker { background: #2f5d34; color: #f7f3ea; padding: 0.15rem 0.5rem; border-radius: 999px; margin: 0; }
-#card-title { font-family: Fraunces, Georgia, serif; font-size: 1.15rem; line-height: 1.15; margin: 0; }
+#card-title { font-family: var(--font); font-size: 1.15rem; line-height: 1.15; margin: 0; }
 #card-history, #card-line { margin: 0; line-height: 1.35; font-size: 0.86rem; }
 #card-credits { display: none; }
 #card-line { font-weight: 600; }
@@ -717,7 +712,7 @@ button:disabled { opacity: 0.45; cursor: default; }
   border-radius: 14px;
   background: #f7f3ea;
   color: #1c2430;
-  font-family: Fraunces, Georgia, serif;
+  font-family: var(--font);
   font-weight: 600;
   font-size: 1.35rem;
   line-height: 1;
@@ -745,7 +740,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 #hall-note { margin: 0.2rem 0 0; font-size: 0.85rem; line-height: 1.4; }
 #hall-list { overflow: auto; max-height: 42vh; display: flex; flex-direction: column; gap: 0.75rem; }
 .hall-person { border-top: 1px solid rgba(28, 36, 48, 0.12); padding-top: 0.55rem; }
-.hall-person h4 { margin: 0; font-family: Fraunces, Georgia, serif; font-size: 1.05rem; }
+.hall-person h4 { margin: 0; font-family: var(--font); font-size: 1.05rem; }
 .hall-role { margin: 0.12rem 0 0; font-size: 0.82rem; color: #2f5d34; font-weight: 600; }
 .hall-contribution, .hall-source, .hall-places { margin: 0.15rem 0 0; font-size: 0.82rem; line-height: 1.35; }
 .hall-source { color: #526070; }

@@ -163,7 +163,7 @@ export class Rewards {
     const host = document.getElementById('pops')
     if (!host) return
     const el = document.createElement('p')
-    el.className = 'pop'
+    el.className = 'notice pop'
     el.textContent = text
     host.append(el)
     window.setTimeout(() => el.remove(), 2500)

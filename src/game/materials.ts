@@ -1,3 +1,4 @@
+import { UI_FONT } from './pieces.ts'
 import {
   CanvasTexture,
   ClampToEdgeWrapping,
@@ -703,7 +704,7 @@ export function pillTexture(title: string, accent = ''): CanvasTexture {
   roundRect(g, 14, 14, 472, 84, 28)
   g.fill()
   g.fillStyle = '#1c2430'
-  g.font = '600 44px Outfit, sans-serif'
+  g.font = `700 46px ${UI_FONT}`
   g.textBaseline = 'middle'
   if (accent) {
     g.fillStyle = accent
@@ -773,7 +774,7 @@ export function streetNameTexture(title: string): CanvasTexture {
   const g = canvas.getContext('2d')
   if (!g) throw new Error('Canvas unavailable')
   g.clearRect(0, 0, 1024, 160)
-  g.font = '800 104px Outfit, sans-serif'
+  g.font = `800 104px ${UI_FONT}`
   g.textAlign = 'center'
   g.textBaseline = 'middle'
   g.lineWidth = 22
@@ -865,7 +866,7 @@ export function makeSignTexture(title: string): CanvasTexture {
   g.lineWidth = 10
   g.strokeRect(8, 8, 496, 112)
   g.fillStyle = '#1c2430'
-  g.font = '600 52px Outfit, sans-serif'
+  g.font = `700 52px ${UI_FONT}`
   g.textAlign = 'center'
   g.textBaseline = 'middle'
   const text = title.length > 26 ? title.slice(0, 24) + '…' : title
