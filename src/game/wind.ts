@@ -66,9 +66,12 @@ export function canopySway() {
   })()
 }
 
+/** One node for every cape, so they also share a shader. */
+const capeSway = positionLocal.add(sway(positionGeometry.y.negate().max(0).mul(1.5)) as never)
+
 export function clothMaterial(hex: number): MeshStandardNodeMaterial {
   const material = new MeshStandardNodeMaterial({ color: hex, roughness: 0.68, metalness: 0.03, side: DoubleSide })
-  material.positionNode = positionLocal.add(sway(positionGeometry.y.negate().max(0).mul(1.5)) as never)
+  material.positionNode = capeSway
   return material
 }
 

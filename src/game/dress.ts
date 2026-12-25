@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import type { Heightfield } from './height.ts'
 import { F_WATER } from './height.ts'
 import type { Road } from './types.ts'
+import { Instances } from './instances.ts'
 import { hash01, headingFromForward } from './math.ts'
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { foliageMaterial } from './materials.ts'
@@ -98,8 +99,8 @@ export function dressTown(
     [[0, 0.44], [0.33, 0.44], [0.35, 0.52], [0.4, 0.52], [0.41, 0.47], [0.36, 0.2], [0.29, 0.02], [0.29, 0]].reverse().map(([x, y]) => new THREE.Vector2(x, y)),
     12,
   )
-  const pots = new THREE.InstancedMesh(potGeo, new THREE.MeshStandardMaterial({ color: 0x8c8780, roughness: 0.85 }), spots.length)
-  const shrubs = new THREE.InstancedMesh(shrub(), foliageMaterial(0x4a6b36, 0.9, 0.08), spots.length)
+  const pots = new Instances(potGeo, new THREE.MeshStandardMaterial({ color: 0x8c8780, roughness: 0.85 }), spots.length)
+  const shrubs = new Instances(shrub(), foliageMaterial(0x4a6b36, 0.9, 0.08), spots.length)
   for (const mesh of [pots, shrubs]) {
     mesh.castShadow = true
     mesh.receiveShadow = true
@@ -118,8 +119,8 @@ export function dressTown(
   const count = Math.min(24, spots.length)
   const wood = new THREE.MeshStandardMaterial({ color: 0x7a5236, roughness: 0.75 })
   const iron = new THREE.MeshStandardMaterial({ color: 0x1f2526, roughness: 0.5, metalness: 0.4 })
-  const seats = new THREE.InstancedMesh(slats(), wood, count)
-  const legs = new THREE.InstancedMesh(ironwork(), iron, count)
+  const seats = new Instances(slats(), wood, count)
+  const legs = new Instances(ironwork(), iron, count)
   for (let i = 0; i < count; i++) {
     const s = spots[i * 2] ?? spots[i]
     dummy.position.set(s.x, height.sample(s.x, s.z) + 0.1, s.z)

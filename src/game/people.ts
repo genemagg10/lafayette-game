@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
-import { attribute, float, mix, positionGeometry, vec2, vec3 } from 'three/tsl'
+import { attribute, float, mix, normalView, positionGeometry, positionView, smoothstep, uniform, vec2, vec3 } from 'three/tsl'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import { fineNoise } from './materials.ts'
@@ -15,6 +15,8 @@ export interface Look {
   sole?: number
   socks?: number
   iris?: number
+  /** False leaves the painted eyebrows off, for somebody who gets modelled ones. */
+  brows?: boolean
 }
 
 const BONES = [
@@ -27,6 +29,12 @@ type BoneName = (typeof BONES)[number]
 const templates = new Map<string, Promise<THREE.Group>>()
 let shared: MeshStandardNodeMaterial | null = null
 
+/**
+ * 1 while the kids stand in front of the camera to be picked, for a soft light on their faces after
+ * dark. A real lamp switched on and off would rebuild every shader in town, twice.
+ */
+export const castGlow = uniform(0)
+
 /** One material dresses everybody. The colour, and how matte it is, sit on each vertex. */
 function bodyMaterial(): MeshStandardNodeMaterial {
   if (shared) return shared
@@ -34,7 +42,10 @@ function bodyMaterial(): MeshStandardNodeMaterial {
   const tone = attribute('tone', 'vec4') as unknown as { rgb: ReturnType<typeof vec3>; a: ReturnType<typeof float> }
   // A trace of weave, read in the rest pose so it stays put while the cloth bends.
   const weave = fineNoise(vec2(positionGeometry.x.add(positionGeometry.z).mul(2.6), positionGeometry.y.mul(2.6)))
-  mat.colorNode = tone.rgb.mul(mix(float(1), weave.mul(0.5).add(0.76), tone.a)) as never
+  const paint = tone.rgb.mul(mix(float(1), weave.mul(0.5).add(0.76), tone.a))
+  mat.colorNode = paint as never
+  const close = smoothstep(float(-9), float(-5), positionView.z)
+  mat.emissiveNode = paint.mul(normalView.z.max(0)).mul(close).mul(castGlow).mul(0.3) as never
   mat.roughnessNode = mix(float(0.52), float(0.92), tone.a) as never
   shared = mat
   return mat
@@ -137,6 +148,10 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v))
 }
 
+/** Two of the surface numbers painted by `tinted`. */
+export const SKIN = 0
+export const IRIS = 8
+
 /** Paint the numbered surfaces. Positions, weights and bones stay shared between everyone on this model. */
 function tinted(source: THREE.BufferGeometry, look: Look): THREE.BufferGeometry {
   const part = source.getAttribute('_part')
@@ -151,9 +166,9 @@ function tinted(source: THREE.BufferGeometry, look: Look): THREE.BufferGeometry 
   for (let i = 0; i < part.count; i++) {
     const slot = part.getX(i)
     c.copy(palette[slot] ?? palette[0])
-    if (slot === 0) {
+    if (slot === SKIN) {
       c.lerp(lip, (part.getZ(i) / 255) * 0.8)
-      c.lerp(brow, (part.getW(i) / 255) * 0.8)
+      if (look.brows !== false) c.lerp(brow, (part.getW(i) / 255) * 0.8)
     }
     c.multiplyScalar(part.getY(i) / 255)
     tone.set([c.r, c.g, c.b, matte[slot] ?? 1], i * 4)

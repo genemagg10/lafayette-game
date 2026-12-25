@@ -2,10 +2,13 @@ import * as THREE from 'three'
 import { F_BUILDING, F_PARKING, F_ROAD, F_WATER, type Heightfield } from './height.ts'
 import { grassMaterial, flowerMaterial, meadowReach } from './materials.ts'
 import { hash01 } from './math.ts'
+import type { Work } from './slices.ts'
 import type { Season } from './types.ts'
 
 const GRASS_MAX = 21000
 const FLOWER_MAX = 2600
+/** Milliseconds a frame may spend on planting. */
+const PLANT_MS = 2
 
 const TIER = {
   high: { reach: 62, step: 0.74 },
@@ -54,13 +57,14 @@ export class Meadow {
   cover: ((x: number, z: number) => number) | null = null
   private quality: keyof typeof TIER
   private dirty = true
-  private wait = 0
+  /** The patch being planted. The last one stays up until it is done. */
+  private patch: Work | null = null
   private readonly at = new THREE.Vector2(Infinity, Infinity)
   private readonly grass: THREE.InstancedMesh
   private readonly flowers: THREE.InstancedMesh
   private readonly height: Heightfield
 
-  constructor(scene: THREE.Scene, height: Heightfield, quality: keyof typeof TIER) {
+  constructor(scene: THREE.Object3D, height: Heightfield, quality: keyof typeof TIER) {
     this.height = height
     this.quality = quality
     this.grass = new THREE.InstancedMesh(clump(1.05, 0.46), grassMaterial(), GRASS_MAX)
@@ -88,10 +92,10 @@ export class Meadow {
   /** Scatter again on the next frame, after travel. */
   bump(): void {
     this.dirty = true
-    this.wait = 0
+    this.patch = null
   }
 
-  update(x: number, z: number, agl: number, dt: number): void {
+  update(x: number, z: number, agl: number): void {
     const { reach } = TIER[this.quality]
     meadowReach.value = reach
     // From the air the clumps are smaller than a pixel.
@@ -99,15 +103,21 @@ export class Meadow {
     this.grass.visible = !aloft && this.grass.count > 0
     this.flowers.visible = !aloft && this.flowers.count > 0
     if (aloft) return
-    this.wait -= dt
-    if (!this.dirty && (this.wait > 0 || Math.hypot(x - this.at.x, z - this.at.y) < 7)) return
-    this.scatter(x, z)
-    this.at.set(x, z)
-    this.dirty = false
-    this.wait = 0.25
+    if (!this.patch) {
+      if (!this.dirty && Math.hypot(x - this.at.x, z - this.at.y) < 7) return
+      this.patch = this.scatter(x, z)
+      this.at.set(x, z)
+      this.dirty = false
+    }
+    const until = performance.now() + PLANT_MS
+    do {
+      if (!this.patch.next().done) continue
+      this.patch = null
+      return
+    } while (performance.now() < until)
   }
 
-  private scatter(x: number, z: number): void {
+  private *scatter(x: number, z: number): Work {
     const { reach, step } = TIER[this.quality]
     const frame = new THREE.Object3D()
     const up = new THREE.Vector3(0, 1, 0)
@@ -124,6 +134,7 @@ export class Meadow {
     const j0 = Math.floor((z - span) / step)
     const j1 = Math.ceil((z + span) / step)
     for (let j = j0; j <= j1; j++) {
+      yield
       for (let i = i0; i <= i1 && grass < GRASS_MAX; i++) {
         const seed = i * 73 + j * 151
         const px = (i + hash01(seed)) * step

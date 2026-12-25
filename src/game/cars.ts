@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { attribute, float, uniform, vec3 } from 'three/tsl'
+import { Instances } from './instances.ts'
 import type { GroundPatches } from './shade.ts'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 
@@ -98,7 +99,7 @@ export function singleCar(model: CarModel, color: number): { body: THREE.Mesh; w
 }
 
 interface Batch {
-  mesh: THREE.InstancedMesh
+  mesh: Instances
   paint: THREE.InstancedBufferAttribute
   n: number
 }
@@ -134,13 +135,13 @@ export class Fleet {
             const paint = new THREE.InstancedBufferAttribute(new Float32Array(size * 4), 4)
             paint.setUsage(THREE.DynamicDrawUsage)
             geo.setAttribute('paint', paint)
-            const mesh = new THREE.InstancedMesh(geo, carMaterial(), size)
-            mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+            const mesh = new Instances(geo, carMaterial(), size)
+            mesh.setUsage(THREE.DynamicDrawUsage)
             mesh.name = `fleet-${kind}-${part}`
             mesh.castShadow = part !== 'far'
             mesh.receiveShadow = part !== 'far'
             mesh.frustumCulled = false
-            mesh.count = 0
+            mesh.shown = 0
             mesh.visible = false
             scene.add(mesh)
             this.batches.set(`${kind}:${part}`, { mesh, paint, n: 0 })
@@ -184,12 +185,10 @@ export class Fleet {
       }
     }
     for (const { mesh, paint, n } of this.batches.values()) {
-      mesh.count = n
+      mesh.shown = n
       mesh.visible = n > 0
       if (!n) continue
-      mesh.instanceMatrix.clearUpdateRanges()
-      mesh.instanceMatrix.addUpdateRange(0, n * 16)
-      mesh.instanceMatrix.needsUpdate = true
+      mesh.touch(n)
       paint.clearUpdateRanges()
       paint.addUpdateRange(0, n * 4)
       paint.needsUpdate = true
@@ -198,7 +197,7 @@ export class Fleet {
 
   private put(key: string, matrix: THREE.Matrix4, car: CarState): boolean {
     const batch = this.batches.get(key)
-    if (!batch || batch.n >= batch.mesh.instanceMatrix.count) return false
+    if (!batch || batch.n >= batch.mesh.capacity) return false
     batch.mesh.setMatrixAt(batch.n, matrix)
     batch.paint.setXYZW(batch.n, car.paint.r, car.paint.g, car.paint.b, car.brake)
     batch.n += 1

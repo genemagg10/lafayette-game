@@ -1,4 +1,4 @@
-import { Color, ConeGeometry, Group, InstancedMesh, Mesh, Object3D, PlaneGeometry, Sprite, SpriteMaterial, type Camera, type CanvasTexture, type Scene } from 'three'
+import { Color, ConeGeometry, Group, InstancedMesh, Mesh, Object3D, PlaneGeometry, Sprite, SpriteMaterial, type Camera, type CanvasTexture } from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { cameraPosition, mix, positionWorld, smoothstep, uniform, vec3 } from 'three/tsl'
@@ -21,7 +21,7 @@ export class Horizon {
   private readonly height: Heightfield
   private readonly group: Group
 
-  constructor(scene: Scene, height: Heightfield, oak: CanvasTexture) {
+  constructor(scene: Object3D, height: Heightfield, oak: CanvasTexture) {
     // Fallback cone until the DEM mesh arrives. Broad and low, past the
     // heightfield, so a pyramid cannot stand in the Hwy 24 corridor.
     this.height = height

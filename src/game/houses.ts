@@ -5,7 +5,6 @@ import {
   DoubleSide,
   Float32BufferAttribute,
   InstancedBufferAttribute,
-  InstancedMesh,
   Matrix4,
   MeshStandardMaterial,
   Object3D,
@@ -15,6 +14,7 @@ import {
 } from 'three'
 import { pointInPoly } from './geom.ts'
 import { assignPhase, crownLift } from './downtown.ts'
+import { Instances } from './instances.ts'
 import { hash01 } from './math.ts'
 import { glassMaterial, lawnMaterial } from './materials.ts'
 
@@ -39,7 +39,7 @@ export interface HouseLots {
   driveways: number[][]
   trunkFade: InstancedBufferAttribute
   canopyFade: InstancedBufferAttribute
-  canopy: InstancedMesh | null
+  canopy: Instances | null
 }
 
 interface Approach {
@@ -130,11 +130,11 @@ class Bucket {
     this.cols.push(this.color.clone())
   }
 
-  mesh(geo: BufferGeometry, material: Material, shadow: boolean): InstancedMesh | null {
+  mesh(geo: BufferGeometry, material: Material, shadow: boolean): Instances | null {
     const n = this.mats.length
     if (!n) return null
-    const mesh = new InstancedMesh(geo, material, n)
-    mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(n * 3), 3)
+    const mesh = new Instances(geo.clone(), material, n)
+    mesh.userData.unique = true
     for (let i = 0; i < n; i++) {
       mesh.setMatrixAt(i, this.mats[i])
       mesh.setColorAt(i, this.cols[i])
@@ -538,7 +538,7 @@ export function addHouseLots(
     if (mesh) group.add(mesh)
   }
 
-  let canopy: InstancedMesh | null = null
+  let canopy: Instances | null = null
   const trunkFade = new InstancedBufferAttribute(new Float32Array(Math.max(1, treePos.length)).fill(1), 1)
   const canopyFade = new InstancedBufferAttribute(new Float32Array(Math.max(1, treePos.length)).fill(1), 1)
   if (treePos.length) {
@@ -547,10 +547,8 @@ export function addHouseLots(
     trunkGeo.setAttribute('fade', trunkFade)
     canopyGeo.setAttribute('fade', canopyFade)
     assignPhase(canopyGeo, treePos.length, 41)
-    const trunks = new InstancedMesh(trunkGeo, trees.trunkMat, treePos.length)
-    canopy = new InstancedMesh(canopyGeo, trees.canopyMat, treePos.length)
-    trunks.instanceColor = new InstancedBufferAttribute(new Float32Array(treePos.length * 3), 3)
-    canopy.instanceColor = new InstancedBufferAttribute(new Float32Array(treePos.length * 3), 3)
+    const trunks = new Instances(trunkGeo, trees.trunkMat, treePos.length)
+    canopy = new Instances(canopyGeo, trees.canopyMat, treePos.length)
     const dummy = new Object3D()
     const white = new Color(1, 1, 1)
     for (let i = 0; i < treePos.length; i++) {

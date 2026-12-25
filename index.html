@@ -11,10 +11,18 @@
     <meta name="apple-mobile-web-app-title" content="Lafayette Days" />
     <link rel="manifest" href="./site.webmanifest" />
     <link rel="apple-touch-icon" href="./icon-180.png" />
+    <link rel="preload" as="image" href="./poster.webp" fetchpriority="high" />
+    <link rel="preload" as="fetch" crossorigin href="./data/meta.json" />
+    <link rel="preload" as="fetch" crossorigin href="./data/roads.json" />
+    <link rel="preload" as="fetch" crossorigin href="./data/water.json" />
+    <link rel="preload" as="fetch" crossorigin href="./data/tileset.json" />
+    <link rel="preload" as="fetch" crossorigin href="./data/terrain.bin" />
+    <link rel="preload" as="fetch" crossorigin href="./data/tiles/16/6/3.json" />
     <title>Lafayette Days</title>
   </head>
-  <body>
+  <body class="building">
     <canvas id="view"></canvas>
+    <img id="poster" src="./poster.webp" alt="" />
     <div id="vignette"></div>
     <div id="era-grade"></div>
     <div id="speedlines"></div>
@@ -24,27 +32,32 @@
     <div id="portal-veil"></div>
     <div id="era-veil" aria-hidden="true"><p id="era-year"></p></div>
 
-    <div id="loading">
+    <div id="loading" hidden>
       <p class="eyebrow">Lafayette, California</p>
       <h1>Lafayette Days</h1>
       <p id="load-msg">Unfolding the map…</p>
     </div>
 
-    <div id="title" hidden>
+    <div id="title">
       <div class="card">
         <p class="eyebrow">A ramble, not a race</p>
         <h1>Lafayette Days</h1>
         <p class="lede">Mt. Diablo Boulevard, the reservoir loop, and hills that go gold in summer, green in winter, and flower in spring.</p>
         <button id="play" type="button">Pick a rambler</button>
         <p class="facts">Pick Milo or Juniper on the boulevard. Landmarks keep their stories.</p>
+        <p class="raising"><i></i>Building the boulevard</p>
       </div>
       <p class="credit">Map data © OpenStreetMap contributors (ODbL). Elevation: USGS 3DEP / SRTM.</p>
     </div>
 
+    <script>
+      // Keep a tap that comes before the game's own code does.
+      document.getElementById('play').addEventListener('pointerdown', () => { document.body.dataset.early = '1' }, { once: true })
+    </script>
+
     <div id="cast" hidden>
       <div class="sheet-handle" aria-hidden="true"></div>
       <p id="scroll-cue" class="scroll-cue" hidden>Scroll for the town clock</p>
-      <div class="cast-ground" aria-hidden="true"><span></span><span></span></div>
       <p id="cast-kicker" class="eyebrow">Pick a rambler</p>
       <div class="cast-picks">
         <button type="button" class="kid" data-kid="milo" aria-pressed="true">
@@ -59,6 +72,7 @@
         </button>
       </div>
       <button id="cast-go" type="button" hidden>Back to the boulevard</button>
+      <p class="raising"><i></i>Building the boulevard</p>
       <div id="travel-panel">
         <p class="eyebrow">Travel</p>
         <p class="travel-note">Any place you’ve already found. You’re there at once.</p>

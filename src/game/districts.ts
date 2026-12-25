@@ -191,7 +191,7 @@ function deckBetween(a: THREE.Vector3, b: THREE.Vector3, width: number, mat: THR
   return mesh
 }
 
-export function dressDistricts(root: THREE.Group, height: Heightfield, water: WaterFile, roads: Road[]): void {
+export function dressDistricts(root: THREE.Object3D, height: Heightfield, water: WaterFile, roads: Road[]): void {
   const group = new THREE.Group()
   group.name = 'districts'
   const wood = lit(WOOD, 0.78)

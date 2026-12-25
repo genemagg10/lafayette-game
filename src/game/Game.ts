@@ -13,7 +13,8 @@ import { Discover, type ViewSpot } from './discover.ts'
 import { loadStories } from './stories.ts'
 import { loadStorefronts } from './storefronts.ts'
 import { Hud } from './ui.ts'
-import { blurAmount, createTextures, eraFilm, gradeGolden } from './materials.ts'
+import { blurAmount, createTextures, eraFilm, gradeGolden, type Textures } from './materials.ts'
+import { castGlow } from './people.ts'
 import { Picture, prefersMobile, type Quality } from './pipeline.ts'
 import { Meadow } from './meadow.ts'
 import { Horizon } from './horizon.ts'
@@ -36,6 +37,8 @@ import { Juice, Rewards } from './arcade.ts'
 import { Activities } from './beams.ts'
 import { Deliveries } from './deliveries.ts'
 import { RoadGraph } from './route.ts'
+import { Instances } from './instances.ts'
+import { finish, frameDone, lendScheduler, rest } from './slices.ts'
 import { createTownClock } from './period.ts'
 import { StreetAtlas } from './streets.ts'
 import type { CamKind, CamMode, Meta, RideKind, Road, WaterFile } from './types.ts'
@@ -159,10 +162,15 @@ const PACE = [
   { scale: 0.7, trim: true, drop: true },
 ]
 
+/** Metres around the start that are built before the title comes alive. */
+const NEIGHBOURS = 300
+/** The taller of the two, hat included, in metres. */
+const KID_HEIGHT = 1.5
+
 export class Game {
   private picture!: Picture
-  private meadow!: Meadow
-  private horizon!: Horizon
+  private meadow: Meadow | null = null
+  private horizon: Horizon | null = null
   private wildlife: Wildlife | null = null
   private readonly look = new THREE.Vector3()
   private readonly scene = new THREE.Scene()
@@ -201,7 +209,6 @@ export class Game {
   private mode: 'boot' | 'title' | 'play' | 'pause' = 'boot'
   private milo!: Walker
   private juniper!: Walker
-  private castLight!: THREE.PointLight
   private hover: KidId | null = null
   private waveUntil: Record<KidId, number> = { milo: 0, juniper: 0 }
   private kidId: KidId = loadKid()
@@ -321,10 +328,14 @@ export class Game {
       if (!this.activities) return
       this.hud.setTour(this.activities.toggleTour())
     }
+    this.hud.setKid(this.kidId)
+    // The title is up before this code arrives. See the script in index.html.
+    if (document.body.dataset.early) this.openPicker()
   }
 
   async start(): Promise<void> {
     try {
+      lendScheduler()
       const base = import.meta.env.BASE_URL
       const canvas = document.querySelector('#view') as HTMLCanvasElement
       const gpu = new URLSearchParams(window.location.search).get('gpu')
@@ -350,9 +361,9 @@ export class Game {
         this.hud.holdToast('The graphics stopped. Tap here to start again.', () => location.reload())
       }
       const pictureReady = this.picture.init(this.atmo.sky)
-      // The kids are on the first screen after the title, so they come down with the map.
-      void loadKids(base).catch(() => undefined)
-      this.hud.loading('Fetching Mt. Diablo Boulevard…')
+      const kids = loadKids(base)
+      // Awaited further down. A failure before then is not a stray one.
+      kids.catch(() => undefined)
       const [meta, roads, water, tileset, stories, storefronts, terrainBuf, splats, eraLines, history] = await Promise.all([
         this.getJSON<Meta>(`${base}data/meta.json`),
         this.getJSON<Road[]>(`${base}data/roads.json`),
@@ -368,41 +379,34 @@ export class Game {
         loadEraCopy(base),
         loadHistory(base),
       ])
-      await pictureReady
-      if (this.picture.terminal) return
+      this.hud.building(0.3)
       this.eraLines = eraLines
       this.meta = meta
-      this.hud.loading('Raising the hills and the reservoir…')
       const height = new Heightfield(terrainBuf, meta.terrain)
-      this.world = new World(this.scene, meta, height, roads, water, tileset, textures, base)
+      this.world = new World(this.scene, meta, height, roads, tileset, textures, base)
       this.world.setQuality(this.quality)
       this.world.setStorefronts(storefronts)
+      const { spawn } = meta
+      this.world.fetchAround(spawn.x, spawn.z, NEIGHBOURS)
+      await pictureReady
+      if (this.picture.terminal) return
+      await finish(this.world.raise(water))
       this.scene.add(buildFreeway(BART_MEDIAN, (x, z) => height.sample(x, z)))
-      this.hud.loading('Streaming downtown tiles…')
-      await this.world.preload(meta.spawn.x, meta.spawn.z, 1)
-      this.meadow = new Meadow(this.scene, height, this.quality)
-      this.meadow.keepOff = (x, z) => this.world.paved(x, z)
-      this.meadow.cover = (x, z) => this.world.coverAt(x, z)
-      this.horizon = new Horizon(this.scene, height, textures.oak)
-      dressLandmarks(this.scene, height)
-      this.wildlife = new Wildlife(this.scene)
-      this.wildlife.onHonk = () => this.audio.honkGoose()
-      addBanners(this.scene, height)
-      this.buildTrain()
-      this.resize()
-      this.syncWater()
+      this.hud.building(0.45)
+      await this.world.preload(spawn.x, spawn.z, 0)
+      this.world.dressStreets()
+      this.hud.building(0.55)
       this.sunBucket = this.lightBucket()
-      this.walker = new Walker(await loadKids(base), this.kidId)
+      const rigs = await kids
+      this.walker = new Walker(rigs, this.kidId)
       this.scene.add(this.walker.group)
       this.milo = new Walker(await loadKids(base), 'milo')
       this.juniper = new Walker(await loadKids(base), 'juniper')
       this.milo.group.visible = false
       this.juniper.group.visible = false
       this.scene.add(this.milo.group, this.juniper.group)
-      this.castLight = new THREE.PointLight(0xfff6ea, 7, 3.6, 2)
-      this.castLight.visible = false
-      this.scene.add(this.castLight)
       this.hud.setKid(this.kidId)
+      await rest()
       const stand = this.sidewalk()
       this.walker.place(stand.x, this.world.surface(stand.x, stand.z, null), stand.z, stand.heading)
       this.cam.snap(stand.heading)
@@ -419,6 +423,7 @@ export class Game {
       this.wagon.place(wagonAt.x, wagonAt.z, stand.heading, this.world)
       this.heli.place(meta.vehicles.heli.x, meta.vehicles.heli.z, meta.vehicles.heli.h, this.world)
       this.scene.add(this.bike.group, this.car.group, this.vintage.group, this.wagon.group, this.heli.group)
+      await rest()
       const clockAt = this.world.blockers.resolve(stand.clockX, stand.clockZ, 0.45)
       const clockY = this.world.surface(clockAt.x, clockAt.z, null)
       this.clock.set(clockAt.x, clockY, clockAt.z)
@@ -429,11 +434,13 @@ export class Game {
       this.traffic = new Traffic(this.scene, roads, this.world, lake, this.camera, base)
       this.traffic.setQuality(this.quality)
       this.traffic.onHorn = (distance) => this.audio.passingHorn(distance)
+      await rest()
       this.collect = new Collectibles(this.scene, meta.collectibles, this.world)
       this.discover = new Discover(this.scene, this.world, meta)
       this.discover.useStories(stories, meta.origin)
       this.discover.useHistory(history, meta.origin)
       const spotAt = (id: string, x: number, z: number) => this.discover.places.find((p) => p.id === id) ?? { x, z }
+      await rest()
       this.juice = new Juice(this.scene)
       this.rewards = new Rewards()
       this.activities = new Activities(
@@ -449,6 +456,7 @@ export class Game {
         new RoadGraph(roads, (x, z, dx, dz, name) => this.world.sibling(x, z, dx, dz, name) > 0),
         meta.pois,
       )
+      await rest()
       this.juice.onStyle = (points) => {
         this.rewards.grant(1, `+${points} style`)
         this.rewards.badge('explorer-drift')
@@ -467,18 +475,18 @@ export class Game {
       this.hud.setQualityLabel(this.quality)
       this.parkOnShore(this.heli)
       this.applyEra(loadEra(), false)
-      this.hud.loading(null)
-      this.hud.showTitle()
       this.walker.group.visible = false
       this.input.allowLock = false
-      this.mode = 'title'
       this.focus.set(stand.x, 160, stand.z)
-      requestAnimationFrame((t) => this.frame(t))
-      void this.warmFarther(meta, water)
-      // Dressing. The town is already playable, so none of it holds the title back.
+      this.furnish(textures, height, water)
+      this.hud.building(0.65)
+      // The flyover sees the next blocks too. Somebody already waiting to play does not need them yet.
+      await this.world.preload(spawn.x, spawn.z, NEIGHBOURS, () => this.eager)
+      await this.raiseCurtain()
+      // Finer maps and models. The town is already playable, so nothing waits for them.
       void streamSurfaces(this.picture.renderer, base)
       void loadDiablo(base).then((grid) => {
-        if (grid) this.horizon.useDiablo(grid)
+        if (grid) this.world.later(() => this.horizon?.useDiablo(grid))
       })
       void loadCars(base).then((cars) => {
         this.car.dress(cars.suv, 0x2f5a4d)
@@ -486,8 +494,79 @@ export class Game {
       })
     } catch (err) {
       console.error(err)
-      this.hud.loading('The map didn’t load. Run npm run bake if the data files are missing.')
+      this.hud.building(null)
+      this.hud.loading('The map didn’t load. Check your connection and reload the page.')
     }
+  }
+
+  /** Scenery that can turn up after the streets. The world builds it between frames, in this order. */
+  private furnish(textures: Textures, height: Heightfield, water: WaterFile): void {
+    const { world } = this
+    world.furnish(water)
+    world.later((stage) => this.buildTrain(stage))
+    world.later((stage) => {
+      this.horizon = new Horizon(stage, height, textures.oak)
+      this.horizon.setSeason(this.atmo.season)
+    })
+    world.later((stage) => {
+      dressLandmarks(stage, height)
+      addBanners(stage, height)
+    })
+    world.later((stage) => {
+      this.meadow = new Meadow(stage, height, this.quality)
+      this.meadow.keepOff = (x, z) => world.paved(x, z)
+      this.meadow.cover = (x, z) => world.coverAt(x, z)
+      this.meadow.setSeason(this.atmo.season)
+    })
+    world.later((stage) => {
+      this.wildlife = new Wildlife(stage)
+      this.wildlife.onHonk = () => this.audio.honkGoose()
+    })
+  }
+
+  /** Draw the first frame behind the picture on the title screen, then take the picture away. */
+  private async raiseCurtain(): Promise<void> {
+    const { picture } = this
+    this.resize()
+    this.syncWater()
+    if (this.eager) this.play(true)
+    else this.mode = 'title'
+    // One turn of the game puts the camera, the light and the cars where the first frame will have them.
+    picture.held = true
+    this.unveiling = true
+    this.tickFrame(performance.now())
+    while (this.world.finished.length) this.world.show(this.world.finished.shift()!)
+    await picture.warm(this.scene, true, (share) => this.hud.building(0.75 + share * 0.24))
+    picture.held = false
+    this.last = 0
+    requestAnimationFrame(this.frame)
+    while (!picture.presented && !picture.terminal) await new Promise(requestAnimationFrame)
+    this.hud.building(null)
+    this.hud.unveil()
+    this.backstage = this.scene.children.flatMap((child) => (child === this.world.root ? child.children : [child]))
+    void this.unveil()
+  }
+
+  /**
+   * Get finished streets and scenery ready to draw, and put them on show one at a time. In between,
+   * do the same for what was out of sight in the first frame, so turning round is smooth.
+   */
+  private async unveil(): Promise<void> {
+    this.unveiling = true
+    const { finished } = this.world
+    while (finished.length || this.backstage.length) {
+      const piece = finished.shift()
+      if (piece) {
+        if (this.world.dropped(piece)) continue
+        await this.picture.warm(piece)
+        this.world.show(piece)
+        continue
+      }
+      const old = this.backstage.shift()!
+      // A tile left behind in the meantime is gone for good.
+      if (old.parent) await this.picture.warm(old)
+    }
+    this.unveiling = false
   }
 
   private async getJSON<T>(url: string): Promise<T> {
@@ -525,22 +604,36 @@ export class Game {
   }
 
   private picking = false
+  /** Play was pressed before the street was ready. */
+  private eager = false
+  /** Something is being compiled for its first showing. */
+  private unveiling = false
+  /** In the scene from the start, and not compiled unless the first frame showed it. */
+  private backstage: THREE.Object3D[] = []
 
   private openPicker(): void {
-    if (this.mode !== 'title' || this.picking) return
+    if ((this.mode !== 'title' && this.mode !== 'boot') || this.picking) return
     this.picking = true
     this.hud.openPicker()
   }
 
-  private play(): void {
+  /** `ready` is only for the end of loading. Until then this notes that somebody is waiting. */
+  private play(ready = false): void {
     if (this.mode === 'play') return
+    if (this.mode === 'boot' && !ready) {
+      this.eager = true
+      this.hud.waiting()
+      // A phone only lets sound start inside the tap itself.
+      this.audio.ensure()
+      return
+    }
     this.picking = false
     this.mode = 'play'
     this.input.allowLock = true
     this.walker.group.visible = true
     this.milo.group.visible = false
     this.juniper.group.visible = false
-    this.castLight.visible = false
+    castGlow.value = 0
     this.hud.beginPlay()
     this.input.setTouchVisible(true)
     this.cam.snap(this.walker.heading)
@@ -595,21 +688,6 @@ export class Game {
     return 'day'
   }
 
-  /** Lake, BART, and the overlook stream after the title, so Start is not waiting on them. */
-  private async warmFarther(meta: Meta, water: WaterFile): Promise<void> {
-    const lake = this.lakeCenter(water)
-    const jobs = [this.world.preload(meta.spawn.x, meta.spawn.z, 2), this.world.preload(lake.x, lake.z, 1)]
-    const bart = meta.places.find((p) => p.id === 'bart')
-    if (bart) jobs.push(this.world.preload(bart.x, bart.z, 1))
-    const overlook = meta.places.find((p) => p.id === 'overlook')
-    if (overlook) jobs.push(this.world.preload(overlook.x, overlook.z, 1))
-    try {
-      await Promise.all(jobs)
-    } catch (err) {
-      console.warn(err)
-    }
-  }
-
   private position(): { x: number; y: number; z: number; heading: number; speed: number; agl: number } {
     if (this.active) {
       return {
@@ -642,6 +720,7 @@ export class Game {
       this.halted = true
       return
     }
+    frameDone()
     requestAnimationFrame(this.frame)
   }
 
@@ -694,7 +773,9 @@ export class Game {
     const streamX = this.mode === 'title' ? this.camera.position.x : memory && portals ? portals.holdX : pos.x
     const streamZ = this.mode === 'title' ? this.camera.position.z : memory && portals ? portals.holdZ : pos.z
     const airborne = this.mode === 'title' || this.ride === 'heli' || this.walker.flying
+    this.world.labelled = !this.picking
     this.world.update(streamX, streamZ, airborne, this.camera, this.atmo.time)
+    if (!this.unveiling && this.world.finished.length) void this.unveil()
     // The patch under your own feet fades as you leave the ground.
     const near = this.portals?.inside ? 0 : Math.max(0, 1 - pos.agl / 2.5)
     if (this.ride === 'foot') this.traffic.shade.put(pos.x, pos.y - pos.agl, pos.z, pos.heading, 0.62, 0.62, near * 0.55)
@@ -706,7 +787,6 @@ export class Game {
     if (this.mode === 'title' && !this.picking) {
       this.milo.group.visible = false
       this.juniper.group.visible = false
-      this.castLight.visible = false
     } else if (this.mode === 'title' || this.mode === 'pause') this.stageCast(dt)
     if (playing) {
       const camKind: CamKind = this.walker.flying ? 'fly' : this.ride
@@ -774,7 +854,7 @@ export class Game {
     const watch = this.townClock?.getObjectByName('watch')
     if (watch) watch.rotation.y = Math.sin(now / 900) * 0.35
     if (!this.picture.busy) {
-      this.meadow?.update(anchorX, anchorZ, agl, dt)
+      this.meadow?.update(anchorX, anchorZ, agl)
       if (this.portals && this.mode !== 'boot') {
         const view = this.mode === 'title' ? this.camera.position : pos
         this.portals.update(dt, view.x, view.y, view.z, this.mode === 'play' || this.mode === 'pause', this.picture.renderer, this.camera, this.quality)
@@ -1210,10 +1290,10 @@ export class Game {
 
   /** Keep the veil up until the destination tile exists, then set the walker down. */
   private async arrive(x: number, z: number, street?: string): Promise<void> {
-    if (!this.world.resident(x, z)) {
+    if (!this.world.settled(x, z)) {
       this.hud.loading('Coming in over the hills…')
       try {
-        await this.world.preload(x, z, 1)
+        await this.world.preload(x, z, 120)
       } finally {
         this.hud.loading(null)
       }
@@ -1444,8 +1524,12 @@ export class Game {
     const changed = id !== this.kidId
     this.kidId = id
     saveKid(id)
-    this.walker.swap(id)
     this.hud.setKid(id)
+    if (this.mode === 'boot') {
+      this.walker?.swap(id)
+      return
+    }
+    this.walker.swap(id)
     this.waveUntil[id] = performance.now() + 900
     if (changed) {
       this.audio.ensure()
@@ -1608,7 +1692,7 @@ export class Game {
     this.walker.group.visible = true
     this.milo.group.visible = false
     this.juniper.group.visible = false
-    this.castLight.visible = false
+    castGlow.value = 0
     this.hud.hideCast()
     this.input.setTouchVisible(true)
   }
@@ -1618,34 +1702,34 @@ export class Game {
     const now = performance.now()
     const buttons = document.querySelectorAll<HTMLButtonElement>('#cast [data-kid]')
     const pause = this.mode === 'pause'
+    const w = Math.max(1, window.innerWidth)
+    const h = Math.max(1, window.innerHeight)
+    const dist = pause ? 3.4 : 4.4
+    const metresPerPx = (2 * dist * Math.tan((this.camera.fov * Math.PI) / 360)) / h
+    // On the way in, both stand full length on the space above the cards, side by side.
+    const floor = (document.getElementById('cast-kicker')?.getBoundingClientRect().top ?? h * 0.7) - 22
+    const tall = Math.max(60, Math.min(floor - Math.max(18, h * 0.06), w * 0.92))
+    const apart = Math.max(172, tall * 0.56)
+    const sheet = document.getElementById('cast')?.getBoundingClientRect()
     let shown = 0
     buttons.forEach((button) => {
       const id = (button.dataset.kid || 'milo') as KidId
       const kid = id === 'juniper' ? this.juniper : this.milo
-      let ndcX = id === 'juniper' ? 0.22 : -0.22
-      let ndcY = 0.08
-      const dist = pause ? 3.4 : 4.4
-      if (pause) {
-        const rect = button.getBoundingClientRect()
-        const cx = rect.left + rect.width / 2
-        const cy = rect.top + rect.height * 0.32
-        ndcX = (cx / Math.max(1, window.innerWidth)) * 2 - 1
-        ndcY = 1 - (cy / Math.max(1, window.innerHeight)) * 2
-      }
-      kid.stand(this.camera, ndcX, ndcY, dist)
+      let x = w / 2 + (id === 'juniper' ? apart / 2 : -apart / 2)
+      let y = floor
+      let scale = (tall * metresPerPx) / KID_HEIGHT
       let show = true
       if (pause) {
         const rect = button.getBoundingClientRect()
-        const fov = (this.camera.fov * Math.PI) / 180
-        const viewH = 2 * dist * Math.tan(fov / 2)
-        const worldPerPx = viewH / Math.max(1, window.innerHeight)
-        kid.group.scale.setScalar(Math.max(0.35, (rect.height * 0.5 * worldPerPx) / 1.55))
-        const sheet = document.getElementById('cast')?.getBoundingClientRect()
+        x = rect.left + rect.width / 2
+        y = rect.top + rect.height * 0.32
+        scale = Math.max(0.35, (rect.height * 0.5 * metresPerPx) / 1.55)
         // The head sits above the card. Hide it once it would cross a 12px inset under the sheet top.
         const headTop = rect.top - rect.height * 0.22
         const modelBottom = rect.top + rect.height * 0.62
         show = !!sheet && rect.height > 24 && headTop >= sheet.top + 12 && modelBottom <= sheet.bottom - 8
       }
+      kid.stand(this.camera, (x / w) * 2 - 1, 1 - (y / h) * 2, dist, scale)
       kid.group.visible = show
       if (show) shown += 1
       const turn = Math.sin((now / 1000) * ((Math.PI * 2) / 8)) * ((3 * Math.PI) / 180)
@@ -1653,9 +1737,7 @@ export class Game {
       kid.setChosen(id === this.kidId)
       kid.preview(dt, now < this.waveUntil[id])
     })
-    this.castLight.position.copy(this.milo.group.position).lerp(this.juniper.group.position, 0.5)
-    this.castLight.position.y += 0.6
-    this.castLight.visible = shown > 0
+    castGlow.value = shown > 0 ? 1 : 0
     if (pause) document.body.dataset.cast = String(shown)
   }
 
@@ -1670,7 +1752,7 @@ export class Game {
     this.audio.toot()
   }
 
-  private buildTrain(): void {
+  private buildTrain(stage: THREE.Object3D = this.scene): void {
     const shell = new THREE.MeshStandardMaterial({
       color: 0xe6e6e6,
       emissive: 0xc8c8c8,
@@ -1737,18 +1819,18 @@ export class Game {
     bubble.scale.set(11, 4.4, 1)
     bubble.frustumCulled = false
     bubble.visible = false
-    this.scene.add(bubble)
+    stage.add(bubble)
     group.visible = true
-    this.scene.add(group)
+    stage.add(group)
     this.train = group
     this.trainCars = cars
     this.trainBubble = bubble
-    this.layBartRails()
-    this.layBartPlatform()
+    this.layBartRails(stage)
+    this.layBartPlatform(stage)
     this.tickTrain()
   }
 
-  private layBartRails(): void {
+  private layBartRails(stage: THREE.Object3D): void {
     const total = medianLength(BART_MEDIAN)
     const step = 4
     const count = Math.floor(total / step) + 1
@@ -1763,8 +1845,8 @@ export class Game {
     railMat.polygonOffset = true
     railMat.polygonOffsetFactor = -2
     railMat.polygonOffsetUnits = -2
-    const ties = new THREE.InstancedMesh(new THREE.BoxGeometry(2.15, 0.08, 0.32), tieMat, count)
-    const rails = new THREE.InstancedMesh(new THREE.BoxGeometry(4.15, 0.1, 0.14), railMat, count * 2)
+    const ties = new Instances(new THREE.BoxGeometry(2.15, 0.08, 0.32), tieMat, count)
+    const rails = new Instances(new THREE.BoxGeometry(4.15, 0.1, 0.14), railMat, count * 2)
     const dummy = new THREE.Object3D()
     for (let i = 0; i < count; i++) {
       const at = medianPoint(BART_MEDIAN, i * step)
@@ -1788,12 +1870,12 @@ export class Game {
     const group = new THREE.Group()
     group.name = 'bart-rails'
     group.add(ties, rails)
-    this.scene.add(group)
+    stage.add(group)
     this.bartRails = group
   }
 
   /** Island platform and canopy on the near side of the median, clear of the consist. */
-  private layBartPlatform(): void {
+  private layBartPlatform(stage: THREE.Object3D): void {
     const deckStart = 80
     const deckEnd = 320
     const step = 8
@@ -1814,9 +1896,9 @@ export class Game {
       roughness: 0.68,
     })
     const postMat = new THREE.MeshStandardMaterial({ color: 0x4e545c, roughness: 0.6 })
-    const deck = new THREE.InstancedMesh(new THREE.BoxGeometry(8.05, 0.85, 4.6), concrete, deckCount)
-    const roof = new THREE.InstancedMesh(new THREE.BoxGeometry(8.05, 0.18, 5.6), roofMat, roofCount)
-    const posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.22, 4.2, 0.22), postMat, roofCount * 2)
+    const deck = new Instances(new THREE.BoxGeometry(8.05, 0.85, 4.6), concrete, deckCount)
+    const roof = new Instances(new THREE.BoxGeometry(8.05, 0.18, 5.6), roofMat, roofCount)
+    const posts = new Instances(new THREE.BoxGeometry(0.22, 4.2, 0.22), postMat, roofCount * 2)
     deck.castShadow = false
     roof.castShadow = false
     posts.castShadow = false
@@ -1857,8 +1939,8 @@ export class Game {
     posts.frustumCulled = false
     const laneMat = new THREE.MeshStandardMaterial({ color: 0x3f3e3b, roughness: 0.88 })
     const paintMat = new THREE.MeshBasicMaterial({ color: 0xece7dc })
-    const lanes = new THREE.InstancedMesh(new THREE.BoxGeometry(10, 0.08, 7.2), laneMat, deckCount * 2)
-    const dashes = new THREE.InstancedMesh(new THREE.BoxGeometry(0.18, 0.02, 2.2), paintMat, deckCount * 2)
+    const lanes = new Instances(new THREE.BoxGeometry(10, 0.08, 7.2), laneMat, deckCount * 2)
+    const dashes = new Instances(new THREE.BoxGeometry(0.18, 0.02, 2.2), paintMat, deckCount * 2)
     for (let i = 0; i < deckCount; i++) {
       const spot = place(deckStart + i * step)
       for (const side of [-1, 1]) {
@@ -1877,7 +1959,7 @@ export class Game {
     const group = new THREE.Group()
     group.name = 'bart-platform'
     group.add(deck, roof, posts, lanes, dashes)
-    this.scene.add(group)
+    stage.add(group)
     this.bartPlatform = group
   }
 

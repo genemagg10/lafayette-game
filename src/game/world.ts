@@ -19,6 +19,8 @@ import { parseOsmColor, town } from './palette.ts'
 import { BATTEN_HEX, addHeroAccent, assignPhase, clusterCanopy, coreBoulevard, crownLift, facadeFor, greyIntersection, inDowntown, noteHero, plantBoulevard, storyHeight, treeTrunk, type BlvdTree, type Facade, type HeroId, crownDetail } from './downtown.ts'
 import { tileKey, tileOf, type TileSet, type VectorTile } from './tiles.ts'
 import { parkedCar, type CarState } from './cars.ts'
+import { Instances } from './instances.ts'
+import { rest, type Work } from './slices.ts'
 import { signalGreen } from './traffic.ts'
 import { StreetLamps, type Lamp } from './lamps.ts'
 import type { Meta, Road, Season, WaterFile } from './types.ts'
@@ -73,6 +75,11 @@ function reedClump(): THREE.BufferGeometry {
   return mergeGeometries(stalks) ?? stalks[0]
 }
 
+/** Milliseconds a frame may spend on building the next street. */
+const BUILD_MS = 5
+/** Tiles this many metres away come before any scenery. */
+const CLOSE = 320
+
 export class World {
   readonly height: Heightfield
   readonly blockers = new Blockers()
@@ -91,11 +98,13 @@ export class World {
   private readonly richTiles = new Set<string>()
   private readonly built = new Map<string, THREE.Group>()
   private readonly empty = new Set<string>()
-  private readonly inflight = new Set<string>()
+  private readonly inflight = new Map<string, Promise<void>>()
   private readonly fails = new Map<string, number>()
   private readonly retryAt = new Map<string, number>()
   private readonly ready: { key: string; tile: VectorTile }[] = []
   private readonly labels: THREE.Sprite[] = []
+  /** Place names draw over everything, so they have to go while somebody stands in front of the camera. */
+  labelled = true
   private readonly streetNames: THREE.Mesh[] = []
   /** Shared by every painted name, including the dark stroke baked into the texture. */
   private readonly streetFade = uniform(0)
@@ -103,7 +112,7 @@ export class World {
   private readonly segGrid = new Map<string, Seg[]>()
   private readonly signs: THREE.Object3D[] = []
   private readonly shops: { x: number; z: number; wall: number }[] = []
-  private readonly signalColor: THREE.InstancedMesh | null = null
+  private signalColor: THREE.InstancedMesh | null = null
   private readonly signalBase: number[] = []
   private readonly signalPos: { x: number; z: number; dx: number; dz: number }[] = []
   private terrainColors: Float32Array | null = null
@@ -116,9 +125,9 @@ export class World {
   /** Grid window lowered since the last normal pass. */
   private carve = { i0: Infinity, i1: -1, j0: Infinity, j1: -1 }
   private season: Season = 'summer'
-  private readonly canopies: THREE.InstancedMesh[] = []
+  private readonly canopies: Instances[] = []
   /** Hillside crowns, which stay for good, unlike the ones that come and go with a tile. */
-  private readonly woods: THREE.InstancedMesh[] = []
+  private readonly woods: Instances[] = []
   private readonly occluders: TreeOccluder[] = []
   private segCell = 40
   private readonly poles: { x: number; z: number; r: number }[] = []
@@ -153,7 +162,14 @@ export class World {
   private readonly clothMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, vertexColors: true })
   private eraBits: { obj: THREE.Object3D; startYear: number | null; endYear: number | null }[] = []
 
-  constructor(scene: THREE.Scene, meta: Meta, height: Heightfield, roads: Road[], water: WaterFile, tileset: TileSet, textures: Textures, baseUrl: string) {
+  /** Built, and waiting for whoever owns the renderer to `show` it. */
+  readonly finished: THREE.Object3D[] = []
+  /** Scenery still to build, in order. */
+  private readonly chores: Work[] = []
+  /** The tile under construction. */
+  private site: { key: string; work: Work } | null = null
+
+  constructor(scene: THREE.Scene, meta: Meta, height: Heightfield, roads: Road[], tileset: TileSet, textures: Textures, baseUrl: string) {
     this.meta = meta
     this.height = height
     this.roads = roads
@@ -216,17 +232,46 @@ export class World {
     this.canopyMat = townLeafMaterial()
     this.reedMat = foliageMaterial(0x6a8f45, 0.9, 0.85)
 
+  }
+
+  /** The ground, the water, and what stands on every street. Run it before anything asks for a height or a road. */
+  *raise(water: WaterFile): Work {
     this.indexRoads()
-    this.root.add(this.buildTerrain())
-    this.addHillCover()
+    yield
+    yield* this.buildTerrain()
     this.root.add(this.buildWater(water))
+    yield
     this.addLamps()
     this.signalColor = this.addSignals()
     this.addMemorial()
-    dressDistricts(this.root, this.height, water, this.roads)
-    this.poles.push({ x: 1124, z: 130, r: 1.15 }, { x: 1140, z: 118, r: 1.15 })
-    this.parkedCars.set('curb', dressTown(this.root, this.roads, this.height, meta.spawn, (x, z, dx, dz, name) => this.sibling(x, z, dx, dz, name), (x, z, name, slack) => this.nearJunction(x, z, name, slack)))
-    dressFifties(this)
+  }
+
+  /** Benches, planters and parked cars along the boulevard. */
+  dressStreets(): void {
+    const curb = dressTown(this.root, this.roads, this.height, this.meta.spawn, (x, z, dx, dz, name) => this.sibling(x, z, dx, dz, name), (x, z, name, slack) => this.nearJunction(x, z, name, slack))
+    this.parkedCars.set('curb', curb)
+  }
+
+  /** Scenery for the slack in later frames. */
+  furnish(water: WaterFile): void {
+    this.chores.push(this.addHillCover())
+    this.later((stage) => {
+      dressDistricts(stage, this.height, water, this.roads)
+      this.poles.push({ x: 1124, z: 130, r: 1.15 }, { x: 1140, z: 118, r: 1.15 })
+    })
+    this.later((stage) => dressFifties(this, stage))
+  }
+
+  /** Build something in a quiet moment. It goes on show once its shaders are ready. */
+  later(build: (stage: THREE.Group) => void): void {
+    const { finished } = this
+    this.chores.push(
+      (function* () {
+        const stage = new THREE.Group()
+        build(stage)
+        finished.push(stage)
+      })(),
+    )
   }
 
   /**
@@ -573,8 +618,22 @@ export class World {
   paved(x: number, z: number): boolean {
     if (this.height.flag(x, z) & (F_ROAD | F_PARKING)) return true
     if (this.onDrive(x, z)) return true
-    const road = this.nearestRoad(x, z, 14)
-    return !!road && Math.hypot(road.x - x, road.z - z) <= road.w * 0.5 + 1.6
+    // Asked thousands of times for one patch of grass, so it makes no lists and stops at the first hit.
+    const i = Math.floor(x / this.segCell)
+    const j = Math.floor(z / this.segCell)
+    for (let dj = -1; dj <= 1; dj++) {
+      for (let di = -1; di <= 1; di++) {
+        for (const seg of this.segGrid.get(`${i + di},${j + dj}`) ?? []) {
+          if (seg.trail || seg.w < 2.2) continue
+          const abx = seg.bx - seg.ax
+          const abz = seg.bz - seg.az
+          const t = Math.max(0, Math.min(1, ((x - seg.ax) * abx + (z - seg.az) * abz) / (abx * abx + abz * abz || 1)))
+          const edge = seg.w * 0.5 + 1.6
+          if ((seg.ax + abx * t - x) ** 2 + (seg.az + abz * t - z) ** 2 <= edge * edge) return true
+        }
+      }
+    }
+    return false
   }
 
   noteDrives(polys: number[][]): void {
@@ -758,9 +817,12 @@ export class World {
   }
 
   /** True when the tile under this point is already built, or there is no tile to build. */
-  resident(x: number, z: number): boolean {
+  settled(x: number, z: number): boolean {
     const [tx, tz] = tileOf(x, z, this.tileset.originX, this.tileset.originZ, this.tileset.tileMeters)
-    const key = tileKey(tx, tz)
+    return this.resident(tileKey(tx, tz))
+  }
+
+  private resident(key: string): boolean {
     return this.built.has(key) || this.empty.has(key)
   }
 
@@ -792,18 +854,79 @@ export class World {
     for (const canopy of this.canopies) this.paintCanopy(canopy)
   }
 
-  /** Fetch and build the tiles around a point before the first frame. */
-  async preload(x: number, z: number, radius = 2): Promise<void> {
-    const jobs: Promise<void>[] = []
-    this.forTiles(x, z, radius, (key, tx, tz) => {
-      if (this.built.has(key) || this.empty.has(key) || this.inflight.has(key)) return
-      jobs.push(this.fetchTile(tx, tz, key))
-    })
-    await Promise.all(jobs)
-    while (this.ready.length) {
-      const item = this.ready.shift()
-      if (item && !this.built.has(item.key)) this.buildVectorTile(item.key, item.tile)
+  /** Start the downloads for the tiles within `reach` metres of a point. */
+  fetchAround(x: number, z: number, reach: number): void {
+    for (const { key, tx, tz } of this.tilesWithin(x, z, reach)) void this.fetchTile(tx, tz, key)
+  }
+
+  /** Fetch and build every tile within `reach` metres of a point, or until `stop` says to leave the rest for later. */
+  async preload(x: number, z: number, reach: number, stop = () => false): Promise<void> {
+    const want = this.tilesWithin(x, z, reach).filter(({ key }) => !this.resident(key))
+    await Promise.all(want.map(({ key, tx, tz }) => this.fetchTile(tx, tz, key)))
+    while (!stop() && want.some(({ key }) => this.pending(key))) {
+      this.buildSome(12, x, z)
+      await rest()
     }
+  }
+
+  /** Carry on building for about `ms` milliseconds: the tiles close to a point, then scenery, then the tiles beyond. */
+  private buildSome(ms: number, x: number, z: number): void {
+    const until = performance.now() + ms
+    do {
+      if (!this.site) {
+        const next = this.nearestReady(x, z, this.chores.length ? CLOSE : Infinity)
+        if (next) this.site = { key: next.key, work: this.buildVectorTile(next.key, next.tile) }
+      }
+      if (this.site) {
+        if (this.site.work.next().done) this.site = null
+      } else if (!this.chores.length) return
+      else if (this.chores[0].next().done) this.chores.shift()
+    } while (performance.now() < until)
+  }
+
+  /** Downloaded, and waiting for its turn or half built. */
+  private pending(key: string): boolean {
+    return this.site?.key === key || this.ready.some((item) => item.key === key)
+  }
+
+  private nearestReady(x: number, z: number, within: number): { key: string; tile: VectorTile } | null {
+    let best = -1
+    let near = within
+    this.ready.forEach((item, i) => {
+      const [dx, dz] = this.tileGap(item.key, x, z)
+      const d = Math.hypot(dx, dz)
+      if (d >= near) return
+      near = d
+      best = i
+    })
+    return best < 0 ? null : this.ready.splice(best, 1)[0]
+  }
+
+  /** How far a point is outside a tile, east-west and north-south. */
+  private tileGap(key: string, x: number, z: number): [number, number] {
+    const { originX, originZ, tileMeters } = this.tileset
+    const [tx, tz] = key.split(',').map(Number)
+    const gap = (at: number, lo: number) => Math.max(lo - at, at - lo - tileMeters, 0)
+    return [gap(x, originX + tx * tileMeters), gap(z, originZ + tz * tileMeters)]
+  }
+
+  private tilesWithin(x: number, z: number, reach: number): { key: string; tx: number; tz: number }[] {
+    const list: { key: string; tx: number; tz: number }[] = []
+    this.forTiles(x, z, Math.ceil(reach / this.tileset.tileMeters), (key, tx, tz) => {
+      const [dx, dz] = this.tileGap(key, x, z)
+      if (Math.max(dx, dz) <= reach) list.push({ key, tx, tz })
+    })
+    return list
+  }
+
+  /** A tile that was finished and then dropped before its turn to be shown. */
+  dropped(piece: THREE.Object3D): boolean {
+    return Boolean(piece.userData.center) && this.built.get(piece.name) !== piece
+  }
+
+  /** Put a finished piece on show. */
+  show(piece: THREE.Object3D): void {
+    if (!this.dropped(piece)) this.root.add(piece)
   }
 
   /** Pull the chase rig in before a lamp or signal fills the lens. */
@@ -932,20 +1055,13 @@ export class World {
     this.lamps?.update(camera.position)
     const radius = this.tileReach + (airborne ? 1 : 0)
     this.forTiles(x, z, radius, (key, tx, tz) => {
-      if (this.built.has(key) || this.empty.has(key) || this.inflight.has(key)) return
-      void this.fetchTile(tx, tz, key)
+      if (!this.resident(key)) void this.fetchTile(tx, tz, key)
     })
-    let budget = 2
-    while (budget > 0 && this.ready.length) {
-      const item = this.ready.shift()
-      if (!item || this.built.has(item.key)) continue
-      this.buildVectorTile(item.key, item.tile)
-      budget -= 1
-    }
+    this.buildSome(BUILD_MS, x, z)
     const [cx, cz] = tileOf(x, z, this.tileset.originX, this.tileset.originZ, this.tileset.tileMeters)
     for (const [key, group] of this.built) {
       const [ix, iz] = key.split(',').map(Number)
-      for (const child of group.children) if (child instanceof THREE.InstancedMesh) crownDetail(child, camera.position)
+      for (const child of group.children) if (child instanceof Instances) crownDetail(child, camera.position)
       if (Math.abs(ix - cx) > radius + 1 || Math.abs(iz - cz) > radius + 1) this.unloadTile(key, group)
     }
     for (const wood of this.woods) crownDetail(wood, camera.position)
@@ -963,7 +1079,7 @@ export class World {
       const kind = item.kind === 'poi' || item.kind === 'street' || item.kind === 'pin' || item.kind === 'place' ? item.kind : 'poi'
       const far = kind === 'place' ? 1400 : kind === 'street' ? 520 : kind === 'pin' ? 280 : 260
       const near = kind === 'place' ? 28 : kind === 'pin' ? 18 : 8
-      let visible = item.dist > near && item.dist < far
+      let visible = this.labelled && item.dist > near && item.dist < far
       if (visible && shown[kind] >= cap[kind]) visible = false
       if (visible) shown[kind] += 1
       item.sprite.visible = visible
@@ -997,15 +1113,17 @@ export class World {
     }
   }
 
-  private async fetchTile(tx: number, tz: number, key: string): Promise<void> {
-    if (!this.present.has(key)) {
-      this.empty.add(key)
-      return
-    }
-    if (this.inflight.has(key) || this.built.has(key) || this.empty.has(key)) return
-    const wait = this.retryAt.get(key) ?? 0
-    if (wait > performance.now()) return
-    this.inflight.add(key)
+  private fetchTile(tx: number, tz: number, key: string): Promise<void> {
+    const coming = this.inflight.get(key)
+    if (coming) return coming
+    if (!this.present.has(key)) this.empty.add(key)
+    if (this.resident(key) || this.pending(key) || (this.retryAt.get(key) ?? 0) > performance.now()) return Promise.resolve()
+    const job = this.download(tx, tz, key).finally(() => this.inflight.delete(key))
+    this.inflight.set(key, job)
+    return job
+  }
+
+  private async download(tx: number, tz: number, key: string): Promise<void> {
     try {
       const res = await fetch(`${this.baseUrl}data/tiles/${this.tileset.zoom}/${tx}/${tz}.json`)
       if (!res.ok) throw new Error(String(res.status))
@@ -1019,13 +1137,13 @@ export class World {
         console.warn('tile', key, err)
         this.empty.add(key)
       } else this.retryAt.set(key, performance.now() + 350 * n)
-    } finally {
-      this.inflight.delete(key)
     }
   }
 
   private unloadTile(key: string, group: THREE.Group): void {
     this.dropEraBits(group)
+    // So the fronts are dressed again when the tile comes back.
+    for (const hero of group.userData.heroes as HeroId[]) this.heroesPlaced.delete(hero)
     const drop = new Set<THREE.Object3D>()
     group.traverse((obj) => {
       if (obj.userData.label) drop.add(obj)
@@ -1134,7 +1252,7 @@ export class World {
     return false
   }
 
-  private buildTerrain(): THREE.Object3D {
+  private *buildTerrain(): Work {
     const { sub, cols, rows } = this.terrainDims()
     const positions = new Float32Array(cols * rows * 3)
     const colors = new Float32Array(cols * rows * 3)
@@ -1148,8 +1266,10 @@ export class World {
         positions[k++] = cell.elev
         positions[k++] = cell.z
       }
+      if (j % 64 === 0) yield
     }
     this.paint(colors, this.season)
+    yield
     const normals = new Float32Array(positions.length)
     this.terrainNormals(positions, normals, 0, cols - 1, 0, rows - 1)
     this.terrainAttr = {
@@ -1158,8 +1278,10 @@ export class World {
       color: new THREE.BufferAttribute(colors, 3),
       ground: new THREE.BufferAttribute(this.groundCover, 1),
     }
+    yield
     this.terrain = new TerrainChunks(this.terrainAttr, cols, rows, hillMaterial())
-    return this.terrain.root
+    this.root.add(this.terrain.root)
+    yield
   }
 
   /** Ground cover at a point: 0 paving or town soil, 1 open hill, 2 lawn. */
@@ -1380,8 +1502,8 @@ export class World {
     const arm = new THREE.BoxGeometry(0.58, 0.08, 0.05)
     arm.translate(0, 0.95, 0)
     const mat = new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.7 })
-    const a = new THREE.InstancedMesh(upright, mat, count)
-    const b = new THREE.InstancedMesh(arm, mat, count)
+    const a = new Instances(upright, mat, count)
+    const b = new Instances(arm, mat, count)
     const dummy = new THREE.Object3D()
     const along = new THREE.Vector2(0.964, -0.264)
     const north = new THREE.Vector2(-0.264, -0.964)
@@ -1402,8 +1524,8 @@ export class World {
         n++
       }
     }
-    a.count = n
-    b.count = n
+    a.shown = n
+    b.shown = n
     this.root.add(a, b)
     const tex = makeSignTexture('Remember')
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 0.85), new THREE.MeshBasicMaterial({ map: tex, transparent: true }))
@@ -1415,7 +1537,7 @@ export class World {
     this.signs.push(sign)
   }
 
-  private buildVectorTile(key: string, data: VectorTile): void {
+  private *buildVectorTile(key: string, data: VectorTile): Work {
     const [tx, tz] = key.split(',').map(Number)
     const group = new THREE.Group()
     group.name = key
@@ -1445,6 +1567,7 @@ export class World {
     const bart = this.bartAt()
     const homes: number[][] = []
     const heroBest = new Map<HeroId, number>()
+    const heroes: HeroId[] = (group.userData.heroes = [])
     for (const raw of data.building ?? []) {
       const spot = this.buildingSpot(raw)
       if (spot) noteHero(spot.name, spot.sx, spot.sz, heroBest)
@@ -1530,8 +1653,10 @@ export class World {
       for (const front of lay) fronts.push(front)
       if (facade?.hero && !this.heroesPlaced.has(facade.hero)) {
         this.heroesPlaced.add(facade.hero)
+        heroes.push(facade.hero)
         addHeroAccent(group, facade.hero, lay)
       }
+      yield
     }
     if (homes.length) {
       const placed = addHouseLots(
@@ -1556,6 +1681,7 @@ export class World {
         if (placed.driveways.length) this.noteDrives(placed.driveways)
       }
     }
+    yield
     this.addMesh(group, walls, this.windowMat, true)
     this.addMesh(group, shops, this.storeMat, true)
     this.addMesh(group, paper, this.paperMat, true)
@@ -1576,23 +1702,28 @@ export class World {
       group.add(station)
       this.tagSpan(station, 1973, null)
     }
-    this.addRoads(group, data.transportation ?? [], rich, blvdTrees)
+    yield
+    yield* this.addRoads(group, data.transportation ?? [], rich, blvdTrees)
     const planted = plantBoulevard(group, blvdTrees, this.height, this.trunkMat, this.canopyMat)
     if (planted) {
       for (const tree of planted.planted) {
         this.noteTree(group, tree.x, tree.z, tree.y, tree.trunkR, tree.canopyR, tree.canopyY, tree.index, planted.trunkFade, planted.canopyFade)
       }
     }
+    yield
     this.addLanduse(group, data.landuse ?? [])
     this.addCrossings(group, data.crossing ?? [])
     this.addLabels(group, data, rich, signs, fronts)
+    yield
     const board = signs.mesh()
     if (board) group.add(board)
+    yield
     if (data.tree?.length) this.addTrees(group, data.tree)
     if (data.reed?.length) this.addReeds(group, data.reed)
+    yield
     if (data.parking?.length) this.addParking(group, data.parking)
-    this.root.add(group)
     this.built.set(key, group)
+    this.finished.push(group)
   }
 
   private addMesh(group: THREE.Group, builder: MeshBuilder, material: THREE.Material, shadow: boolean, receive = shadow): void {
@@ -1739,7 +1870,7 @@ export class World {
     appendRibbon(out, pts, width, color, lift, (x, z) => this.height.sample(x, z))
   }
 
-  private addRoads(group: THREE.Group, rows: unknown[][], rich: boolean, blvdTrees: BlvdTree[]): void {
+  private *addRoads(group: THREE.Group, rows: unknown[][], rich: boolean, blvdTrees: BlvdTree[]): Work {
     const casing = new MeshBuilder()
     const asphalt = new MeshBuilder()
     const walk = new MeshBuilder()
@@ -1843,6 +1974,7 @@ export class World {
         for (let i = 0; i < pts.length - 1; i++) len += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].z - pts[i].z)
         named.push({ name, cls, pts, len })
       }
+      yield
     }
     this.addMesh(group, walk, this.walkMat, false, true)
     this.addMesh(group, casing, this.walkMat, false, true)
@@ -1865,6 +1997,7 @@ export class World {
       if (road.cls === 'service' || minor) continue
       if (!rich && !/^(motorway|trunk|primary|secondary|tertiary|residential|unclassified)/.test(road.cls)) continue
       this.paintStreetNames(group, road.name, road.pts, road.cls, painted)
+      yield
     }
     this.finishTerrain()
   }
@@ -2593,7 +2726,7 @@ export class World {
   }
 
   /** A few round live oaks on each open slope. No cone shrubs. */
-  private addHillCover(): void {
+  private *addHillCover(): Work {
     const group = new THREE.Group()
     group.name = 'hill-cover'
     const h = this.height
@@ -2629,6 +2762,7 @@ export class World {
     }
     sow(-120, 760, -880, -360, 100, 158, 32, 0.8, 1.7)
     sow(-280, 820, -980, -280, 104, 168, 62, 0.66, 1.45)
+    yield
     // Oak woodland around the reservoir, down to the rim trail.
     const woodland = oaks.splice(0)
     for (let j = 3; j < h.rows - 3; j += 3) {
@@ -2643,9 +2777,10 @@ export class World {
         if (h.sample(jx, jz) < h.waterLevel + 2.5) continue
         keep(jx, jz, n, 3, 0.8 + hash01(i * 5 + j) * 0.5)
       }
+      yield
     }
     // A mesh of their own, so the whole wood can be skipped from town.
-    this.plantOaks(group, oaks.splice(0))
+    yield* this.plantOaks(group, oaks.splice(0))
     oaks.push(...woodland)
     const step = 8
     for (let j = step; j < h.rows - step; j += step) {
@@ -2669,6 +2804,7 @@ export class World {
         if (road && Math.hypot(road.x - jx, road.z - jz) < road.w * 0.5 + 6) continue
         oaks.push({ x: jx, z: jz, n, s: 1 })
       }
+      yield
     }
     // Larger oaks on the outer banks of the station freeway, where the drone sees bare straw.
     const spine: [number, number][] = [
@@ -2701,12 +2837,12 @@ export class World {
         }
       }
     }
-    if (oaks.length) this.plantOaks(group, oaks)
-    if (group.children.length) this.root.add(group)
+    if (oaks.length) yield* this.plantOaks(group, oaks)
+    if (group.children.length) this.finished.push(group)
   }
 
   /** Plant oaks in square districts, so a hillside out of view or far away can be skipped or drawn light. */
-  private plantOaks(group: THREE.Group, spots: Oak[]): void {
+  private *plantOaks(group: THREE.Group, spots: Oak[]): Work {
     const plots = new Map<string, Oak[]>()
     for (const spot of spots) {
       const key = `${Math.floor(spot.x / 700)},${Math.floor(spot.z / 700)}`
@@ -2714,7 +2850,10 @@ export class World {
       if (plot) plot.push(spot)
       else plots.set(key, [spot])
     }
-    for (const plot of plots.values()) this.plantWood(group, plot)
+    for (const plot of plots.values()) {
+      this.plantWood(group, plot)
+      yield
+    }
   }
 
   private plantWood(group: THREE.Group, spots: Oak[]): void {
@@ -2724,10 +2863,8 @@ export class World {
     const trunkFade = this.fadeBuffer(trunkGeo, count)
     const canopyFade = this.fadeBuffer(canopyGeo, count)
     assignPhase(canopyGeo, count, 61)
-    const trunks = new THREE.InstancedMesh(trunkGeo, this.trunkMat, count)
-    const canopy = new THREE.InstancedMesh(canopyGeo, this.canopyMat, count)
-    canopy.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3)
-    trunks.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3)
+    const trunks = new Instances(trunkGeo, this.trunkMat, count)
+    const canopy = new Instances(canopyGeo, this.canopyMat, count)
     const dummy = new THREE.Object3D()
     const color = new THREE.Color()
     for (let i = 0; i < count; i++) {
@@ -2786,10 +2923,8 @@ export class World {
     const trunkFade = this.fadeBuffer(trunkGeo, count)
     const canopyFade = this.fadeBuffer(canopyGeo, count)
     assignPhase(canopyGeo, count, 29)
-    const trunks = new THREE.InstancedMesh(trunkGeo, this.trunkMat, count)
-    const canopy = new THREE.InstancedMesh(canopyGeo, this.canopyMat, count)
-    canopy.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3)
-    trunks.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3)
+    const trunks = new Instances(trunkGeo, this.trunkMat, count)
+    const canopy = new Instances(canopyGeo, this.canopyMat, count)
     const dummy = new THREE.Object3D()
     const color = new THREE.Color()
     const bark = new THREE.Color(0x5a4a3a)
@@ -2832,16 +2967,16 @@ export class World {
     group.add(trunks, canopy)
   }
 
-  private paintCanopy(mesh: THREE.InstancedMesh): void {
+  private paintCanopy(mesh: Instances): void {
     const color = new THREE.Color(1, 1, 1)
-    for (let i = 0; i < mesh.count; i++) mesh.setColorAt(i, color)
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+    for (let i = 0; i < mesh.shown; i++) mesh.setColorAt(i, color)
+    mesh.touch()
   }
 
   private addReeds(group: THREE.Group, flat: number[]): void {
     const count = flat.length / 2
     if (!count) return
-    const mesh = new THREE.InstancedMesh(this.reedGeo, this.reedMat, count)
+    const mesh = new Instances(this.reedGeo.clone(), this.reedMat, count)
     const dummy = new THREE.Object3D()
     for (let i = 0; i < count; i++) {
       const x = flat[i * 2]
@@ -3095,10 +3230,8 @@ export class World {
     const trunkFade = this.fadeBuffer(trunkGeo, count)
     const canopyFade = this.fadeBuffer(canopyGeo, count)
     assignPhase(canopyGeo, count, 47)
-    const trunks = new THREE.InstancedMesh(trunkGeo, this.trunkMat, count)
-    const canopy = new THREE.InstancedMesh(canopyGeo, this.canopyMat, count)
-    canopy.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3)
-    trunks.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3)
+    const trunks = new Instances(trunkGeo, this.trunkMat, count)
+    const canopy = new Instances(canopyGeo, this.canopyMat, count)
     const dummy = new THREE.Object3D()
     const color = new THREE.Color()
     const bark = new THREE.Color(0x5a4a3a)

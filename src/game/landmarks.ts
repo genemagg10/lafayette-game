@@ -7,7 +7,7 @@ function ground(height: Heightfield, x: number, z: number): number {
 }
 
 /** Plaza, library porch and Town Hall Theatre. */
-export function dressLandmarks(scene: THREE.Scene, height: Heightfield): THREE.Group {
+export function dressLandmarks(scene: THREE.Object3D, height: Heightfield): THREE.Group {
   const root = new THREE.Group()
   root.name = 'landmarks'
   root.add(plaza(height))

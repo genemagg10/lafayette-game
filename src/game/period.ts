@@ -6,7 +6,7 @@ import type { World } from './world.ts'
  * 1955 dressing that is not in the baked map: globe lamps and a remnant orchard.
  * Both are [Placeholder] looks. The group is hidden in every other year.
  */
-export function dressFifties(world: World): void {
+export function dressFifties(world: World, stage: THREE.Object3D): void {
   const group = new THREE.Group()
   group.name = 'fifties-boulevard'
   const postMat = new THREE.MeshStandardMaterial({ color: 0x2a3138, roughness: 0.6, metalness: 0.25 })
@@ -47,7 +47,7 @@ export function dressFifties(world: World): void {
       group.add(trunk, crown)
     }
   }
-  world.root.add(group)
+  stage.add(group)
   world.tagSpan(group, 1941, 1956)
 }
 
