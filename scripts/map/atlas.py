@@ -102,11 +102,11 @@ def grounds():
     return [[kind, ring(piece)] for _, _, kind, piece in found]
 
 
-# Buildings that homes.json and shops.json do not have
+# Buildings that homes.json, shops.json and halls.json do not have
 
 def extras():
     shops = []
-    for shop in json.loads((PUBLIC / "data/shops.json").read_text()):
+    for shop in (row for name in ("shops", "halls") for row in json.loads((PUBLIC / f"data/{name}.json").read_text())):
         turn, c, s = shop["yaw"], math.cos(shop["yaw"]), math.sin(shop["yaw"])
         for x0, z0, x1, z1, *_ in shop["wings"]:
             corners = [(x0, z0), (x1, z0), (x1, z1), (x0, z1)]
@@ -128,8 +128,7 @@ def extras():
             seen.add(key)
             downtown = 20 < x < 1040 and -720 < z < -220
             station = math.hypot(x - BART[0], z - BART[1]) < STATION
-            campus = 2140 < x < 2340 and -2220 < z < -1980 or 2280 < x < 2520 and -1960 < z < -1650
-            if not (downtown or station or campus or re.search("visitor center", name, re.I)):
+            if not (downtown or station):
                 continue
             if not station and shape.intersection(measured).area > 0.25 * shape.area:
                 continue

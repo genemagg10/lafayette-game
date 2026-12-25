@@ -164,3 +164,12 @@ out | dumbbell | 2 | Oakwood Athletic Club | -2108 -251
 out | tractor | 2 | Sienna Ranch | 2228 -1542
 out | flower-2 | 3 | Lafayette Cemetery | 2225 -914
 out | footprints | 3 | Olympic trailhead | 2566 198
+
+# Art and landmarks along the boulevard. Where each stands is explained in scripts/roofs/README.md.
+stage | palette | 3 | Over Easy, sculpture | 2547 -912
+stage | palette | 3 | The Brant, sculpture | -269 -323
+stage | palette | 3 | Komorebi, sculpture | -799 -101
+stage | palette | 3 | Friendly Gathering, sculpture | 1300 -636
+stage | palette | 3 | Blossoms, sculpture | -846 -41
+faith | church | 3 | United Methodist Church | 546 -210
+out | landmark | 2 | Memorial Gazebo | 1181 -543

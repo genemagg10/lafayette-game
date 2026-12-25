@@ -13,6 +13,8 @@ export interface Front {
   nx: number
   nz: number
   base: number
+  /** The top of the wall. */
+  top: number
   signY: number
   taken: [number, number][]
   /** There is wall above the shop for a hanging sign. */
@@ -36,6 +38,10 @@ export interface FacadeStyle {
   faces?: [number, number][]
   /** No windows above the shops. */
   blind?: boolean
+  /** Roll-up doors of this colour in place of shop windows. */
+  garage?: number
+  /** Windows in one long band to a floor, as on offices and classrooms. */
+  ribbon?: boolean
 }
 
 /** Rooms behind the glass are this wide and tall. The glass shader reads the same numbers. */
@@ -188,11 +194,13 @@ export function dressFacade(
     const shop = street && style.awning !== 0 && foot == null
     let upFrom = floor
     if (shop) {
-      shopfront(wall, cloth, len, floor, rise, salt, baseColor, frame, trimColor, awningColor, stripe)
+      if (style.garage != null) workshop(wall, len, floor, rise, salt, baseColor, frame, trimColor, new THREE.Color(style.garage))
+      else shopfront(wall, cloth, len, floor, rise, salt, baseColor, frame, trimColor, awningColor, stripe)
       upFrom = floor + 3.55
-      fronts.push({ x1, z1, x2, z2, nx, nz, base: floor, signY: floor + Math.min(SIGN_AT, rise - 0.37), taken: [], up: yTop - floor > 5 })
+      fronts.push({ x1, z1, x2, z2, nx, nz, base: floor, top: yTop, signY: floor + Math.min(SIGN_AT, rise - 0.37), taken: [], up: yTop - floor > 5 })
     }
-    if (!style.blind) windows(wall, len, upFrom, eaves ? yTop - 0.4 : yTop, salt, street, shop, frame, trimColor, street && style.flowers ? cloth : null)
+    if (style.ribbon) ribbons(wall, len, upFrom, eaves ? yTop - 0.4 : yTop, salt, shop, frame, trimColor)
+    else if (!style.blind) windows(wall, len, upFrom, eaves ? yTop - 0.4 : yTop, salt, street, shop, frame, trimColor, street && style.flowers ? cloth : null)
 
     function wallAt(x: number, z: number): Wall {
       return new Wall(trim, glass, x, z, ux, uz, nx, nz)
@@ -273,6 +281,55 @@ function shopfront(
       const n = stripe ? Math.max(3, Math.round((c - a) / 0.45)) : 1
       for (let i = 0; i < n; i++) wall.awning(cloth, a + ((c - a) * i) / n, a + ((c - a) * (i + 1)) / n, y + head + 0.02, 0.62, 1.15, stripe && i % 2 ? stripe : awning)
     }
+  }
+}
+
+/** A repair shop or a warehouse: wide roll-up doors, and an office with a glass door at one end. */
+function workshop(wall: Wall, len: number, y: number, rise: number, salt: number, base: THREE.Color, frame: THREE.Color, trim: THREE.Color, paint: THREE.Color): void {
+  const head = Math.min(3, rise - 0.6)
+  const bays = Math.max(1, Math.round(len / 4.8))
+  const bay = len / bays
+  const office = bays > 1 ? (salt & 1 ? bays - 1 : 0) : -1
+  const groove = paint.clone().multiplyScalar(0.72)
+  const kind = new THREE.Color()
+  wall.box(0, len, y - 0.7, y + 0.3, 0.05, base)
+  for (let b = 0; b < bays; b++) {
+    const mid = (b + 0.5) * bay
+    const half = Math.min(1.75, bay / 2 - 0.35)
+    if (half < 0.6) continue
+    if (b === office) {
+      kind.setRGB(hash01(salt + b), 0, 0)
+      wall.pane(mid - half, mid + half, y + 0.1, y + 2.3, 0.07, y, kind)
+      for (const s of [mid - half, mid - half + 1.1, mid + half]) wall.box(s - 0.05, s + 0.05, y, y + 2.35, 0.12, frame)
+      wall.box(mid - half - 0.05, mid + half + 0.05, y + 2.3, y + 2.42, 0.14, frame)
+      continue
+    }
+    wall.box(mid - half, mid + half, y - 0.5, y + head, 0.07, paint)
+    for (let h = 0.5; h < head - 0.1; h += 0.5) wall.box(mid - half, mid + half, y + h, y + h + 0.05, 0.085, groove)
+    for (const s of [mid - half - 0.12, mid + half]) wall.box(s, s + 0.12, y - 0.5, y + head, 0.14, trim)
+    wall.box(mid - half - 0.12, mid + half + 0.12, y + head, y + head + 0.14, 0.14, trim)
+  }
+}
+
+/** A band of glass on every floor, split by thin bars, with a sill below and a sunshade above. */
+function ribbons(wall: Wall, len: number, from: number, yTop: number, salt: number, shop: boolean, frame: THREE.Color, trim: THREE.Color): void {
+  if (len < 3.2) return
+  const [a, b] = [0.7, len - 0.7]
+  const lights = Math.max(1, Math.round((b - a) / 1.5))
+  const kind = new THREE.Color()
+  let level = 0
+  for (let y = from + (shop ? 0.75 : 0.95); y + 1.5 < yTop - 0.3; y += 3.3) {
+    level += 1
+    for (let i = 0; i < lights; i += 3) {
+      kind.setRGB(hash01(salt + i * 7 + level * 5), 1, 0)
+      wall.pane(a + ((b - a) * i) / lights, a + ((b - a) * Math.min(lights, i + 3)) / lights, y, y + 1.5, 0.02, y - 0.9, kind)
+    }
+    for (let i = 0; i <= lights; i++) {
+      const s = a + ((b - a) * i) / lights
+      wall.box(s - 0.04, s + 0.04, y, y + 1.5, 0.07, frame)
+    }
+    wall.box(a - 0.06, b + 0.06, y - 0.12, y, 0.14, trim)
+    wall.box(a - 0.06, b + 0.06, y + 1.5, y + 1.62, 0.22, trim)
   }
 }
 

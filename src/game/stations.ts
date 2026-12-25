@@ -2,7 +2,7 @@ import { Frame } from './kit.ts'
 import { hex, words, write, type Site } from './site.ts'
 
 /**
- * The boulevard's three gas stations. A map draws a pump canopy as one more building, and the
+ * The boulevard's gas stations. A map draws a pump canopy as one more building, and the
  * laser scan cannot see what is under it, so these are named here. Roofs and heights are the
  * scan's. Posts, pumps and lettering are ordinary ones, set out to suit the roof.
  */
@@ -24,6 +24,7 @@ interface Brand {
 }
 
 const CHEVRON: Brand = { name: 'Chevron', ink: '#1d4f91', band: 0x2a5c9a }
+const SHELL: Brand = { name: 'Shell', ink: '#c9282d', band: 0xf1c22c }
 const UNION: Brand = { name: '76', ink: '#d9501e', band: 0xd9501e }
 
 const CREAM = 0xf0eadc
@@ -82,6 +83,11 @@ export function plazaChevron(site: Site): void {
 
 export function boulevard76(site: Site): void {
   canopy(site, stand(site, 714.9, -502.5, 0.1638, 92.38), { wide: 8, long: 15, eave: 4.82, rise: 1.16, roof: TILE, cover: 'tile' }, UNION)
+}
+
+/** The east end, at Mt. Diablo Boulevard and Hampton Road: a flat roof, with the shop in halls.json behind it. */
+export function shellCanopy(site: Site): void {
+  canopy(site, stand(site, 1657.6, -801.5, 0.4113, site.ground(1657.6, -801.5)), { wide: 13.4, long: 16, eave: 4.86, rise: 0.12, roof: 0xc9c7bf, cover: 'shingle' }, SHELL)
 }
 
 /** The west end, by Happy Valley Road: a hipped shop with its canopy reaching out to the boulevard. */

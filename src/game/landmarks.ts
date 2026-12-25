@@ -1,5 +1,9 @@
 import { clocktower, fiestaTower, garrett, pillar, safeway } from './boulevard.ts'
 import { communityHall, library, townHall } from './civic.ts'
+import {
+  birdRow, blossoms, brant, cemetery, donsField, fireFlag, komorebi, memorialGazebo, methodistTower, overEasy, parkHotel,
+  perpetuaCross, shell, veteransHall, welcomeAcalanes, welcomeOakHill, welcomePleasantHill,
+} from './marks.ts'
 import { plazaPark, plazaRow } from './plaza.ts'
 import type { Site } from './site.ts'
 import { boulevard76, plazaChevron, westChevron } from './stations.ts'
@@ -40,6 +44,23 @@ const LOOSE: { x: number; z: number; build: (site: Site) => void }[] = [
   { x: 624, z: 20, build: townHall },
   // Outside downtown, where an outline would come up as a house. scripts/roofs leaves it out of homes.json.
   { x: -92.4, z: -376.3, build: westChevron },
+  { x: 2110, z: -890, build: parkHotel },
+  { x: 2225, z: -914, build: cemetery },
+  { x: 1181.5, z: -543, build: memorialGazebo },
+  { x: 351.5, z: -702, build: welcomeOakHill },
+  { x: 2526, z: -1131.5, build: welcomePleasantHill },
+  { x: -2571.5, z: -283.5, build: welcomeAcalanes },
+  { x: 2546.5, z: -911.5, build: overEasy },
+  { x: -268.8, z: -323.4, build: brant },
+  { x: -799, z: -100.6, build: komorebi },
+  { x: 1299.5, z: -635.8, build: birdRow },
+  { x: -845.6, z: -41, build: blossoms },
+  { x: -841, z: -43, build: veteransHall },
+  { x: 1737.5, z: -836.5, build: fireFlag },
+  { x: 1657.6, z: -801.5, build: shell },
+  { x: 547.6, z: -207.4, build: methodistTower },
+  { x: 1025.6, z: 749, build: perpetuaCross },
+  { x: 2547.5, z: -1779, build: donsField },
 ]
 
 export function landmarkAt(x: number, z: number): Landmark | undefined {

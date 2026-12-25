@@ -684,6 +684,7 @@ export class Hud {
     speed: string
     fps: string
     gems: string
+    area: string
     distance: string
     activity: string
   }): void {
@@ -699,6 +700,7 @@ export class Hud {
     set('weather', state.weather)
     const parts = state.place.split(' · ')
     set('place', parts[0] || state.place)
+    set('area', state.area === parts[0] ? '' : state.area)
     set('era-pill', parts[1] || '')
     set('found', state.found)
     this.setPrompt(state.prompt)
