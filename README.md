@@ -123,7 +123,7 @@ Downtown building footprints are OpenStreetMap, under the ODbL. Houses outside d
 
 ### Memory captures
 
-The owner’s captures are a first-class layer. Three.js draws them with the same WebGPU renderer as the town, depth-tested against the mesh world so a building in front of a splat still occludes it. One capture is resident at a time. It streams in near its landmark and fades out as you leave. There is no splat octree in this renderer, so the level of detail is a count budget: the file is stride-sampled down to a cap before it becomes a mesh.
+The owner’s captures are a first-class layer. Three.js draws them with the same WebGPU renderer as the town, depth-tested against the mesh world so a building in front of a splat still occludes it. One capture is resident at a time. It streams in near its landmark and fades out as you leave. The door opens once the capture is loaded, sorted and compiled, so stepping through does not wait on anything. All the doors share one light that moves, because Three rebuilds every shader in view when the number of lights changes. There is no splat octree in this renderer, so the level of detail is a count budget: the file is stride-sampled down to a cap before it becomes a mesh.
 
 | Picture | WebGPU cap | WebGL fallback cap |
 | --- | --- | --- |
@@ -140,7 +140,8 @@ Until the iPhone scans arrive, `public/splats/lion.spz` stands on the plaza lawn
 1. On an iPhone, open Scaniverse or Polycam and walk a slow loop around the spot: the ground, the facade, and the way in. Keep people out of the frame if you can.
 2. Export a Gaussian splat as `.spz` if the app offers it, otherwise `.ply` or `.splat`. `.spz` is the smallest.
 3. Drop the file in `public/splats/`. Do not put it in a subfolder.
-4. Add a record to `public/splats/manifest.json`:
+4. Trim it to what the game will draw: `node scripts/trim-splat.mjs scan.spz public/splats/scan.spz 48000`. The rest of a raw export is only download time. The number is the record’s `budget`, 80,000 at most.
+5. Add a record to `public/splats/manifest.json`:
 
 ```json
 {
