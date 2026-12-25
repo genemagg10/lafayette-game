@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { F_BUILDING, F_WATER, Heightfield } from './height.ts'
+import type { HomeRow } from './homes.ts'
 import { World } from './world.ts'
 import { Walker, type FlightInput } from './actor.ts'
 import { Bike, Car, Helicopter, Wagon, type VehicleInput } from './vehicles.ts'
@@ -366,11 +367,12 @@ export class Game {
       const kids = loadKids(base)
       // Awaited further down. A failure before then is not a stray one.
       kids.catch(() => undefined)
-      const [meta, roads, water, tileset, stories, storefronts, terrainBuf, splats, eraLines, history] = await Promise.all([
+      const [meta, roads, water, tileset, homes, stories, storefronts, terrainBuf, splats, eraLines, history] = await Promise.all([
         this.getJSON<Meta>(`${base}data/meta.json`),
         this.getJSON<Road[]>(`${base}data/roads.json`),
         this.getJSON<WaterFile>(`${base}data/water.json`),
         this.getJSON<TileSet>(`${base}data/tileset.json`),
+        this.getJSON<HomeRow[]>(`${base}data/homes.json`),
         loadStories(base),
         loadStorefronts(base),
         fetch(`${base}data/terrain.bin`).then((res) => {
@@ -385,7 +387,7 @@ export class Game {
       this.eraLines = eraLines
       this.meta = meta
       const height = new Heightfield(terrainBuf, meta.terrain)
-      this.world = new World(this.scene, meta, height, roads, tileset, textures, base)
+      this.world = new World(this.scene, meta, height, roads, tileset, homes, textures, base)
       this.world.setQuality(this.quality)
       this.world.setStorefronts(storefronts)
       const { spawn } = meta

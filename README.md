@@ -90,6 +90,7 @@ Geography comes from OpenStreetMap. Elevation in the playable grid is resampled 
 | `public/data/chunks.json` | Source bake for buildings, trees, and parking. The game streams the packed tiles instead. |
 | `public/data/tileset.json` | OpenMapTiles-style index: zoom, origin, which tiles exist |
 | `public/data/tiles/{z}/{x}/{y}.json` | One vector tile: building, transportation, poi, landuse, plus Lafayette trees and crossings |
+| `public/data/homes.json` | Every house outside downtown: where it stands, which way it faces, and its wings |
 | `public/data/water.json` | Reservoir, ponds, creeks |
 | `public/data/meta.json` | Names, signals, places, spawn |
 | `public/data/pois.json` | Landmark stories generated from `data/pois.geojson` |
@@ -114,7 +115,7 @@ A landmark inside the heightfield that does not match an existing place becomes 
 
 USGS historical topo maps (Walnut Creek and Briones Valley 1:24,000, 1947–95; Concord 1:62,500, 1897–1959) are public domain. The GeoPDF links are in `data/HISTORY.md` and can stand in as era ground-truth. They are not painted into the minimap in this slice. Lafayette Historical Society photographs are rights-reserved and are not embedded.
 
-Building footprints in the town are OpenStreetMap, under the ODbL. Microsoft Global ML Building Footprints (ODbL) and Overture Maps are listed in `data/data_sources.csv` for a later extract; they are not merged on top of the OSM walls. Trees are the OSM points. Canopy rasters — NLCD/USFS (public domain), Meta/WRI 1 m canopy height (CC BY 4.0), and CAL FIRE urban canopy (license not verified) — are listed there and were not sampled into this slice. Google imagery is not used.
+Downtown building footprints are OpenStreetMap, under the ODbL. Houses outside downtown come from Overture Maps (ODbL), which fills the gaps in OpenStreetMap with Microsoft's traced footprints. Trees are the OSM points. Canopy rasters — NLCD/USFS (public domain), Meta/WRI 1 m canopy height (CC BY 4.0), and CAL FIRE urban canopy (license not verified) — are listed there and were not sampled into this slice. Google imagery is not used.
 
 © OpenStreetMap contributors, available under the [Open Database License](https://opendatacommons.org/licenses/odbl/). Elevation: USGS 3DEP 1 m DEM, public domain, tiles x57y420 and x58y420 from CA_NoCAL_Wildfires_B5b_2018, plus CA_AlamedaCounty_2021_B21 x57y420 on the west. The placeholder lion splat is by Renaud, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), from [superspl.at/scene/56155c3f](https://superspl.at/scene/56155c3f). See `public/data/ATTRIBUTION.txt`.
 
@@ -166,6 +167,12 @@ Until the iPhone scans arrive, `public/splats/lion.spz` stands at the plaza foun
 5. Reload. The door appears at the landmark. Walk close and the scan fades in. Press E to step into it, and E again at the door behind you to come back. The Daybook (F3) has a Plaza button that stands you in front of the sample door.
 
 Replace the lion record when the real plaza scan is ready, or leave the lion and add the new landmark beside it. Only the nearest capture within `stream` meters is loaded.
+
+### Houses
+
+`scripts/bake-homes.py` turns building outlines from Overture Maps into `public/data/homes.json`: about 6,300 houses, each cut into up to four overlapping wings and turned to face its street. Its header says what to download. `src/game/homes.ts` builds them. The position, outline, and height of a house are real. Its colours, windows, garage, fence, and garden are stand-ins in the style of the local ranch house.
+
+Walls, roofs, and glass for the whole town stay in the scene. Doors, trim, driveways, fences, and shrubs are built within about 220 m of the camera on Vivid, 140 m on Balanced, and 90 m on Soft. Outside downtown the game ignores the buildings in the vector tiles, apart from the school campuses and the station.
 
 ### Rebuild the map
 
