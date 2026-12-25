@@ -1,0 +1,457 @@
+import { BufferAttribute, BufferGeometry, Mesh, type Group, type Material } from 'three/webgpu'
+import type { Heightfield } from './height.ts'
+import type { Work } from './slices.ts'
+import { unpack } from './unpack.ts'
+
+/**
+ * Every street, corner, cul-de-sac, median and parking lot in the shape the laser survey saw it, with
+ * its gutters, curbs and sidewalks. scripts/streets packs one file per tile: a mesh of asphalt, and
+ * for each metre or so of its rim, what borders it there.
+ */
+
+const SIDE = 512
+/** The gutter lies this far below the top of the curb. */
+const CURB = 0.13
+/** A street rises towards its middle so rain runs off, this much a metre. */
+const CROWN = 0.02
+const CROWN_REACH = 3.6
+/** Width of the concrete pan along a curb. */
+const PAN = 0.42
+/** From the gutter to the back of the curb. */
+const BACK = 0.17
+/** A driveway climbs from the gutter to the sidewalk over this distance. */
+const RAMP = 1.3
+
+const SET_BACK = [0, 1, 1.5, 2, 2.75]
+const WIDTHS = [0, 1.25, 1.5, 1.75, 2.25, 3, 4, 5]
+
+export interface PavingMaterials {
+  asphalt: Material
+  concrete: Material
+  brick: Material
+}
+
+/** What a tile needs to know about its surroundings while its edges are laid. */
+export interface Edging {
+  /** Where the sidewalk is brick. */
+  bricked(x: number, z: number): boolean
+  /** Where a driveway comes out, so the curb is let down for it. */
+  drive(x: number, z: number): boolean
+}
+
+interface Tile {
+  x0: number
+  z0: number
+  x: Float32Array
+  /** Drawn height of each point. */
+  y: Float32Array
+  z: Float32Array
+  /** How far below the ground each point lies. */
+  sunk: Float32Array
+  /** Four bytes a point: how light the asphalt is, how far it is to the rim, whether a curb is near. */
+  look: Uint8Array
+  index: Uint16Array
+  rings: Uint16Array
+  flags: Uint8Array
+  asphalt: Floor
+  /** Sidewalks and driveway ramps, once built. */
+  walks: Floor | null
+}
+
+/** Rim flags in the file. */
+const F_CURB = 1
+const F_SEAM = 2
+
+export class Pavement {
+  private readonly tiles = new Map<number, Tile>()
+  private readonly height: Heightfield
+  private last: Tile | null = null
+
+  constructor(height: Heightfield) {
+    this.height = height
+  }
+
+  /** `i` and `j` count tiles from the corner of the map. */
+  async load(url: string, i: number, j: number): Promise<void> {
+    const id = j * 64 + i
+    if (this.tiles.has(id)) return
+    const file = await unpack(await fetch(url))
+    this.tiles.set(id, read(file, this.height.originX + i * SIDE, this.height.originZ + j * SIDE, this.height))
+  }
+
+  /** Height of the asphalt at a place, or null where there is none. */
+  asphalt(x: number, z: number): number | null {
+    return this.under(x, z)?.asphalt.at(x, z) ?? null
+  }
+
+  /** Height of whatever is paved at a place: asphalt, sidewalk, or the ramp of a driveway. */
+  at(x: number, z: number): number | null {
+    const tile = this.under(x, z)
+    return tile ? (tile.asphalt.at(x, z) ?? tile.walks?.at(x, z) ?? null) : null
+  }
+
+  private under(x: number, z: number): Tile | null {
+    const { last } = this
+    if (last && x >= last.x0 && z >= last.z0 && x < last.x0 + SIDE && z < last.z0 + SIDE) return last
+    const i = Math.floor((x - this.height.originX) / SIDE)
+    const j = Math.floor((z - this.height.originZ) / SIDE)
+    const tile = i < 0 || i > 63 ? null : (this.tiles.get(j * 64 + i) ?? null)
+    if (tile) this.last = tile
+    return tile
+  }
+
+  /** Lay the asphalt of one tile, then its edges. */
+  *build(i: number, j: number, group: Group, mats: PavingMaterials, edging: Edging): Work {
+    const tile = this.tiles.get(j * 64 + i)
+    if (!tile) return
+    const add = (geo: BufferGeometry | null, material: Material) => {
+      if (!geo) return
+      const mesh = new Mesh(geo, material)
+      mesh.receiveShadow = true
+      mesh.userData.unique = true
+      group.add(mesh)
+    }
+    const { x, y, z } = tile
+    const position = new Float32Array(x.length * 3)
+    for (let k = 0; k < x.length; k++) position.set([x[k], y[k], z[k]], k * 3)
+    const geo = new BufferGeometry()
+    geo.setAttribute('position', new BufferAttribute(position, 3))
+    geo.setAttribute('look', new BufferAttribute(tile.look, 4, true))
+    geo.setIndex(new BufferAttribute(tile.index, 1))
+    geo.computeVertexNormals()
+    add(geo, mats.asphalt)
+    yield
+    const concrete = new Strips()
+    const brick = new Strips()
+    const floor = new Strips()
+    yield* this.edges(tile, concrete, brick, floor, edging)
+    add(concrete.geometry(), mats.concrete)
+    add(brick.geometry(), mats.brick)
+    tile.walks = floor.floor(tile.x0, tile.z0)
+  }
+
+  private *edges(tile: Tile, concrete: Strips, brick: Strips, floor: Strips, edging: Edging): Work {
+    let start = 0
+    let laid = 0
+    for (const n of tile.rings) {
+      const ring = rim(tile, start, n, edging)
+      start += n
+      let along = 0
+      for (let k = 0; k < ring.length; k++) {
+        const a = ring[k]
+        const b = ring[(k + 1) % ring.length]
+        const step = Math.hypot(b.x - a.x, b.z - a.z)
+        if (a.seam && b.seam) continue
+        if (step > 0.01) this.edge(a, b, along, step, concrete, edging.bricked(a.x, a.z) ? brick : concrete, floor)
+        along += step
+        if (++laid % 240 === 0) yield
+      }
+    }
+  }
+
+  /** The gutter, the curb and the sidewalk between two points of the rim. */
+  private edge(a: Rim, b: Rim, along: number, step: number, concrete: Strips, paving: Strips, floor: Strips): void {
+    const spot = (p: Rim, out: number, y: (ground: number) => number): Spot => {
+      const x = p.x + p.nx * out
+      const z = p.z + p.nz * out
+      return [x, y(this.height.sample(x, z)), z]
+    }
+    const quad = (into: Strips, t0: number, y0: (p: Rim) => (g: number) => number, t1: number, y1: (p: Rim) => (g: number) => number, mark = 0) =>
+      into.quad(spot(a, t0, y0(a)), spot(b, t0, y0(b)), spot(a, t1, y1(a)), spot(b, t1, y1(b)), along, step, mark + t0, mark + t1)
+    const pan = (lift: number) => (p: Rim) => (g: number) => g - p.sunk + lift
+    // The curb is let down where a driveway crosses it.
+    const top = (p: Rim) => (g: number) => g + 0.004 - (p.sunk - 0.02) * p.cut
+    const flat = () => (g: number) => g + 0.004
+    const curbed = a.curb && b.curb
+    if (curbed) {
+      quad(concrete, -PAN, pan(0.016), 0, pan(0.012))
+      quad(concrete, 0, pan(0.012), 0.03, top)
+      quad(concrete, 0.03, top, BACK, top)
+    }
+    const from = curbed ? BACK : 0
+    if (a.cut || b.cut) {
+      const ramp = (into: Strips) => into.quad(spot(a, from, top(a)), spot(b, from, top(b)), spot(a, RAMP, flat()), spot(b, RAMP, flat()), along, step, 1 + from, 1 + RAMP)
+      ramp(concrete)
+      ramp(floor)
+    }
+    if (!a.wide || !b.wide) return
+    const start = a.cut || b.cut ? RAMP : from
+    const wide = Math.max(a.wide, b.wide)
+    const rows = Math.max(1, Math.ceil(wide / 2.6))
+    const across = (p: Rim, t: number) => {
+      const near = Math.max(p.back, start)
+      return near + (Math.max(near, p.back + p.wide) - near) * t
+    }
+    for (let q = 0; q < rows; q++) {
+      const [t0, t1] = [q / rows, (q + 1) / rows]
+      const corners = [spot(a, across(a, t0), flat()), spot(b, across(b, t0), flat()), spot(a, across(a, t1), flat()), spot(b, across(b, t1), flat())] as const
+      paving.quad(...corners, along, step, 1 + across(a, t0), 1 + across(a, t1))
+      floor.quad(...corners, along, step, 0, 0)
+    }
+  }
+}
+
+type Spot = readonly [number, number, number]
+
+/** A point of the rim, with the way out of the pavement. */
+interface Rim {
+  x: number
+  z: number
+  nx: number
+  nz: number
+  sunk: number
+  curb: boolean
+  seam: boolean
+  /** Gap between the pavement and the sidewalk, and how wide the walk is. */
+  back: number
+  wide: number
+  /** 1 where the curb is let down for a driveway. */
+  cut: number
+}
+
+/** One closed ring, with points added where a driveway crosses it. */
+function rim(tile: Tile, start: number, n: number, edging: Edging): Rim[] {
+  const { x, z, sunk, flags } = tile
+  const way = outward(x, z, start, n)
+  const ring: Rim[] = []
+  const point = (k: number): Rim => {
+    const i = start + k
+    const f = flags[i]
+    return { x: x[i], z: z[i], nx: way[k * 2], nz: way[k * 2 + 1], sunk: sunk[i], curb: (f & F_CURB) !== 0, seam: (f & F_SEAM) !== 0, back: SET_BACK[(f >> 2) & 7], wide: WIDTHS[f >> 5], cut: 0 }
+  }
+  for (let k = 0; k < n; k++) {
+    const a = point(k)
+    const b = point((k + 1) % n)
+    ring.push(a)
+    if (!a.curb || !b.curb || (a.seam && b.seam)) continue
+    const len = Math.hypot(b.x - a.x, b.z - a.z)
+    const steps = Math.max(1, Math.round(len / 0.35))
+    let was = edging.drive(a.x + a.nx * 0.7, a.z + a.nz * 0.7)
+    if (was) a.cut = 1
+    for (let s = 1; s < steps; s++) {
+      const t = s / steps
+      const mid = blend(a, b, t)
+      const is = edging.drive(mid.x + mid.nx * 0.7, mid.z + mid.nz * 0.7)
+      if (is === was) continue
+      const before = blend(a, b, (s - 1) / steps)
+      before.cut = was ? 1 : 0
+      mid.cut = is ? 1 : 0
+      if (s > 1) ring.push(before)
+      ring.push(mid)
+      was = is
+    }
+  }
+  return ring
+}
+
+function blend(a: Rim, b: Rim, t: number): Rim {
+  const mix = (p: number, q: number) => p + (q - p) * t
+  return { ...(t < 0.5 ? a : b), x: mix(a.x, b.x), z: mix(a.z, b.z), nx: mix(a.nx, b.nx), nz: mix(a.nz, b.nz), sunk: mix(a.sunk, b.sunk), back: mix(a.back, b.back), wide: a.wide && b.wide ? mix(a.wide, b.wide) : 0, cut: 0 }
+}
+
+/** For each point of a ring, the way out of the pavement, long enough to keep corners square. */
+function outward(x: Float32Array, z: Float32Array, start: number, n: number): Float32Array {
+  const out = new Float32Array(n * 2)
+  for (let k = 0; k < n; k++) {
+    const i = start + k
+    const a = start + ((k + n - 1) % n)
+    const b = start + ((k + 1) % n)
+    let [px, pz] = [x[i] - x[a], z[i] - z[a]]
+    let [qx, qz] = [x[b] - x[i], z[b] - z[i]]
+    const [lp, lq] = [Math.hypot(px, pz) || 1, Math.hypot(qx, qz) || 1]
+    px /= lp
+    pz /= lp
+    qx /= lq
+    qz /= lq
+    let [nx, nz] = [pz + qz, -(px + qx)]
+    const len = Math.hypot(nx, nz)
+    if (len < 0.2) [nx, nz] = [qz, -qx]
+    else {
+      nx /= len
+      nz /= len
+    }
+    const stretch = Math.min(1.6, 1 / Math.max(0.3, nx * qz - nz * qx))
+    out[k * 2] = nx * stretch
+    out[k * 2 + 1] = nz * stretch
+  }
+  return out
+}
+
+/** Ribbons with their own length and breadth as texture coordinates, in metres. */
+class Strips {
+  private readonly position: number[] = []
+  private readonly uv: number[] = []
+  private readonly normal: number[] = []
+  private readonly index: number[] = []
+
+  /** a to b runs along, c and d lie further out. */
+  quad(a: Spot, b: Spot, c: Spot, d: Spot, along: number, step: number, t0: number, t1: number): void {
+    const o = this.position.length / 3
+    this.position.push(...a, ...b, ...c, ...d)
+    this.uv.push(along, t0, along + step, t0, along, t1, along + step, t1)
+    const [ux, uy, uz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
+    const [vx, vy, vz] = [c[0] - a[0], c[1] - a[1], c[2] - a[2]]
+    // The rim runs with the pavement on its left, so along × out points up, or back at the street.
+    let [nx, ny, nz] = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]
+    const len = Math.hypot(nx, ny, nz) || 1
+    nx /= len
+    ny /= len
+    nz /= len
+    for (let k = 0; k < 4; k++) this.normal.push(nx, ny, nz)
+    this.index.push(o, o + 1, o + 2, o + 1, o + 3, o + 2)
+  }
+
+  geometry(): BufferGeometry | null {
+    if (!this.index.length) return null
+    const count = this.position.length / 3
+    const geo = new BufferGeometry()
+    geo.setAttribute('position', new BufferAttribute(new Float32Array(this.position), 3))
+    geo.setAttribute('normal', new BufferAttribute(new Float32Array(this.normal), 3))
+    geo.setAttribute('uv', new BufferAttribute(new Float32Array(this.uv), 2))
+    geo.setIndex(new BufferAttribute(count > 65535 ? new Uint32Array(this.index) : new Uint16Array(this.index), 1))
+    return geo
+  }
+
+  floor(x0: number, z0: number): Floor {
+    const n = this.position.length / 3
+    const [x, y, z] = [new Float32Array(n), new Float32Array(n), new Float32Array(n)]
+    for (let k = 0; k < n; k++) {
+      x[k] = this.position[k * 3]
+      y[k] = this.position[k * 3 + 1]
+      z[k] = this.position[k * 3 + 2]
+    }
+    return new Floor(x0, z0, x, y, z, Uint32Array.from(this.index))
+  }
+}
+
+/** Metres to a cell of the grid that finds triangles. */
+const CELL = 8
+const CELLS = SIDE / CELL
+
+/** Says how high a set of triangles lies at a point. */
+class Floor {
+  private readonly first = new Uint32Array(CELLS * CELLS + 1)
+  private readonly list: Uint32Array
+  private readonly x0: number
+  private readonly z0: number
+  private readonly x: Float32Array
+  private readonly y: Float32Array
+  private readonly z: Float32Array
+  private readonly index: Uint16Array | Uint32Array
+
+  constructor(x0: number, z0: number, x: Float32Array, y: Float32Array, z: Float32Array, index: Uint16Array | Uint32Array) {
+    this.x0 = x0
+    this.z0 = z0
+    this.x = x
+    this.y = y
+    this.z = z
+    this.index = index
+    const { first } = this
+    const cell = (v: number) => Math.max(0, Math.min(CELLS - 1, Math.floor(v / CELL)))
+    const each = (visit: (cell: number, k: number) => void) => {
+      for (let k = 0; k < index.length; k += 3) {
+        const [a, b, c] = [index[k], index[k + 1], index[k + 2]]
+        const i0 = cell(Math.min(x[a], x[b], x[c]) - x0)
+        const i1 = cell(Math.max(x[a], x[b], x[c]) - x0)
+        const j0 = cell(Math.min(z[a], z[b], z[c]) - z0)
+        const j1 = cell(Math.max(z[a], z[b], z[c]) - z0)
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) visit(j * CELLS + i, k)
+      }
+    }
+    each((c) => first[c + 1]++)
+    for (let c = 0; c < CELLS * CELLS; c++) first[c + 1] += first[c]
+    this.list = new Uint32Array(first[CELLS * CELLS])
+    const next = first.slice()
+    each((c, k) => {
+      this.list[next[c]++] = k
+    })
+  }
+
+  at(px: number, pz: number): number | null {
+    const { x, y, z, index, first, list } = this
+    const c = Math.floor((pz - this.z0) / CELL) * CELLS + Math.floor((px - this.x0) / CELL)
+    for (let n = first[c]; n < first[c + 1]; n++) {
+      const k = list[n]
+      const a = index[k]
+      const b = index[k + 1]
+      const d = index[k + 2]
+      const ux = x[b] - x[a]
+      const uz = z[b] - z[a]
+      const vx = x[d] - x[a]
+      const vz = z[d] - z[a]
+      const area = ux * vz - uz * vx
+      if (area > -1e-5 && area < 1e-5) continue
+      const qx = px - x[a]
+      const qz = pz - z[a]
+      const s = (qx * vz - qz * vx) / area
+      if (s < -1e-4) continue
+      const t = (ux * qz - uz * qx) / area
+      if (t < -1e-4 || s + t > 1.0001) continue
+      return y[a] + (y[b] - y[a]) * s + (y[d] - y[a]) * t
+    }
+    return null
+  }
+}
+
+function read(buffer: ArrayBuffer, x0: number, z0: number, height: Heightfield): Tile {
+  const view = new DataView(buffer)
+  const n = view.getUint16(4, true)
+  const rims = view.getUint16(6, true)
+  const faces = view.getUint32(8, true)
+  const loops = view.getUint16(12, true)
+  const bytes = new Uint8Array(buffer, 16)
+  let at = 0
+  const take = (count: number) => {
+    const part = bytes.subarray(at, at + count)
+    at += count
+    return part
+  }
+  /** Differences from one value to the next, small ones near zero, low bytes first. */
+  const steps = (count: number) => {
+    const lo = take(count)
+    const hi = take(count)
+    return (k: number) => {
+      const v = lo[k] | (hi[k] << 8)
+      return (v >>> 1) ^ -(v & 1)
+    }
+  }
+  const lens = take(loops * 2)
+  const rings = new Uint16Array(loops)
+  for (let k = 0; k < loops; k++) rings[k] = lens[k * 2] | (lens[k * 2 + 1] << 8)
+  const x = new Float32Array(n)
+  const z = new Float32Array(n)
+  for (const [axis, from] of [[x, x0], [z, z0]] as const) {
+    const step = steps(n)
+    let sum = 0
+    for (let k = 0; k < n; k++) {
+      sum += step(k)
+      axis[k] = from + sum / 50
+    }
+  }
+  const edge = take(n)
+  const curb = take(n)
+  const tone = take(n)
+  const flags = take(rims)
+  const y = new Float32Array(n)
+  const sunk = new Float32Array(n)
+  const look = new Uint8Array(n * 4)
+  for (let k = 0; k < n; k++) {
+    sunk[k] = (curb[k] / 15) * CURB - CROWN * Math.min(CROWN_REACH, edge[k] / 20)
+    y[k] = height.sample(x[k], z[k]) - sunk[k]
+    look[k * 4] = tone[k]
+    look[k * 4 + 1] = edge[k]
+    look[k * 4 + 2] = curb[k] * 17
+    look[k * 4 + 3] = 255
+  }
+  const index = new Uint16Array(faces * 3)
+  const [first, second, third] = [steps(faces), steps(faces), steps(faces)]
+  let a = 0
+  for (let k = 0; k < faces; k++) {
+    a += first(k)
+    const b = a + second(k)
+    index[k * 3] = a
+    index[k * 3 + 1] = b
+    index[k * 3 + 2] = b + third(k)
+  }
+  return { x0, z0, x, y, z, sunk, look, index, rings, flags, asphalt: new Floor(x0, z0, x, y, z, index), walks: null }
+}

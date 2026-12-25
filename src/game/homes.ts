@@ -175,6 +175,8 @@ class Frame {
 export class Homes {
   private readonly height: Heightfield
   private readonly nearestRoad: (x: number, z: number, max: number) => RoadSpot | null
+  /** True on asphalt, as surveyed. */
+  private readonly onStreet: (x: number, z: number) => boolean
   /** Built pieces go here, to be warmed up and shown. */
   private readonly finished: { push(piece: Group): unknown }
   private readonly homes: Home[]
@@ -193,10 +195,12 @@ export class Homes {
     rows: HomeRow[],
     height: Heightfield,
     nearestRoad: (x: number, z: number, max: number) => RoadSpot | null,
+    onStreet: (x: number, z: number) => boolean,
     finished: { push(piece: Group): unknown },
   ) {
     this.height = height
     this.nearestRoad = nearestRoad
+    this.onStreet = onStreet
     this.finished = finished
     this.homes = rows.map((row) => this.settle(row))
     for (const home of this.homes) {
@@ -214,16 +218,13 @@ export class Homes {
 
   /** Grass, oaks and paint keep off a cell with this flag. */
   private markGround(): void {
-    const h = this.height
     for (const home of this.homes) {
       for (const wing of home.wings) {
         for (let u = -0.5; u <= 0.5; u += 0.25) {
           for (let v = -0.5; v <= 0.5; v += 0.25) {
             const { x0, z0, x1, z1 } = wing.edge
             const [x, z] = place(home, x0 + (x1 - x0) * (u + 0.5), z0 + (z1 - z0) * (v + 0.5))
-            const i = Math.round(((x - h.originX) / h.sizeX) * (h.cols - 1))
-            const j = Math.round(((z - h.originZ) / h.sizeZ) * (h.rows - 1))
-            if (i >= 0 && j >= 0 && i < h.cols && j < h.rows) h.flags[j * h.cols + i] |= F_BUILDING
+            this.height.mark(x, z, F_BUILDING)
           }
         }
       }
@@ -494,19 +495,15 @@ export class Homes {
     } else if (home.style === Style.Shed) return null
     let len = Math.hypot(bx - ax, bz - az)
     const [dx, dz] = [(bx - ax) / len, (bz - az) / len]
-    // Stop short of any street the corners would poke into, such as one that bends away.
-    for (let d = 1.5; d < len; d += 0.5) {
-      const poke = [-w / 2, 0, w / 2].some((side) => {
-        const [px, pz] = [ax + dx * d - dz * side, az + dz * d + dx * side]
-        const near = this.nearestRoad(px, pz, 12)
-        return near !== null && Math.hypot(near.x - px, near.z - pz) < near.w / 2
-      })
-      if (!poke) continue
-      len = d - 0.4
-      bx = ax + dx * len
-      bz = az + dz * len
+    // The road list only knows about where the street is. Its edge is wherever the asphalt begins.
+    const street = (d: number) => [-w / 2, 0, w / 2].some((side) => this.onStreet(ax + dx * d - dz * side, az + dz * d + dx * side))
+    for (let d = 1.5; d < len + 6; d += 0.25) {
+      if (!street(d)) continue
+      len = d
       break
     }
+    bx = ax + dx * len
+    bz = az + dz * len
     // Nobody drives through the neighbour's kitchen.
     for (let d = 2.5; d < len; d += 2) if (this.touches(ax + ((bx - ax) * d) / len, az + ((bz - az) * d) / len, 1)) return null
     return { ax, az, bx, bz, w, y: home.y + hole.y }

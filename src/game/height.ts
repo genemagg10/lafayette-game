@@ -1,5 +1,3 @@
-import type { TerrainMeta } from './types.ts'
-
 export const F_WATER = 1
 export const F_PARK = 2
 export const F_WOOD = 4
@@ -8,61 +6,78 @@ export const F_PARKING = 16
 export const F_ROAD = 32
 export const F_BUILDING = 64
 
-export class Heightfield {
-  cols: number
-  rows: number
-  originX: number
-  originZ: number
-  sizeX: number
-  sizeZ: number
-  minElev: number
-  maxElev: number
-  waterLevel: number
-  heights: Float32Array
-  flags: Uint8Array
+const HEADER = 40
 
-  constructor(buffer: ArrayBuffer, fallback: TerrainMeta) {
+/**
+ * The bare ground at three metres, from the laser survey: creeks, cut banks, house pads and the
+ * freeway's embankment. Streets are level across and smooth along. scripts/streets/ground.py makes it.
+ */
+export class Heightfield {
+  readonly cols: number
+  readonly rows: number
+  readonly originX: number
+  readonly originZ: number
+  readonly sizeX: number
+  readonly sizeZ: number
+  readonly minElev: number
+  readonly waterLevel: number
+  readonly heights: Float32Array
+  /** What the map says each place is. Thirteen metres to a cell. */
+  private readonly flags: Uint8Array
+  private readonly flagCols: number
+  private readonly flagRows: number
+
+  constructor(buffer: ArrayBuffer) {
     const view = new DataView(buffer)
     const magic = String.fromCharCode(view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3))
-    if (magic !== 'LFHT') throw new Error('Terrain file is not a Lafayette heightfield')
-    this.cols = view.getUint32(4, true)
-    this.rows = view.getUint32(8, true)
+    if (magic !== 'LFH2') throw new Error('Ground file is not a Lafayette heightfield')
+    this.cols = view.getUint16(4, true)
+    this.rows = view.getUint16(6, true)
+    this.flagCols = view.getUint16(8, true)
+    this.flagRows = view.getUint16(10, true)
     this.originX = view.getFloat32(12, true)
     this.originZ = view.getFloat32(16, true)
     this.sizeX = view.getFloat32(20, true)
     this.sizeZ = view.getFloat32(24, true)
-    this.minElev = view.getFloat32(28, true)
-    this.maxElev = view.getFloat32(32, true)
-    this.waterLevel = view.getFloat32(36, true) || fallback.waterLevel
+    const low = view.getFloat32(28, true)
+    const step = view.getFloat32(32, true)
+    this.waterLevel = view.getFloat32(36, true)
     const count = this.cols * this.rows
-    this.heights = new Float32Array(count)
-    // scripts/ease-terrain.py has already taken the survey's spikes out.
-    for (let i = 0; i < count; i++) this.heights[i] = view.getInt16(44 + i * 2, true) / 10
-    this.flags = new Uint8Array(buffer, 44 + count * 2, count)
+    const bytes = new Uint8Array(buffer, HEADER)
+    this.heights = unfold(bytes, this.cols, this.rows, low, step)
+    this.minElev = low
+    this.flags = bytes.subarray(count * 2, count * 2 + this.flagCols * this.flagRows)
   }
 
   sample(x: number, z: number): number {
-    const fx = ((x - this.originX) / this.sizeX) * (this.cols - 1)
-    const fz = ((z - this.originZ) / this.sizeZ) * (this.rows - 1)
-    if (fx < 0 || fz < 0 || fx > this.cols - 1 || fz > this.rows - 1) return this.minElev
-    const i0 = Math.floor(fx)
-    const j0 = Math.floor(fz)
-    const i1 = Math.min(this.cols - 1, i0 + 1)
-    const j1 = Math.min(this.rows - 1, j0 + 1)
-    const tx = fx - i0
-    const tz = fz - j0
-    const h00 = this.heights[j0 * this.cols + i0]
-    const h10 = this.heights[j0 * this.cols + i1]
-    const h01 = this.heights[j1 * this.cols + i0]
-    const h11 = this.heights[j1 * this.cols + i1]
-    return h00 * (1 - tx) * (1 - tz) + h10 * tx * (1 - tz) + h01 * (1 - tx) * tz + h11 * tx * tz
+    const { cols, rows, heights } = this
+    const fx = ((x - this.originX) / this.sizeX) * (cols - 1)
+    const fz = ((z - this.originZ) / this.sizeZ) * (rows - 1)
+    if (!(fx >= 0 && fz >= 0 && fx <= cols - 1 && fz <= rows - 1)) return this.minElev
+    const i = Math.min(cols - 2, Math.floor(fx))
+    const j = Math.min(rows - 2, Math.floor(fz))
+    const tx = fx - i
+    const tz = fz - j
+    const k = j * cols + i
+    const near = heights[k] + (heights[k + 1] - heights[k]) * tx
+    const far = heights[k + cols] + (heights[k + cols + 1] - heights[k + cols]) * tx
+    return near + (far - near) * tz
   }
 
   flag(x: number, z: number): number {
-    const i = Math.round(((x - this.originX) / this.sizeX) * (this.cols - 1))
-    const j = Math.round(((z - this.originZ) / this.sizeZ) * (this.rows - 1))
-    if (i < 0 || j < 0 || i >= this.cols || j >= this.rows) return 0
-    return this.flags[j * this.cols + i]
+    const k = this.flagCell(x, z)
+    return k < 0 ? 0 : this.flags[k]
+  }
+
+  mark(x: number, z: number, flag: number): void {
+    const k = this.flagCell(x, z)
+    if (k >= 0) this.flags[k] |= flag
+  }
+
+  private flagCell(x: number, z: number): number {
+    const i = Math.round(((x - this.originX) / this.sizeX) * (this.flagCols - 1))
+    const j = Math.round(((z - this.originZ) / this.sizeZ) * (this.flagRows - 1))
+    return i < 0 || j < 0 || i >= this.flagCols || j >= this.flagRows ? -1 : j * this.flagCols + i
   }
 
   inBounds(x: number, z: number, margin = 0): boolean {
@@ -73,4 +88,35 @@ export class Heightfield {
       z <= this.originZ + this.sizeZ - margin
     )
   }
+}
+
+/**
+ * Each height is stored as its step from the plane through three neighbours already read, low
+ * bytes first, so adding up along the row and then down the column brings it back. The steps are
+ * four centimetres. The result is eased by less than one, to take the terraces out of level ground.
+ */
+function unfold(bytes: Uint8Array, cols: number, rows: number, low: number, step: number): Float32Array {
+  const count = cols * rows
+  const whole = new Int32Array(count)
+  for (let j = 0, k = 0; j < rows; j++) {
+    let run = 0
+    for (let i = 0; i < cols; i++, k++) {
+      const folded = bytes[k] | (bytes[count + k] << 8)
+      run += (folded >>> 1) ^ -(folded & 1)
+      whole[k] = run + (j ? whole[k - cols] : 0)
+    }
+  }
+  const out = new Float32Array(count)
+  for (let j = 0, k = 0; j < rows; j++) {
+    const rim = j === 0 || j === rows - 1
+    for (let i = 0; i < cols; i++, k++) {
+      let at = whole[k]
+      if (!rim && i > 0 && i < cols - 1) {
+        const round = (whole[k - 1] + whole[k + 1] + whole[k - cols] + whole[k + cols]) / 4 - at
+        at += Math.max(-0.5, Math.min(0.5, round))
+      }
+      out[k] = at * step + low
+    }
+  }
+  return out
 }

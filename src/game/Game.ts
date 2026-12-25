@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { F_BUILDING, F_WATER, Heightfield } from './height.ts'
 import type { HomeRow } from './homes.ts'
 import type { ShopRow } from './shops.ts'
+import { unpack } from './unpack.ts'
 import { World } from './world.ts'
 import { Walker, type FlightInput } from './actor.ts'
 import { Bike, Car, Helicopter, Wagon, type VehicleInput } from './vehicles.ts'
@@ -39,13 +40,14 @@ import { loadHistory } from './history.ts'
 import { Juice, Rewards } from './arcade.ts'
 import { Activities } from './beams.ts'
 import { Deliveries } from './deliveries.ts'
+import { layRoads, type RoadRow } from './roads.ts'
 import { RoadGraph } from './route.ts'
 import { Instances } from './instances.ts'
 import { finish, frameDone, lendScheduler, rest } from './slices.ts'
 import { createTownClock } from './period.ts'
 import { START } from './start.ts'
 import { StreetAtlas } from './streets.ts'
-import type { CamKind, CamMode, Meta, RideKind, Road, WaterFile } from './types.ts'
+import type { CamKind, CamMode, Meta, RideKind, WaterFile } from './types.ts'
 
 type Mount = Bike | Car | Wagon | Helicopter
 
@@ -380,19 +382,16 @@ export class Game {
         console.warn(err)
         return null
       })
-      const [meta, roads, water, tileset, homes, shops, stories, storefronts, terrainBuf, splats, eraLines, history] = await Promise.all([
+      const [meta, rows, water, tileset, homes, shops, stories, storefronts, ground, splats, eraLines, history] = await Promise.all([
         this.getJSON<Meta>(`${base}data/meta.json`),
-        this.getJSON<Road[]>(`${base}data/roads.json`),
+        this.getJSON<RoadRow[]>(`${base}data/roads.json`),
         this.getJSON<WaterFile>(`${base}data/water.json`),
         this.getJSON<TileSet>(`${base}data/tileset.json`),
         this.getJSON<HomeRow[]>(`${base}data/homes.json`),
         this.getJSON<ShopRow[]>(`${base}data/shops.json`),
         loadStories(base),
         loadStorefronts(base),
-        fetch(`${base}data/terrain.bin`).then((res) => {
-          if (!res.ok) throw new Error('terrain missing')
-          return res.arrayBuffer()
-        }),
+        fetch(`${base}assets/land/height.lft`).then(unpack),
         loadSplatManifest(base),
         loadEraCopy(base),
         loadHistory(base),
@@ -401,7 +400,8 @@ export class Game {
       this.hud.building(0.3)
       this.eraLines = eraLines
       this.meta = meta
-      const height = new Heightfield(terrainBuf, meta.terrain)
+      const height = new Heightfield(ground)
+      const roads = layRoads(rows, height)
       this.world = new World(this.scene, meta, height, roads, tileset, homes, shops, textures, base)
       this.world.setQuality(this.quality)
       this.world.setStorefronts(storefronts)

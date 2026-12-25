@@ -76,12 +76,12 @@ export function dressTown(
           const at = (off: number) => ({ x: x - dz * off * side, z: z + dx * off * side })
           const salt = spots.length * 17 + ((x * 10) | 0)
           // Street furniture stands back from the curb. The car sits in the bay beside it.
-          const walk = at(gap ? 8.8 : road.w * 0.5 + 1.8)
+          const walk = at(road.w * 0.5 + 1.5)
           if ((height.flag(walk.x, walk.z) & F_WATER) === 0) {
             spots.push({ ...walk, h: Math.atan2(dx, -dz), side, salt })
             // Leave the corners clear, so nobody parks on a crosswalk.
             if (gap && hash01(salt + 3) > 0.25 && !nearJunction(x, z, road.n, 11)) {
-              const bay = at(4.55)
+              const bay = at(road.w * 0.5 - 1.15)
               // The player's own cars wait at the park.
               if (Math.min(Math.hypot(bay.x - START.car.x, bay.z - START.car.z), Math.hypot(bay.x - START.vintage.x, bay.z - START.vintage.z)) < 7) {
                 d += 11

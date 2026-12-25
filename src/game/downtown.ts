@@ -1,5 +1,4 @@
 import * as THREE from 'three'
-import type { Heightfield } from './height.ts'
 import { Instances } from './instances.ts'
 import { hash01 } from './math.ts'
 
@@ -111,13 +110,6 @@ export interface Bush {
   wide: number
   tall: number
   tint?: number
-}
-
-/** Low planting down the middle of the boulevard: green mounds with lavender and yellow among them. */
-export function medianShrub(spot: { x: number; z: number }, i: number, height: Heightfield): Bush {
-  const n = hash01(i * 7 + 5)
-  const m = hash01(i * 11 + 1)
-  return { ...spot, y: height.sample(spot.x, spot.z) + 0.05, wide: 1 + n * 0.8, tall: 0.55 + m * 0.6, tint: m > 0.88 ? 0xa48ccc : m > 0.8 ? 0xe8c04e : undefined }
 }
 
 /** Every shrub, hedge and vine in a tile, from the light version of a tree's crown. */

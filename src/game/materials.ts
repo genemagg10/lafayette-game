@@ -6,6 +6,7 @@ import {
   DoubleSide,
   LinearSRGBColorSpace,
   MeshStandardNodeMaterial,
+  type Node,
   RepeatWrapping,
   SRGBColorSpace,
   type Texture,
@@ -19,6 +20,7 @@ import {
   float,
   fract,
   frameGroup,
+  fwidth,
   instanceColor,
   materialColor,
   materialRoughness,
@@ -42,9 +44,11 @@ import {
   vertexColor,
 } from 'three/tsl'
 import { hash01 } from './math.ts'
+import { town } from './palette.ts'
 import { ROOM_H, ROOM_W } from './facades.ts'
 import { noiseTexture } from './sky.ts'
 import { canopySway, sunDirShade, swayFromHeight, swayFromTip, windStrength, windTime } from './wind.ts'
+import { sunk } from './sink.ts'
 
 /** A 1×1 stand-in, so a surface is plain until its map lands. White for a colour map, or three plain numbers. */
 function blank(...data: number[]): DataTexture {
@@ -619,6 +623,8 @@ export function waterMaterial(ripples: Texture): MeshStandardNodeMaterial {
   const down = positionWorld.sub(cameraPosition).normalize().y.negate().clamp(0, 1)
   const gust = noiseAt(xz.mul(0.0031).add(windTime.mul(0.0008))).r
   material.colorNode = mix(vec3(0.03, 0.085, 0.1), vec3(0.045, 0.125, 0.11), down.mul(0.6).add(gust.mul(0.4))) as never
+  // The bank gives way with distance, so the water has to give way as much, or it would climb.
+  material.vertexNode = sunk(vec3(0, 1, 0)) as never
   return material
 }
 
@@ -637,26 +643,77 @@ export async function loadWear(base: string): Promise<void> {
   }
 }
 
-/** Asphalt that has been driven on: paler where it is old, tar over the cracks, squared-off patches, stains. */
-export function roadMaterial(): MeshStandardNodeMaterial {
-  const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0, vertexColors: true })
+/**
+ * Asphalt that has been driven on: tar over the cracks where it is old, squared-off patches, stains.
+ * `tone` 1 is an ordinary street, and `old` runs from 0, freshly laid, to 1.
+ */
+function driven(material: MeshStandardNodeMaterial, tone: Node<'float'>, old: Node<'float'>): Node<'vec3'> {
   const xz = vec2(positionWorld.x, positionWorld.z)
   const turned = turn(xz)
-  const old = smoothstep(0.4, 0.6, noiseAt(xz.mul(0.0043)).r)
   const cloud = noiseAt(turned.mul(0.037)).r.sub(0.5)
   const worn = wearMap.sample(turned.div(24)).sub(vec3(0, 0.5, 0.5))
   const smear = wearMap.sample(xz.div(11.3)).b.sub(0.5)
   const seen = smoothstep(90, 25, positionView.length())
-  const tone = mix(float(0.84), float(1.08), old)
+  const shade = tone
     .mul(cloud.mul(0.34).add(1))
     .mul(worn.g.mul(0.62).add(1))
     .mul(worn.b.mul(0.2).add(smear.mul(0.16)).add(1))
   const tar = smoothstep(0.25, 0.7, worn.r).mul(old.mul(0.62).add(0.06)).mul(seen)
   // Two sizes of the same stones, turned against each other, so the repeat never lines up.
   const stones = mix(grain('asphalt', xz.div(2.4)), grain('asphalt', turned.div(5.3)), float(0.35))
-  material.colorNode = mix(materialColor.mul(stones).mul(tone), vec3(0.028, 0.028, 0.03), tar.mul(0.72)) as never
   const pool = smoothstep(0.5, 0.34, noiseAt(xz.mul(0.021)).r).mul(wetness)
   material.roughnessNode = mix(materialRoughness.sub(tar.mul(0.3)), float(0.05), pool) as never
+  return mix(materialColor.mul(stones).mul(shade), vec3(0.028, 0.028, 0.03), tar.mul(0.72)) as Node<'vec3'>
+}
+
+/** Asphalt nobody has photographed, light and dark by chance. */
+export function roadMaterial(): MeshStandardNodeMaterial {
+  const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0, vertexColors: true })
+  const old = smoothstep(0.4, 0.6, noiseAt(vec2(positionWorld.x, positionWorld.z).mul(0.0043)).r)
+  material.colorNode = driven(material, mix(float(0.84), float(1.08), old), old) as never
+  return material
+}
+
+/** Asphalt as light or dark as the aerial survey saw it. Without a curb it frays into the dirt at its edge. */
+export function streetMaterial(): MeshStandardNodeMaterial {
+  const material = new MeshStandardNodeMaterial({ color: town.asphalt, roughness: 0.92, metalness: 0 })
+  const look = attribute<'vec4'>('look', 'vec4')
+  const light = look.x.mul(255 / 128)
+  const xz = vec2(positionWorld.x, positionWorld.z)
+  const street = driven(material, light.pow(1.5), smoothstep(0.86, 1.1, light))
+  const ragged = look.y.mul(12.75).add(noiseAt(xz.mul(0.33)).g.sub(0.5).mul(0.5)).add(noiseAt(xz.mul(1.9)).r.sub(0.5).mul(0.22))
+  const frayed = smoothstep(0.42, 0.1, ragged).mul(smoothstep(0.35, 0.1, look.z))
+  const litter = vec3(0.17, 0.135, 0.09).mul(noiseAt(xz.mul(0.9)).g.mul(0.7).add(0.6))
+  material.colorNode = mix(street, litter, frayed.mul(0.85)) as never
+  return material
+}
+
+/** How much of a pixel a line `width` across covers, for lines `every` metres apart. Thin ones fade out with distance. */
+function joint(at: Node<'float'>, every: number, width: number): Node<'float'> {
+  const near = at.div(every).add(0.5).fract().sub(0.5).abs().mul(every)
+  const pixel = fwidth(at).max(1e-4)
+  return smoothstep(pixel.add(width / 2), float(width / 2), near).mul(float(width * 1.6).div(pixel).min(1)) as Node<'float'>
+}
+
+/**
+ * Poured concrete, one slab at a time. Texture coordinates are metres along the street and out from the
+ * gutter. Below 1 it is the curb and its pan, and from 1 up it is the sidewalk.
+ */
+export function flatworkMaterial(): MeshStandardNodeMaterial {
+  const material = new MeshStandardNodeMaterial({ color: town.sidewalk, roughness: 0.9, metalness: 0 })
+  const [along, out] = [uv().x, uv().y]
+  const xz = vec2(positionWorld.x, positionWorld.z)
+  const flat = step(0.9, out)
+  const slab = mix(along.div(3).floor(), along.div(1.5).floor(), flat)
+  const poured = noiseAt(vec2(slab.mul(0.171), xz.x.mul(0.0011).add(flat.mul(0.37)))).r.sub(0.5).mul(0.42)
+  const stain = wearMap.sample(xz.div(9.1)).b.sub(0.5).mul(0.3).add(noiseAt(xz.mul(0.16)).g.sub(0.5).mul(0.24))
+  // Leaves and tyre dust collect where the pan meets the curb.
+  const silt = smoothstep(-0.34, -0.02, out).mul(step(out, 0.02)).mul(noiseAt(xz.mul(0.31)).g.mul(0.5).add(0.18))
+  const cut = mix(joint(along, 3, 0.012), joint(along, 1.5, 0.014).max(joint(out.sub(1), 1.5, 0.014)), flat)
+  const tone = poured.add(stain).add(1).mul(mix(float(1.12), float(1), flat)).mul(silt.oneMinus()).mul(cut.mul(0.55).oneMinus())
+  material.colorNode = materialColor.mul(grain('concrete', xz.mul(0.42))).mul(tone) as never
+  const pool = smoothstep(0.5, 0.34, noiseAt(xz.mul(0.021)).r).mul(wetness)
+  material.roughnessNode = mix(materialRoughness, float(0.05), pool) as never
   return material
 }
 
