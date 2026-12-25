@@ -1,5 +1,6 @@
 import { UI_FONT } from './pieces.ts'
 import {
+  BackSide,
   CanvasTexture,
   ClampToEdgeWrapping,
   DataTexture,
@@ -776,6 +777,66 @@ export function roadPaintMaterial(sheet: Texture): MeshStandardNodeMaterial {
   material.opacityNode = cover.mul(mix(kept, float(0.9), paver)).clamp(0, 1) as never
   const paint = mix(color(town.laneWhite), color(town.laneYellow), step(0.5, tint))
   material.colorNode = mix(paint.mul(wear.mul(0.24).add(0.84)), color(town.paver).mul(wear.mul(0.5).add(0.72)), paver) as never
+  return material
+}
+
+/**
+ * Barriers, girders and columns: concrete poured on the spot, streaked by rain and grey with soot, and
+ * the steel of the guard rails. `mark` holds how light it is, the height above the road, whether it is
+ * steel, and how much of the sky it sees.
+ */
+export function structureMaterial(): MeshStandardNodeMaterial {
+  // Seen from both sides, but only the far side of a wall may throw a shadow, or it would fall on the near one.
+  const material = new MeshStandardNodeMaterial({ color: town.structure, roughness: 0.92, metalness: 0, side: DoubleSide, shadowSide: BackSide })
+  const mark = attribute<'vec4'>('mark', 'vec4')
+  const steel = step(0.5, mark.z)
+  // Metres along the road, near enough. Turning with the wall itself would tear on every bend.
+  const p = positionWorld
+  const along = p.x.mul(1.13).add(p.z.mul(0.28)) as Node<'float'>
+  const flat = step(0.7, normalWorldGeometry.y.abs())
+  const at = mix(vec2(along, p.y), vec2(p.x, p.z), flat)
+  const streak = noiseAt(vec2(along.mul(0.83), p.y.mul(0.03))).g.sub(0.5).mul(0.09).add(noiseAt(vec2(along.mul(0.19), p.y.mul(0.02))).r.sub(0.5).mul(0.12)).mul(flat.oneMinus())
+  const blotch = noiseAt(at.mul(0.07)).r.sub(0.5).mul(0.2)
+  // Tyres and spray darken the foot of a barrier.
+  const spray = smoothstep(0.42, 0.02, mark.y.mul(2.55)).mul(noiseAt(vec2(along.mul(0.07), 0.3)).r.mul(0.5).add(0.12))
+  const pour = joint(along, 6.1, 0.02).mul(flat.oneMinus()).mul(0.3)
+  const tone = streak.add(blotch).add(1).mul(spray.oneMinus()).mul(pour.oneMinus()).mul(mark.x.mul(255 / 128))
+  const poured = materialColor.mul(grain('concrete', at.mul(0.42))).mul(tone)
+  const plate = color(town.steel).mul(blotch.mul(0.6).add(1))
+  material.colorNode = mix(poured, plate, steel) as never
+  material.roughnessNode = mix(materialRoughness, float(0.5), steel) as never
+  material.metalnessNode = steel.mul(0.55) as never
+  material.aoNode = mark.w as never
+  return material
+}
+
+/** Painted steel and poured floors of the station: the vertex colour, with a little of the concrete's grain on every side. */
+export function masonryMaterial(): MeshStandardNodeMaterial {
+  const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.8, metalness: 0, vertexColors: true })
+  const p = positionWorld
+  const at = mix(vec2(p.x.mul(1.13).add(p.z.mul(0.28)), p.y), vec2(p.x, p.z), step(0.7, normalWorldGeometry.y.abs()))
+  material.colorNode = materialColor.mul(grain('concrete', at.mul(0.42), 0.7)).mul(noiseAt(at.mul(0.09)).r.mul(0.22).add(0.88)) as never
+  return material
+}
+
+/** The bed under a railway: grey stones, concrete ties every 76 cm, and rust along the rails. `uv` is metres across and along. */
+export function ballastMaterial(): MeshStandardNodeMaterial {
+  const material = new MeshStandardNodeMaterial({ color: 0x77716a, roughness: 1, metalness: 0 })
+  const [across, along] = [uv().x, uv().y]
+  const xz = vec2(positionWorld.x, positionWorld.z)
+  const stones = grain('asphalt', xz.div(1.3)).mul(noiseAt(xz.mul(0.13)).r.mul(0.4).add(noiseAt(turn(xz).mul(0.61)).g.mul(0.3)).add(0.65))
+  const every = 0.76
+  const pixel = fwidth(along).max(1e-4)
+  const middle = along.div(every).fract().sub(0.5).abs().mul(every)
+  // Thinner than a pixel, a tie is a share of its colour.
+  const tie = mix(smoothstep(pixel.mul(0.5).add(0.12), float(0.12).sub(pixel.mul(0.5)), middle), float(0.31), smoothstep(0.25, 0.7, pixel)).mul(step(across.abs(), 1.3))
+  const rust = smoothstep(0.42, 0.1, across.abs().sub(0.84).abs()).mul(0.5)
+  const bed = materialColor.mul(stones)
+  const poured = vec3(0.3, 0.285, 0.26).mul(noiseAt(xz.mul(0.7)).g.mul(0.4).add(0.8))
+  material.colorNode = mix(mix(bed, poured, tie), vec3(0.13, 0.082, 0.052), rust) as never
+  // Stones roll away from the edge of the bed.
+  material.opacityNode = step(across.abs(), noiseAt(xz.mul(0.43)).g.mul(0.9).add(noiseAt(xz.mul(2.3)).r.mul(0.35)).add(1.95)) as never
+  material.alphaTest = 0.5
   return material
 }
 

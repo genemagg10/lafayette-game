@@ -1,4 +1,4 @@
-import { BufferAttribute, BufferGeometry, CanvasTexture, Mesh, type Group, type Material } from 'three/webgpu'
+import { BufferAttribute, BufferGeometry, CanvasTexture, Mesh, type Group, type Material, type Object3D } from 'three/webgpu'
 import type { Pavement } from './pavement.ts'
 import type { Work } from './slices.ts'
 
@@ -45,7 +45,7 @@ interface Style {
 }
 
 /** In the order of the file. California paints these: 4 and 6 inch lines, 7 foot dashes with 17 foot gaps, foot-wide crossings. */
-const STYLES: Style[] = [
+export const STYLES: Style[] = [
   { inner: 4, outer: 15, tint: YELLOW },
   { inner: 0, outer: 6, tint: WHITE },
   { inner: 0, outer: 8, tint: WHITE },
@@ -71,7 +71,7 @@ const STEP = 1.8
 
 export const SYMBOLS = ['STOP', 'SLOW', 'SCHOOL', 'XING', 'PED', 'KEEP', 'CLEAR', 'SIGNAL', 'AHEAD', '25', '35', 'LEFT', 'RIGHT', 'AHEAD_ARROW', 'BIKE', 'ACCESS'] as const
 
-class Coat {
+export class Coat {
   readonly position: number[] = []
   readonly side: number[] = []
   readonly run: number[] = []
@@ -140,7 +140,7 @@ class Coat {
     }
   }
 
-  geometry(): BufferGeometry | null {
+  private geometry(): BufferGeometry | null {
     if (!this.index.length) return null
     const count = this.position.length / 3
     const geo = new BufferGeometry()
@@ -152,10 +152,21 @@ class Coat {
     geo.setIndex(new BufferAttribute(count > 65535 ? new Uint32Array(this.index) : new Uint16Array(this.index), 1))
     return geo
   }
+
+  /** Put it all down as one mesh. */
+  dry(group: Object3D, material: Material): void {
+    const geo = this.geometry()
+    if (!geo) return
+    const mesh = new Mesh(geo, material)
+    mesh.receiveShadow = true
+    mesh.userData.unique = true
+    mesh.renderOrder = 1
+    group.add(mesh)
+  }
 }
 
 /** Points along a line at most `STEP` apart. */
-function closer(points: number[]): number[] {
+export function closer(points: number[]): number[] {
   const out = [points[0], points[1]]
   for (let k = 2; k < points.length; k += 2) {
     const [ax, az, bx, bz] = [points[k - 2], points[k - 1], points[k], points[k + 1]]
@@ -202,13 +213,7 @@ export function* layPaint(file: PaintFile, x0: number, z0: number, pavement: Pav
       if (++laid % 60 === 0) yield
     }
   }
-  const geo = coat.geometry()
-  if (!geo) return
-  const mesh = new Mesh(geo, material)
-  mesh.receiveShadow = true
-  mesh.userData.unique = true
-  mesh.renderOrder = 1
-  group.add(mesh)
+  coat.dry(group, material)
 }
 
 /** Every word and arrow on one sheet, eight by two cells. White on clear. */

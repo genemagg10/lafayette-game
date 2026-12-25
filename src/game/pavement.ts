@@ -1,4 +1,5 @@
 import { BufferAttribute, BufferGeometry, Mesh, type Group, type Material } from 'three/webgpu'
+import { Floor } from './floor.ts'
 import type { Heightfield } from './height.ts'
 import type { PaintFile } from './paint.ts'
 import type { Work } from './slices.ts'
@@ -328,76 +329,7 @@ class Strips {
       y[k] = this.position[k * 3 + 1]
       z[k] = this.position[k * 3 + 2]
     }
-    return new Floor(x0, z0, x, y, z, Uint32Array.from(this.index))
-  }
-}
-
-/** Metres to a cell of the grid that finds triangles. */
-const CELL = 8
-const CELLS = SIDE / CELL
-
-/** Says how high a set of triangles lies at a point. */
-class Floor {
-  private readonly first = new Uint32Array(CELLS * CELLS + 1)
-  private readonly list: Uint32Array
-  private readonly x0: number
-  private readonly z0: number
-  private readonly x: Float32Array
-  private readonly y: Float32Array
-  private readonly z: Float32Array
-  private readonly index: Uint16Array | Uint32Array
-
-  constructor(x0: number, z0: number, x: Float32Array, y: Float32Array, z: Float32Array, index: Uint16Array | Uint32Array) {
-    this.x0 = x0
-    this.z0 = z0
-    this.x = x
-    this.y = y
-    this.z = z
-    this.index = index
-    const { first } = this
-    const cell = (v: number) => Math.max(0, Math.min(CELLS - 1, Math.floor(v / CELL)))
-    const each = (visit: (cell: number, k: number) => void) => {
-      for (let k = 0; k < index.length; k += 3) {
-        const [a, b, c] = [index[k], index[k + 1], index[k + 2]]
-        const i0 = cell(Math.min(x[a], x[b], x[c]) - x0)
-        const i1 = cell(Math.max(x[a], x[b], x[c]) - x0)
-        const j0 = cell(Math.min(z[a], z[b], z[c]) - z0)
-        const j1 = cell(Math.max(z[a], z[b], z[c]) - z0)
-        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) visit(j * CELLS + i, k)
-      }
-    }
-    each((c) => first[c + 1]++)
-    for (let c = 0; c < CELLS * CELLS; c++) first[c + 1] += first[c]
-    this.list = new Uint32Array(first[CELLS * CELLS])
-    const next = first.slice()
-    each((c, k) => {
-      this.list[next[c]++] = k
-    })
-  }
-
-  at(px: number, pz: number): number | null {
-    const { x, y, z, index, first, list } = this
-    const c = Math.floor((pz - this.z0) / CELL) * CELLS + Math.floor((px - this.x0) / CELL)
-    for (let n = first[c]; n < first[c + 1]; n++) {
-      const k = list[n]
-      const a = index[k]
-      const b = index[k + 1]
-      const d = index[k + 2]
-      const ux = x[b] - x[a]
-      const uz = z[b] - z[a]
-      const vx = x[d] - x[a]
-      const vz = z[d] - z[a]
-      const area = ux * vz - uz * vx
-      if (area > -1e-5 && area < 1e-5) continue
-      const qx = px - x[a]
-      const qz = pz - z[a]
-      const s = (qx * vz - qz * vx) / area
-      if (s < -1e-4) continue
-      const t = (ux * qz - uz * qx) / area
-      if (t < -1e-4 || s + t > 1.0001) continue
-      return y[a] + (y[b] - y[a]) * s + (y[d] - y[a]) * t
-    }
-    return null
+    return new Floor(x0, z0, SIDE, SIDE, x, y, z, Uint32Array.from(this.index))
   }
 }
 
@@ -462,5 +394,5 @@ function read(buffer: ArrayBuffer, x0: number, z0: number, height: Heightfield):
     index[k * 3 + 2] = b + third(k)
   }
   const paint = JSON.parse(new TextDecoder().decode(bytes.subarray(at))) as PaintFile
-  return { x0, z0, x, y, z, sunk, look, index, rings, flags, asphalt: new Floor(x0, z0, x, y, z, index), walks: null, paint }
+  return { x0, z0, x, y, z, sunk, look, index, rings, flags, asphalt: new Floor(x0, z0, SIDE, SIDE, x, y, z, index), walks: null, paint }
 }

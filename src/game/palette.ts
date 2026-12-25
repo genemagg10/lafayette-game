@@ -10,6 +10,9 @@ export const town = {
   sidewalk: 0xa9a499,
   laneWhite: 0xd2cec4,
   laneYellow: 0xd9b54a,
+  /** Poured concrete of bridges and barriers, and galvanized rails. */
+  structure: 0xb6b0a4,
+  steel: 0x8f9696,
   /** Paved crossings downtown. */
   paver: 0x9c8272,
   crosswalk: 0xd2cec4,
