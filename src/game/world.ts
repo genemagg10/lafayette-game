@@ -14,7 +14,7 @@ import { addClassroomRows, dressDistricts, footprintSize, schoolDress } from './
 import { spanVisible } from './eras.ts'
 import { dressFifties } from './period.ts'
 import { forwardFromHeading, hash01, headingFromForward, wrapAngle } from './math.ts'
-import { addHouseLots } from './houses.ts'
+import { Homes, type HomeRow } from './homes.ts'
 import { parseOsmColor, town } from './palette.ts'
 import { assignPhase, clusterCanopy, coreBoulevard, crownLift, greyIntersection, inDowntown, medianShrub, plantBoulevard, plantBushes, treeTrunk, type BlvdTree, type Bush, crownDetail } from './downtown.ts'
 import { TENANTS, hipRoof, lookFor, skirtRoof, type Look } from './blocks.ts'
@@ -145,6 +145,13 @@ export class World {
   private readonly poles: { x: number; z: number; r: number }[] = []
   private readonly drivePolys: number[][] = []
   private readonly driveGrid = new Map<string, number[]>()
+  /** Tiles whose driveways are in `drivePolys`. */
+  private readonly driven = new Set<string>()
+  private readonly homes: Homes
+  /** Metres around the camera where houses have their doors, trim and planting. */
+  private yardReach = 220
+  /** Share of garden trees that get planted. */
+  private lush = 0.86
   private readonly tmpColor = new THREE.Color()
   private trunkGeo = treeTrunk()
   private canopyGeo = clusterCanopy(1)
@@ -178,7 +185,7 @@ export class World {
   /** The tile under construction. */
   private site: { key: string; work: Work } | null = null
 
-  constructor(scene: THREE.Scene, meta: Meta, height: Heightfield, roads: Road[], tileset: TileSet, textures: Textures, baseUrl: string) {
+  constructor(scene: THREE.Scene, meta: Meta, height: Heightfield, roads: Road[], tileset: TileSet, homes: HomeRow[], textures: Textures, baseUrl: string) {
     this.meta = meta
     this.height = height
     this.roads = roads
@@ -254,6 +261,7 @@ export class World {
     this.trunkMat = trunkMaterial()
     this.canopyMat = townLeafMaterial()
     this.reedMat = foliageMaterial(0x6a8f45, 0.9, 0.85)
+    this.homes = new Homes(homes, height, (x, z, max) => this.nearestRoad(x, z, max), this.finished)
 
   }
 
@@ -277,7 +285,8 @@ export class World {
 
   /** Scenery for the slack in later frames. */
   furnish(water: WaterFile): void {
-    this.chores.push(this.addHillCover())
+    const { spawn } = this.meta
+    this.chores.push(this.homes.raise(spawn.x, spawn.z), this.addHillCover())
     this.later((stage) => {
       dressDistricts(stage, this.height, water, this.roads)
       this.poles.push({ x: 1124, z: 130, r: 1.15 }, { x: 1140, z: 118, r: 1.15 })
@@ -384,6 +393,8 @@ export class World {
   setQuality(quality: Quality): void {
     this.terrainReach = quality === 'high' ? 1 : quality === 'medium' ? 0.7 : 0.45
     this.tileReach = quality === 'low' ? 1 : 2
+    this.yardReach = quality === 'high' ? 220 : quality === 'medium' ? 140 : 90
+    this.lush = quality === 'high' ? 0.86 : quality === 'medium' ? 0.55 : 0.35
   }
 
   /**
@@ -1081,6 +1092,8 @@ export class World {
       if (!this.resident(key)) void this.fetchTile(tx, tz, key)
     })
     this.buildSome(BUILD_MS, x, z)
+    // High above town nobody can make out a letterbox.
+    if (camera.position.y < this.height.sample(camera.position.x, camera.position.z) + 160) this.homes.tend(camera.position.x, camera.position.z, this.yardReach, 1.5)
     const [cx, cz] = tileOf(x, z, this.tileset.originX, this.tileset.originZ, this.tileset.tileMeters)
     for (const [key, group] of this.built) {
       const [ix, iz] = key.split(',').map(Number)
@@ -1357,7 +1370,7 @@ export class World {
         } else if (this.hwyValley(x, z)) {
           hex = season === 'summer' ? (n > 0.78 ? 0xb7a56a : n > 0.4 ? 0x6f8a4e : 0x8a7350) : 0x5f7d45
           cover = 2
-        } else if (elev >= h.waterLevel + 18 || this.unwatered(x, z)) {
+        } else if (this.unwatered(x, z) || (elev >= h.waterLevel + 18 && !this.buildingNear(ii, jj))) {
           hex = season === 'summer' ? (n > 0.7 ? 0xc4b07a : 0x8a9a58) : hillHex
           cover = 1
           if (season === 'spring' && n > 0.9) hex = n > 0.96 ? 0xe7a0b8 : 0xf2d36b
@@ -1603,7 +1616,6 @@ export class World {
       },
     }
     const bart = this.bartAt()
-    const homes: number[][] = []
     for (const raw of data.building ?? []) {
       if (!Array.isArray(raw) || raw.length < 9) continue
       const height = Number(raw[0])
@@ -1662,12 +1674,8 @@ export class World {
         wallPaint = dress.wall
         roofPaint = dress.roof
       }
-      // Neighbourhood footprints become house lots. A 60 m OSM shell is a row of homes, not one wall.
-      const home = !inDowntown(sx, sz) && !later && !dress
-      if (home) {
-        homes.push(poly)
-        continue
-      }
+      // Outside downtown, houses come from homes.json, which knows far more of them than the tile does.
+      if (!inDowntown(sx, sz) && !later && !dress) continue
       this.blockers.add(key, poly, this.roofOf(poly, builtHeight), later ? 1973 : null)
       const shop = kind === 'c' || kind === 's' || (name.length > 2 && height > 4)
       let target = dress ? paper : look ? skins[look.skin] : later ? (rich ? (shop ? bartShops : bartWalls) : bartPaper) : rich ? (shop ? shops : walls) : paper
@@ -1706,29 +1714,7 @@ export class World {
       place.build(site)
       yield
     }
-    if (homes.length) {
-      const placed = addHouseLots(
-        group,
-        homes,
-        (x, z) => this.height.sample(x, z),
-        (x, z) => this.nearestRoad(x, z),
-        {
-          trunkGeo: this.trunkGeo,
-          canopyGeo: this.canopyGeo,
-          trunkMat: this.trunkMat,
-          canopyMat: this.canopyMat,
-        },
-        (x, z) => this.frontage(x, z) ?? this.nearestRoad(x, z),
-      )
-      if (placed) {
-        for (const block of placed.blocks) this.blockers.add(key, block.poly, block.roof, null)
-        for (const tree of placed.trees) {
-          this.noteTree(group, tree.x, tree.z, tree.y, tree.trunkR, tree.canopyR, tree.canopyY, tree.index, placed.trunkFade, placed.canopyFade)
-        }
-        if (placed.canopy) this.canopies.push(placed.canopy)
-        if (placed.driveways.length) this.noteDrives(placed.driveways)
-      }
-    }
+    this.settle(group, key)
     yield
     this.addMesh(group, walls, this.windowMat, true)
     this.addMesh(group, shops, this.storeMat, true)
@@ -1779,6 +1765,57 @@ export class World {
     if (data.parking?.length) this.addParking(group, data.parking)
     this.built.set(key, group)
     this.finished.push(group)
+  }
+
+  /** What a tile owes its houses: solid walls, driveways, cars and garden trees. The houses themselves are in `homes`. */
+  private settle(group: THREE.Group, key: string): void {
+    const { center } = group.userData as { center: { x: number; z: number } }
+    const half = this.tileset.tileMeters / 2
+    const area = [center.x - half, center.z - half, center.x + half, center.z + half] as const
+    for (const { poly, roof } of this.homes.walls(...area)) this.blockers.add(key, poly, roof, null)
+    const { drives, cars, trees } = this.homes.gardens(...area, this.lush)
+    if (!this.driven.has(key)) this.noteDrives(drives)
+    this.driven.add(key)
+    if (cars.length) this.parkedCars.set(key, cars.map((car) => parkedCar(car.x, this.height.sample(car.x, car.z) + 0.1, car.z, car.heading, car.seed)))
+    // In quarters, so the far side of the tile can use the light crowns.
+    for (const east of [false, true]) for (const south of [false, true]) this.plantGardens(group, trees.filter((tree) => tree.x > center.x === east && tree.z > center.z === south))
+  }
+
+  private plantGardens(group: THREE.Group, trees: { x: number; z: number; size: number }[]): void {
+    const count = trees.length
+    if (!count) return
+    const trunkGeo = this.trunkGeo.clone()
+    const canopyGeo = this.canopyGeo.clone()
+    const trunkFade = this.fadeBuffer(trunkGeo, count)
+    const canopyFade = this.fadeBuffer(canopyGeo, count)
+    assignPhase(canopyGeo, count, 41)
+    const trunks = new Instances(trunkGeo, this.trunkMat, count)
+    const canopy = new Instances(canopyGeo, this.canopyMat, count)
+    const dummy = new THREE.Object3D()
+    trees.forEach(({ x, z, size }, i) => {
+      const y = this.height.sample(x, z)
+      const n = hash01(Math.round(x * 3 + z * 7))
+      const trunkSY = 0.8 + size * 0.35
+      dummy.position.set(x, y, z)
+      dummy.rotation.set(0, n * Math.PI * 2, 0)
+      dummy.scale.set(size, trunkSY, size)
+      dummy.updateMatrix()
+      trunks.setMatrixAt(i, dummy.matrix)
+      const canopySY = size * (1.7 + n * 0.9)
+      const wide = size * (2.6 - n * 0.5)
+      const lift = crownLift(trunkSY, canopySY)
+      dummy.position.y = y + lift
+      dummy.scale.set(wide, canopySY, wide)
+      dummy.updateMatrix()
+      canopy.setMatrixAt(i, dummy.matrix)
+      this.noteTree(group, x, z, y, 0.25 * size, wide * 1.1, y + lift, i, trunkFade, canopyFade)
+    })
+    trunks.castShadow = true
+    canopy.castShadow = true
+    canopy.receiveShadow = true
+    canopy.userData.canopy = true
+    this.canopies.push(canopy)
+    group.add(trunks, canopy)
   }
 
   private addMesh(group: THREE.Group, builder: MeshBuilder, material: THREE.Material, shadow: boolean, receive = shadow): void {
@@ -2077,8 +2114,11 @@ export class World {
         this.carveCorridor(pts, outer, sidewalk ? 0.04 : 0.065)
         // Brick underfoot on the streets round the plaza too.
         const bricked = sidewalk && inPaved(pts[pts.length >> 1].x, pts[pts.length >> 1].z)
-        if (sidewalk) this.groundRibbon(bricked ? street.pavers : walk, pts, drawWidth + 3.4, bricked ? WHITE : walkColor, 0.04)
-        this.groundRibbon(casing, pts, drawWidth + 0.85, curb, 0.065)
+        // Strips along each side. One wide ribbon under the road rises through the asphalt wherever the ground dips.
+        for (const side of [-1, 1]) {
+          if (sidewalk) this.offsetRibbon(bricked ? street.pavers : walk, pts, 1.9, bricked ? WHITE : walkColor, 0.04, side * (drawWidth / 2 + 0.75))
+          this.offsetRibbon(casing, pts, 0.6, curb, 0.065, side * (drawWidth / 2 + 0.125))
+        }
         this.groundRibbon(asphalt, pts, drawWidth, asphaltColor, 0.1)
         if (cls !== 'service' && drawWidth >= 3.2) {
           for (const run of this.betweenJunctions(pts, name, 1.4)) this.lanePaint(paint, run, drawWidth, laneCount, oneway, white, yellow)
@@ -3058,6 +3098,7 @@ export class World {
       const x = flat[i]
       const z = flat[i + 1]
       const variant = flat[i + 2]
+      if (this.homes.touches(x, z, 1.6)) continue
       const y = this.height.sample(x, z)
       const openHill =
         variant !== 1 &&
@@ -3373,7 +3414,7 @@ export class World {
         }
       }
     }
-    if (cars.length) this.parkedCars.set(group.name, cars)
+    if (cars.length) this.parkedCars.set(group.name, [...(this.parkedCars.get(group.name) ?? []), ...cars])
   }
 
   private addLotTrees(group: THREE.Group, spots: { x: number; z: number }[]): void {

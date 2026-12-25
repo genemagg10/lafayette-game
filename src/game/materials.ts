@@ -91,7 +91,7 @@ const nearby = smoothstep(float(35), float(130), positionView.length()).mul(-0.9
  * the 1×1 mip: Safari reads the smallest mips of a compressed texture as black, and dividing by
  * that turned every street and wall white. The ceiling keeps any other surprise from doing it.
  */
-function grain(name: SurfaceName, at: unknown, strength = 1) {
+function grain(name: SurfaceName, at: unknown, strength: number | typeof nearby = 1) {
   return mix(vec3(1, 1, 1), broadGrain(name, at), nearby.mul(strength))
 }
 
@@ -514,7 +514,82 @@ export function facadeMaterial(roughness = 0.9, map: SurfaceName = 'plaster', sc
   const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness, metalness: 0, vertexColors: true })
   const at = uv().mul(scale)
   const streak = noiseAt(vec2(uv().x.mul(0.9), uv().y.mul(0.06))).g
-  material.colorNode = grain(map, at).mul(streak.mul(0.2).add(0.9)) as never
+  // Small repeats, such as bricks, shimmer in bands once a course is finer than a pixel.
+  const fine = scale > 1.5 ? smoothstep(16, 55, positionView.length()).oneMinus() : 1
+  material.colorNode = grain(map, at, fine).mul(streak.mul(0.2).add(0.9)) as never
+  return material
+}
+
+/** Metres along a wall, whichever way it faces, and metres up. Houses are stretched boxes with no UV of their own. */
+const wallMetres = () => vec2(positionWorld.x.mul(normalWorldGeometry.z).sub(positionWorld.z.mul(normalWorldGeometry.x)), positionWorld.y)
+
+/** Fine lines are only drawn where a pixel can hold them. */
+const closeUp = (metres: number) => smoothstep(float(metres * 0.45), float(metres), positionView.length()).oneMinus()
+
+/**
+ * Light off the lawn and the drive. The reflection probe holds only sky, so a wall turned away
+ * from the sun would come out sky blue without it.
+ */
+const lawnBounce = () => mix(vec3(1.36, 1.06, 0.72), vec3(1, 1, 1), smoothstep(float(-0.05), float(0.3), normalWorldGeometry.dot(sunDirShade)))
+
+/** House wall, trowelled. The copy's tint is the paint. */
+export function stuccoMaterial(): MeshStandardNodeMaterial {
+  const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0 })
+  const at = wallMetres()
+  const stain = noiseAt(vec2(at.x.mul(0.21), at.y.mul(0.05))).g
+  material.colorNode = grain('plaster', at.mul(0.34), 0.7).mul(stain.mul(0.2).add(0.88)).mul(lawnBounce()) as never
+  return material
+}
+
+/** House wall in lapped boards, 18 cm to a course. */
+export function sidingMaterial(): MeshStandardNodeMaterial {
+  const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.8, metalness: 0 })
+  const at = wallMetres()
+  const lap = fract(at.y.div(0.18))
+  const shadow = smoothstep(0.8, 0.96, lap).mul(0.42).add(lap.mul(0.07)).mul(closeUp(70))
+  const stain = noiseAt(vec2(at.x.mul(0.17), at.y.mul(0.06))).g
+  material.colorNode = lawnBounce().mul(shadow.oneMinus()).mul(stain.mul(0.16).add(0.9)) as never
+  return material
+}
+
+/** Upright boards, 14 cm wide. */
+export function fenceMaterial(): MeshStandardNodeMaterial {
+  const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0 })
+  const board = wallMetres().x.div(0.14)
+  const tone = noiseAt(vec2(board.floor().mul(0.137), 0.4)).r.sub(0.5).mul(0.6)
+  const gap = smoothstep(0.86, 0.97, fract(board)).mul(0.5)
+  material.colorNode = vec3(1, 1, 1).mul(tone.sub(gap).mul(closeUp(55)).add(0.92)) as never
+  return material
+}
+
+/** Composition shingles. A course is a step in height, so it runs level round every hip and valley. */
+export function shingleMaterial(): MeshStandardNodeMaterial {
+  const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0, side: DoubleSide })
+  const rise = positionWorld.y.div(0.055)
+  const course = rise.floor()
+  const flat = vec2(positionWorld.x, positionWorld.z)
+  const n = normalWorldGeometry
+  const along = flat.dot(vec2(n.z, n.x.negate()).div(vec2(n.x, n.z).length().max(0.05)))
+  const tab = along.div(0.3).add(fract(course.mul(0.618)).mul(3)).floor()
+  const mottle = noiseAt(vec2(tab.mul(0.173), course.mul(0.291))).r.sub(0.5).mul(0.55)
+  const edge = smoothstep(0.78, 1, fract(rise)).mul(0.3)
+  const near = closeUp(60)
+  const patchy = noiseAt(flat.mul(0.09)).g.mul(0.3).add(0.84)
+  material.colorNode = vec3(1, 1, 1).mul(mottle.sub(edge).mul(near).add(1)).mul(patchy) as never
+  return material
+}
+
+/** Doors, trim, gutters. */
+export function paintMaterial(): MeshStandardNodeMaterial {
+  return new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.62, metalness: 0 })
+}
+
+/** Driveways, walks and steps. */
+export function concreteMaterial(): MeshStandardNodeMaterial {
+  const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.93, metalness: 0 })
+  // Laid flat on top, and along the wall on the sides of a step.
+  const flat = mix(wallMetres(), vec2(positionWorld.x, positionWorld.z), step(0.5, normalWorldGeometry.y))
+  material.colorNode = vec3(0.5, 0.48, 0.44).mul(grain('concrete', flat.mul(0.3), 0.6)).mul(noiseAt(flat.mul(0.13)).g.mul(0.35).add(0.8)) as never
   return material
 }
 
