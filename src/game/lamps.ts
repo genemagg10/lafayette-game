@@ -10,10 +10,15 @@ export interface Lamp {
   heading: number
   /** A short black post with a glass lantern, as downtown, rather than an arm over the lanes. */
   acorn?: boolean
+  /** On top of a signal pole, which brings its own arm. */
+  mast?: boolean
 }
 
-const HEIGHT = 6.4
-const ARM = 1.9
+/** Height of the lamp on top of a signal pole, and how far it leans out. */
+export const MAST_LAMP = { y: 8.95, reach: 2.7 }
+
+const HEIGHT = 7.4
+const ARM = 2.2
 const RANGE = 430
 const CAPACITY = 220
 
@@ -139,7 +144,7 @@ export class StreetLamps {
     this.at.set(eye.x, eye.z)
     this.lit.length = 0
     const frame = new THREE.Object3D()
-    const count = { arm: 0, post: 0 }
+    const count = { arm: 0, lens: 0, post: 0 }
     for (const lamp of this.lamps) {
       const d = Math.hypot(lamp.x - eye.x, lamp.z - eye.z)
       if (d > RANGE || this.lit.length >= CAPACITY) continue
@@ -151,13 +156,18 @@ export class StreetLamps {
         this.globes.setMatrixAt(count.post, frame.matrix)
         this.cloths.setMatrixAt(count.post++, frame.matrix)
       } else {
-        this.poles.setMatrixAt(count.arm, frame.matrix)
-        this.lenses.setMatrixAt(count.arm++, frame.matrix)
+        if (lamp.mast) {
+          // The same glass, further up and further out.
+          const out = MAST_LAMP.reach - ARM
+          frame.position.set(lamp.x + Math.sin(lamp.heading) * out, lamp.y + MAST_LAMP.y - HEIGHT - 0.22, lamp.z - Math.cos(lamp.heading) * out)
+          frame.updateMatrix()
+        } else this.poles.setMatrixAt(count.arm++, frame.matrix)
+        this.lenses.setMatrixAt(count.lens++, frame.matrix)
       }
       this.lit.push(lamp)
     }
     for (const mesh of this.meshes()) {
-      mesh.count = mesh === this.poles || mesh === this.lenses ? count.arm : count.post
+      mesh.count = mesh === this.poles ? count.arm : mesh === this.lenses ? count.lens : count.post
       mesh.visible = mesh.count > 0
       mesh.instanceMatrix.needsUpdate = true
     }
@@ -173,8 +183,9 @@ export class StreetLamps {
         glow.put(lamp.x, lamp.y + 0.1, lamp.z, lamp.heading, 11, 11, power * 4)
         continue
       }
-      const reach = ARM + 0.6
-      glow.put(lamp.x + Math.sin(lamp.heading) * reach, lamp.y + 0.1, lamp.z - Math.cos(lamp.heading) * reach, lamp.heading, 17, 15, power * 5)
+      const reach = (lamp.mast ? MAST_LAMP.reach : ARM) + 0.6
+      const wide = lamp.mast ? 1.3 : 1
+      glow.put(lamp.x + Math.sin(lamp.heading) * reach, lamp.y + 0.1, lamp.z - Math.cos(lamp.heading) * reach, lamp.heading, 17 * wide, 15 * wide, power * 5)
     }
   }
 }

@@ -14,7 +14,8 @@ from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
-from where import DATA, WORK
+from where import DATA, WORK  # isort: skip
+from town import roads
 
 meta = json.loads((DATA / 'meta.json').read_text())
 GR = meta['terrain']
@@ -44,12 +45,11 @@ def era(x, z):
 B = json.load(open(WORK / 'bld.json'))
 F = {f['k']: f for f in json.load(open(WORK / 'fit2.json'))}
 lines, solid = [], []
-for r in json.loads((DATA / 'roads.json').read_text()):
-    p = r['p']
-    l = LineString([(p[i], p[i + 1]) for i in range(0, len(p), 3)])
+for r in roads():
+    l = LineString(r['p'])
     if r['t'] in STREET and r['n']:
         lines.append(l)
-    if r['t'] in SOLID and not r['b']:
+    if r['t'] in SOLID and not r['over']:
         solid.append(l.buffer(r['w'] / 2 + 0.4, cap_style='flat'))
 streets, asphalt = STRtree(lines), STRtree(solid)
 lakes = [Polygon(np.array(b['p']).reshape(-1, 2)).buffer(0) for b in json.loads((DATA / 'water.json').read_text())['bodies']]

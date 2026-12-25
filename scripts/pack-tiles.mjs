@@ -138,18 +138,21 @@ function tilesTouched(pts) {
   return out
 }
 
+// Only the lines and names are used, to paint a street's name for whoever flies over. The game finds the height.
 for (const road of roads) {
-  const n = road.p.length / 3
-  if (n < 2) continue
+  if (road.p.length < 4) continue
   const pts = []
-  for (let i = 0; i < n; i++) {
-    pts.push({ x: road.p[i * 3], z: road.p[i * 3 + 1], y: road.p[i * 3 + 2] })
+  let [x, z] = [0, 0]
+  for (let i = 0; i < road.p.length; i += 2) {
+    x += road.p[i]
+    z += road.p[i + 1]
+    pts.push({ x: x / 10, y: 0, z: z / 10 })
   }
-  const flags = (road.s ? 1 : 0) | (road.d ? 2 : 0) | (road.b ? 4 : 0) | (road.o ? 8 : 0)
+  const flags = (road.s ? 1 : 0) | (road.d ? 2 : 0) | (road.y ? 4 : 0) | (road.o ? 8 : 0)
   for (const [tx, tz] of tilesTouched(pts)) {
     const parts = clipPolyline(pts, tileBox(tx, tz))
     for (const part of parts) {
-      const flat = [road.t || 'service', road.n || '', r1(road.w), flags, road.l || 0]
+      const flat = [road.t || 'service', road.n || '', r1(road.w), flags, 0]
       for (const p of part) flat.push(r1(p.x), r1(p.y), r1(p.z))
       push(bucket(tx, tz), 'transportation', flat)
     }

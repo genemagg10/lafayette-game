@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
 import { attribute, smoothstep, uv, vec3 } from 'three/tsl'
 
-const CAPACITY = 160
+const CAPACITY = 320
 
 /**
  * Soft patches laid on the ground. `shade` darkens under cars and people. The sun's shadow map is too coarse to darken

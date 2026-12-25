@@ -1,3 +1,4 @@
+import { middle } from '../roads.ts'
 import type { Road } from '../types.ts'
 
 export interface Mark {
@@ -67,11 +68,7 @@ export class Line {
  * and direction, so take whichever row starts nearest to where the last one ended.
  */
 export function follow(roads: Road[], name: string, from: [number, number], to: [number, number]): Line | null {
-  const rows = roads.filter((road) => road.n === name && road.p.length >= 6).map((road) => {
-    const flat: number[] = []
-    for (let i = 0; i < road.p.length; i += 3) flat.push(road.p[i], road.p[i + 1])
-    return flat
-  })
+  const rows = roads.filter((road) => road.n === name && road.p.length >= 6).map(middle)
   const off = (row: number[], [x, z]: [number, number]) => new Line(row).near(x, z)
   const turned = (row: number[]) => {
     const out: number[] = []

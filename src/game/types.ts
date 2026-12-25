@@ -92,10 +92,13 @@ export interface Road {
   s: number
   d: number
   b: number
-  /** OSM lanes tag, or a class default when the tag is absent. */
-  l?: number
-  /** 1 when OSM oneway=yes. */
+  /** 1 when traffic runs one way, along `p`. */
   o?: number
+  /**
+   * Middle of the left and then the right through lane, every 10 m and at the end, in metres to the
+   * right of the way it goes. On a two-way street the same follows for the other way.
+   */
+  lanes?: number[]
   p: number[]
 }
 
@@ -108,6 +111,7 @@ export interface WaterBody {
 
 export interface WaterFile {
   bodies: WaterBody[]
+  /** Where a creek runs in the open: x, z, height of the water and how wide it is, over and over. */
   creeks: { n: string; p: number[] }[]
   parks: { n: string; p: number[] }[]
 }

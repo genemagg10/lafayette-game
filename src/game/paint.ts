@@ -1,0 +1,321 @@
+import { BufferAttribute, BufferGeometry, CanvasTexture, Mesh, type Group, type Material, type Object3D } from 'three/webgpu'
+import type { Pavement } from './pavement.ts'
+import type { Work } from './slices.ts'
+
+/**
+ * The paint on the streets, traced from the laser survey: center lines, bike lanes, crosswalks, stop
+ * bars, the words and arrows, and every stall in the parking lots. It comes with the tile's pavement.
+ */
+
+/** Metres are too coarse here, so everything is in centimetres from the corner of the tile. */
+export interface PaintFile {
+  /** Style, half width of a crossing, start of the dashes, then the first point and the steps to the rest. */
+  lines: number[][]
+  /** Symbol, middle x and z, heading in degrees, width, length. */
+  marks: number[][]
+  /** First stall line from curb to aisle, the step from line to line in millimetres, which lines are there. */
+  stalls: [x: number, z: number, dx: number, dz: number, sx: number, sz: number, lines: string][]
+  /** Footpaths and fire roads. See `layTrails`. */
+  trails?: number[][]
+  /** Cars that stood here: x, z, heading in degrees. */
+  cars: [x: number, z: number, heading: number][]
+}
+
+const WHITE = 0
+const YELLOW = 1
+const PAVER = 2
+
+/** Stripes either side of the middle, both dashed the same way. */
+const PAIR = 0
+/** The stripe on the right is solid, the one on the left is dashed. */
+const TURN = 1
+/** Rails with bars between them. */
+const BARS = 2
+const SYMBOL = 3
+
+interface Style {
+  /** The stripe on either side of the middle, in centimetres from it. */
+  inner: number
+  outer: number
+  tint: number
+  mode?: number
+  /** Dashes: one every `period` decimetres, `dash` decimetres long. */
+  period?: number
+  dash?: number
+}
+
+/** In the order of the file. California paints these: 4 and 6 inch lines, 7 foot dashes with 17 foot gaps, foot-wide crossings. */
+export const STYLES: Style[] = [
+  { inner: 4, outer: 15, tint: YELLOW },
+  { inner: 0, outer: 6, tint: WHITE },
+  { inner: 0, outer: 8, tint: WHITE },
+  { inner: 0, outer: 6, tint: WHITE, period: 73, dash: 21 },
+  { inner: 4, outer: 15, tint: YELLOW, mode: TURN, period: 73, dash: 21 },
+  { inner: 0, outer: 17, tint: WHITE },
+  { inner: 0, outer: 0, tint: WHITE },
+  { inner: 0, outer: 0, tint: WHITE, mode: BARS, period: 14, dash: 6 },
+  { inner: 0, outer: 0, tint: PAVER },
+  { inner: 0, outer: 6, tint: WHITE, period: 146, dash: 37 },
+  { inner: 0, outer: 8, tint: YELLOW },
+]
+const CROSSING = 6
+const LADDER = 7
+/** Width of the lines along a crossing. */
+const RAIL = 30
+const STALL: Style = { inner: 0, outer: 5, tint: WHITE }
+
+/** Paint is laid this far above the asphalt. */
+const COAT = 0.014
+/** Long lines follow the road with a point at least this often. */
+const STEP = 1.8
+
+export const SYMBOLS = ['STOP', 'SLOW', 'SCHOOL', 'XING', 'PED', 'KEEP', 'CLEAR', 'SIGNAL', 'AHEAD', '25', '35', 'LEFT', 'RIGHT', 'AHEAD_ARROW', 'BIKE', 'ACCESS'] as const
+
+export class Coat {
+  readonly position: number[] = []
+  readonly side: number[] = []
+  readonly run: number[] = []
+  readonly shape: number[] = []
+  readonly tint: number[] = []
+  readonly index: number[] = []
+  private readonly floor: (x: number, z: number) => number
+
+  constructor(floor: (x: number, z: number) => number) {
+    this.floor = floor
+  }
+
+  /** A ribbon through `points` (x, z pairs in metres). */
+  ribbon(points: number[], style: Style, along = 0, yellow = false): void {
+    const { inner, outer, mode = PAIR, period = 10, dash = 10 } = style
+    const half = outer / 100
+    const n = points.length / 2
+    let from = this.position.length / 3
+    let s = along
+    for (let k = 0; k < n; k++) {
+      const [x, z] = [points[k * 2], points[k * 2 + 1]]
+      const a = Math.max(0, k - 1)
+      const b = Math.min(n - 1, k + 1)
+      const dx = points[b * 2] - points[a * 2]
+      const dz = points[b * 2 + 1] - points[a * 2 + 1]
+      const len = Math.hypot(dx, dz) || 1
+      // To the right of the way it runs.
+      const [sx, sz] = [-dz / len, dx / len]
+      if (k > 0) s += Math.hypot(x - points[k * 2 - 2], z - points[k * 2 - 1])
+      const wide = half > 0.4
+      const middle = wide ? 0 : this.floor(x, z)
+      for (const way of [-1, 1]) {
+        const [px, pz] = [x + sx * way * half, z + sz * way * half]
+        this.position.push(px, (wide ? this.floor(px, pz) : middle) + COAT, pz)
+        this.side.push(sx, sz)
+        this.run.push(way, s)
+        this.shape.push(inner, outer, period, dash)
+        this.tint.push(yellow ? YELLOW : style.tint, mode, 0, 0)
+      }
+      if (k > 0) this.index.push(from, from + 1, from + 2, from + 1, from + 3, from + 2)
+      if (k > 0) from += 2
+    }
+  }
+
+  /** A word or an arrow, read by a driver going `heading`. */
+  symbol(cell: number, x: number, z: number, heading: number, width: number, length: number): void {
+    const [dx, dz] = [Math.sin(heading), -Math.cos(heading)]
+    const [sx, sz] = [-dz, dx]
+    const rows = Math.max(1, Math.round(length / 1.2))
+    const o = this.position.length / 3
+    for (let r = 0; r <= rows; r++) {
+      const t = r / rows
+      const [cx, cz] = [x + dx * length * (t - 0.5), z + dz * length * (t - 0.5)]
+      for (const way of [-1, 1]) {
+        const [px, pz] = [cx + (sx * way * width) / 2, cz + (sz * way * width) / 2]
+        this.position.push(px, this.floor(px, pz) + COAT, pz)
+        this.side.push(sx, sz)
+        this.run.push(way, t)
+        this.shape.push(0, Math.round(width * 50), 10, 10)
+        this.tint.push(WHITE, SYMBOL, cell, 0)
+      }
+      if (r > 0) {
+        const k = o + r * 2 - 2
+        this.index.push(k, k + 1, k + 2, k + 1, k + 3, k + 2)
+      }
+    }
+  }
+
+  private geometry(): BufferGeometry | null {
+    if (!this.index.length) return null
+    const count = this.position.length / 3
+    const geo = new BufferGeometry()
+    geo.setAttribute('position', new BufferAttribute(new Float32Array(this.position), 3))
+    geo.setAttribute('side', new BufferAttribute(new Float32Array(this.side), 2))
+    geo.setAttribute('run', new BufferAttribute(new Float32Array(this.run), 2))
+    geo.setAttribute('shape', new BufferAttribute(new Uint8Array(this.shape), 4, true))
+    geo.setAttribute('tint', new BufferAttribute(new Uint8Array(this.tint), 4, true))
+    geo.setIndex(new BufferAttribute(count > 65535 ? new Uint32Array(this.index) : new Uint16Array(this.index), 1))
+    return geo
+  }
+
+  /** Put it all down as one mesh. */
+  dry(group: Object3D, material: Material): void {
+    const geo = this.geometry()
+    if (!geo) return
+    const mesh = new Mesh(geo, material)
+    mesh.receiveShadow = true
+    mesh.userData.unique = true
+    mesh.renderOrder = 1
+    group.add(mesh)
+  }
+}
+
+/** Points along a line at most `STEP` apart. */
+export function closer(points: number[]): number[] {
+  const out = [points[0], points[1]]
+  for (let k = 2; k < points.length; k += 2) {
+    const [ax, az, bx, bz] = [points[k - 2], points[k - 1], points[k], points[k + 1]]
+    const n = Math.ceil(Math.hypot(bx - ax, bz - az) / STEP)
+    for (let s = 1; s <= n; s++) out.push(ax + ((bx - ax) * s) / n, az + ((bz - az) * s) / n)
+  }
+  return out
+}
+
+/** Paint one tile. `x0` and `z0` are its corner. */
+export function* layPaint(file: PaintFile, x0: number, z0: number, pavement: Pavement, ground: (x: number, z: number) => number, group: Group, material: Material): Work {
+  const coat = new Coat((x, z) => pavement.asphalt(x, z) ?? ground(x, z))
+  let laid = 0
+  for (const line of file.lines) {
+    const [code, half, phase] = line
+    let [x, z] = [line[3], line[4]]
+    const points = [x0 + x / 100, z0 + z / 100]
+    for (let k = 5; k < line.length; k += 2) {
+      x += line[k]
+      z += line[k + 1]
+      points.push(x0 + x / 100, z0 + z / 100)
+    }
+    const kind = code & 15
+    // School crossings are yellow.
+    const yellow = code >= 16
+    let style = STYLES[kind]
+    if (kind === CROSSING || kind === LADDER) style = { ...style, outer: half, inner: half - RAIL }
+    else if (half) style = { ...style, outer: half }
+    if (kind === LADDER && phase) style = { ...style, period: phase }
+    coat.ribbon(closer(points), style, kind === LADDER ? 0 : phase / 100, yellow)
+    laid += points.length
+    if (laid > 160) {
+      laid = 0
+      yield
+    }
+  }
+  for (const [cell, x, z, heading, width, length] of file.marks) coat.symbol(cell, x0 + x / 100, z0 + z / 100, (heading * Math.PI) / 180, width / 100, length / 100)
+  yield
+  for (const [x, z, dx, dz, sx, sz, lines] of file.stalls) {
+    for (let k = 0; k < lines.length; k++) {
+      if (lines[k] !== '1') continue
+      const [ax, az] = [x0 + x / 100 + (sx * k) / 1000, z0 + z / 100 + (sz * k) / 1000]
+      coat.ribbon(closer([ax, az, ax + dx / 100, az + dz / 100]), STALL)
+      if (++laid % 60 === 0) yield
+    }
+  }
+  coat.dry(group, material)
+}
+
+/** Every word and arrow on one sheet, eight by two cells. White on clear. */
+export const SHEET = { columns: 8, rows: 2 }
+
+export function symbolSheet(font: string): CanvasTexture {
+  const [w, h] = [128, 256]
+  const canvas = document.createElement('canvas')
+  canvas.width = w * SHEET.columns
+  canvas.height = h * SHEET.rows
+  const g = canvas.getContext('2d')!
+  g.fillStyle = '#fff'
+  g.strokeStyle = '#fff'
+  g.textAlign = 'center'
+  g.textBaseline = 'alphabetic'
+  SYMBOLS.forEach((name, i) => {
+    g.save()
+    g.translate((i % SHEET.columns) * w, Math.floor(i / SHEET.columns) * h)
+    g.beginPath()
+    g.rect(2, 2, w - 4, h - 4)
+    g.clip()
+    const shape = SHAPES[name]
+    if (shape) shape(g)
+    else {
+      // Letters as tall as the cell and only as wide as the lane allows, the way crews stretch them.
+      g.font = `800 200px ${font}`
+      const box = g.measureText(name)
+      const tall = box.actualBoundingBoxAscent + box.actualBoundingBoxDescent
+      g.translate(w / 2, 8 + ((h - 16) * box.actualBoundingBoxAscent) / tall)
+      g.scale((w - 10) / box.width, (h - 16) / tall)
+      g.fillText(name, 0, 0)
+    }
+    g.restore()
+  })
+  const sheet = new CanvasTexture(canvas)
+  // Words lie flat and are read from far down the road.
+  sheet.anisotropy = 8
+  return sheet
+}
+
+type Draw = (g: CanvasRenderingContext2D) => void
+
+const poly = (points: number[]): Draw => (g) => {
+  g.beginPath()
+  for (let k = 0; k < points.length; k += 2) g.lineTo(points[k], points[k + 1])
+  g.closePath()
+  g.fill()
+}
+
+/** Arrows and signs in a cell 128 wide and 256 tall, pointing up. */
+const SHAPES: Partial<Record<(typeof SYMBOLS)[number], Draw>> = {
+  LEFT: poly([92, 250, 92, 118, 88, 96, 74, 82, 58, 80, 58, 116, 6, 66, 58, 14, 58, 52, 84, 54, 104, 66, 116, 88, 118, 118, 118, 250]),
+  RIGHT: poly([36, 250, 36, 118, 40, 96, 54, 82, 70, 80, 70, 116, 122, 66, 70, 14, 70, 52, 44, 54, 24, 66, 12, 88, 10, 118, 10, 250]),
+  AHEAD_ARROW: poly([50, 250, 50, 104, 18, 104, 64, 6, 110, 104, 78, 104, 78, 250]),
+  BIKE: (g) => {
+    g.lineWidth = 7
+    for (const x of [30, 98]) {
+      g.beginPath()
+      g.ellipse(x, 200, 23, 40, 0, 0, Math.PI * 2)
+      g.stroke()
+    }
+    g.lineWidth = 8
+    g.beginPath()
+    g.moveTo(30, 200)
+    g.lineTo(52, 130)
+    g.lineTo(84, 130)
+    g.lineTo(98, 200)
+    g.moveTo(52, 130)
+    g.lineTo(62, 200)
+    g.lineTo(84, 130)
+    g.moveTo(62, 200)
+    g.lineTo(30, 200)
+    g.moveTo(80, 110)
+    g.lineTo(96, 104)
+    g.stroke()
+    g.beginPath()
+    g.ellipse(74, 30, 11, 19, 0, 0, Math.PI * 2)
+    g.fill()
+    g.lineWidth = 13
+    g.beginPath()
+    g.moveTo(68, 60)
+    g.lineTo(54, 108)
+    g.lineTo(72, 140)
+    g.moveTo(66, 66)
+    g.lineTo(92, 100)
+    g.stroke()
+  },
+  ACCESS: (g) => {
+    g.lineWidth = 11
+    g.beginPath()
+    g.ellipse(56, 178, 34, 56, 0, -0.9, Math.PI * 1.05)
+    g.stroke()
+    g.beginPath()
+    g.ellipse(50, 36, 11, 18, 0, 0, Math.PI * 2)
+    g.fill()
+    g.beginPath()
+    g.moveTo(52, 64)
+    g.lineTo(56, 138)
+    g.lineTo(92, 138)
+    g.lineTo(108, 206)
+    g.moveTo(53, 94)
+    g.lineTo(86, 94)
+    g.stroke()
+  },
+}

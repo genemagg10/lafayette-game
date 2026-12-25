@@ -1,11 +1,13 @@
 import { UI_FONT } from './pieces.ts'
 import {
+  BackSide,
   CanvasTexture,
   ClampToEdgeWrapping,
   DataTexture,
   DoubleSide,
   LinearSRGBColorSpace,
   MeshStandardNodeMaterial,
+  type Node,
   RepeatWrapping,
   SRGBColorSpace,
   type Texture,
@@ -15,36 +17,46 @@ import {
 import {
   attribute,
   cameraPosition,
+  cameraProjectionMatrix,
   cameraViewMatrix,
+  color,
   float,
   fract,
   frameGroup,
+  fwidth,
   instanceColor,
   materialColor,
   materialRoughness,
   mix,
+  modelViewMatrix,
   normalLocal,
   normalWorldGeometry,
+  positionGeometry,
   positionLocal,
   positionViewDirection,
   positionView,
   positionWorld,
   screenCoordinate,
+  screenSize,
   smoothstep,
   step,
   texture,
   transformNormalToView,
   uniform,
   uv,
+  varying,
   vec2,
   vec3,
   vec4,
   vertexColor,
 } from 'three/tsl'
 import { hash01 } from './math.ts'
+import { town } from './palette.ts'
 import { ROOM_H, ROOM_W } from './facades.ts'
 import { noiseTexture } from './sky.ts'
 import { canopySway, sunDirShade, swayFromHeight, swayFromTip, windStrength, windTime } from './wind.ts'
+import { raised, sunk } from './sink.ts'
+import { SHEET } from './paint.ts'
 
 /** A 1×1 stand-in, so a surface is plain until its map lands. White for a colour map, or three plain numbers. */
 function blank(...data: number[]): DataTexture {
@@ -619,6 +631,8 @@ export function waterMaterial(ripples: Texture): MeshStandardNodeMaterial {
   const down = positionWorld.sub(cameraPosition).normalize().y.negate().clamp(0, 1)
   const gust = noiseAt(xz.mul(0.0031).add(windTime.mul(0.0008))).r
   material.colorNode = mix(vec3(0.03, 0.085, 0.1), vec3(0.045, 0.125, 0.11), down.mul(0.6).add(gust.mul(0.4))) as never
+  // The bank gives way with distance, so the water has to give way as much, or it would climb.
+  material.vertexNode = sunk(vec3(0, 1, 0)) as never
   return material
 }
 
@@ -637,26 +651,193 @@ export async function loadWear(base: string): Promise<void> {
   }
 }
 
-/** Asphalt that has been driven on: paler where it is old, tar over the cracks, squared-off patches, stains. */
-export function roadMaterial(): MeshStandardNodeMaterial {
-  const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0, vertexColors: true })
+/**
+ * Asphalt that has been driven on: tar over the cracks where it is old, squared-off patches, stains.
+ * `tone` 1 is an ordinary street, and `old` runs from 0, freshly laid, to 1.
+ */
+function driven(material: MeshStandardNodeMaterial, tone: Node<'float'>, old: Node<'float'>): Node<'vec3'> {
   const xz = vec2(positionWorld.x, positionWorld.z)
   const turned = turn(xz)
-  const old = smoothstep(0.4, 0.6, noiseAt(xz.mul(0.0043)).r)
   const cloud = noiseAt(turned.mul(0.037)).r.sub(0.5)
   const worn = wearMap.sample(turned.div(24)).sub(vec3(0, 0.5, 0.5))
   const smear = wearMap.sample(xz.div(11.3)).b.sub(0.5)
   const seen = smoothstep(90, 25, positionView.length())
-  const tone = mix(float(0.84), float(1.08), old)
+  const shade = tone
     .mul(cloud.mul(0.34).add(1))
     .mul(worn.g.mul(0.62).add(1))
     .mul(worn.b.mul(0.2).add(smear.mul(0.16)).add(1))
   const tar = smoothstep(0.25, 0.7, worn.r).mul(old.mul(0.62).add(0.06)).mul(seen)
   // Two sizes of the same stones, turned against each other, so the repeat never lines up.
   const stones = mix(grain('asphalt', xz.div(2.4)), grain('asphalt', turned.div(5.3)), float(0.35))
-  material.colorNode = mix(materialColor.mul(stones).mul(tone), vec3(0.028, 0.028, 0.03), tar.mul(0.72)) as never
   const pool = smoothstep(0.5, 0.34, noiseAt(xz.mul(0.021)).r).mul(wetness)
   material.roughnessNode = mix(materialRoughness.sub(tar.mul(0.3)), float(0.05), pool) as never
+  return mix(materialColor.mul(stones).mul(shade), vec3(0.028, 0.028, 0.03), tar.mul(0.72)) as Node<'vec3'>
+}
+
+/** Asphalt nobody has photographed, light and dark by chance. */
+export function roadMaterial(): MeshStandardNodeMaterial {
+  const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0, vertexColors: true })
+  const old = smoothstep(0.4, 0.6, noiseAt(vec2(positionWorld.x, positionWorld.z).mul(0.0043)).r)
+  material.colorNode = driven(material, mix(float(0.84), float(1.08), old), old) as never
+  return material
+}
+
+/** Asphalt as light or dark as the aerial survey saw it. Without a curb it frays into the dirt at its edge. */
+export function streetMaterial(): MeshStandardNodeMaterial {
+  const material = new MeshStandardNodeMaterial({ color: town.asphalt, roughness: 0.92, metalness: 0 })
+  const look = attribute<'vec4'>('look', 'vec4')
+  const light = look.x.mul(255 / 128)
+  const xz = vec2(positionWorld.x, positionWorld.z)
+  const street = driven(material, light.pow(1.5), smoothstep(0.86, 1.1, light))
+  const ragged = look.y.mul(12.75).add(noiseAt(xz.mul(0.33)).g.sub(0.5).mul(0.5)).add(noiseAt(xz.mul(1.9)).r.sub(0.5).mul(0.22))
+  const frayed = smoothstep(0.42, 0.1, ragged).mul(smoothstep(0.35, 0.1, look.z))
+  const litter = vec3(0.17, 0.135, 0.09).mul(noiseAt(xz.mul(0.9)).g.mul(0.7).add(0.6))
+  material.colorNode = mix(street, litter, frayed.mul(0.85)) as never
+  return material
+}
+
+/** How much of a pixel a line `width` across covers, for lines `every` metres apart. Thin ones fade out with distance. */
+function joint(at: Node<'float'>, every: number, width: number): Node<'float'> {
+  const near = at.div(every).add(0.5).fract().sub(0.5).abs().mul(every)
+  const pixel = fwidth(at).max(1e-4)
+  return smoothstep(pixel.add(width / 2), float(width / 2), near).mul(float(width * 1.6).div(pixel).min(1)) as Node<'float'>
+}
+
+/**
+ * Poured concrete, one slab at a time. Texture coordinates are metres along the street and out from the
+ * gutter. Below 1 it is the curb and its pan, and from 1 up it is the sidewalk.
+ */
+export function flatworkMaterial(): MeshStandardNodeMaterial {
+  const material = new MeshStandardNodeMaterial({ color: town.sidewalk, roughness: 0.9, metalness: 0 })
+  const [along, out] = [uv().x, uv().y]
+  const xz = vec2(positionWorld.x, positionWorld.z)
+  const flat = step(0.9, out)
+  const slab = mix(along.div(3).floor(), along.div(1.5).floor(), flat)
+  const poured = noiseAt(vec2(slab.mul(0.171), xz.x.mul(0.0011).add(flat.mul(0.37)))).r.sub(0.5).mul(0.2)
+  const stain = wearMap.sample(xz.div(9.1)).b.sub(0.5).mul(0.3).add(noiseAt(xz.mul(0.16)).g.sub(0.5).mul(0.24))
+  // Leaves and tyre dust collect where the pan meets the curb.
+  const silt = smoothstep(-0.34, -0.02, out).mul(step(out, 0.02)).mul(noiseAt(xz.mul(0.31)).g.mul(0.5).add(0.18))
+  const cut = mix(joint(along, 3, 0.012), joint(along, 1.5, 0.014).max(joint(out.sub(1), 1.5, 0.014)), flat)
+  const tone = poured.add(stain).add(1).mul(mix(float(1.12), float(1), flat)).mul(silt.oneMinus()).mul(cut.mul(0.55).oneMinus())
+  material.colorNode = materialColor.mul(grain('concrete', xz.mul(0.42))).mul(tone) as never
+  const pool = smoothstep(0.5, 0.34, noiseAt(xz.mul(0.021)).r).mul(wetness)
+  material.roughnessNode = mix(materialRoughness, float(0.05), pool) as never
+  return material
+}
+
+/**
+ * Paint on the asphalt. Each ribbon knows its own stripes and dashes and works out how much of a pixel
+ * they fill, so a line ten centimetres wide fades with distance where it would flicker. `sheet` holds
+ * the words and arrows.
+ */
+export function roadPaintMaterial(sheet: Texture): MeshStandardNodeMaterial {
+  const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.6, metalness: 0 })
+  material.transparent = true
+  material.depthWrite = false
+  const side = attribute<'vec2'>('side', 'vec2')
+  const run = attribute<'vec2'>('run', 'vec2')
+  const shape = attribute<'vec4'>('shape', 'vec4').mul(255)
+  const kind = attribute<'vec4'>('tint', 'vec4').mul(255)
+  const beside = vec3(side.x, 0, side.y)
+  // Wide enough on screen for the filter below to have something to fade into.
+  const spot = (at: Node<'vec3'>) => {
+    const clip = cameraProjectionMatrix.mul(modelViewMatrix).mul(vec4(at, 1))
+    return clip.xy.div(clip.w.max(0.3))
+  }
+  const pixels = spot(positionGeometry.add(beside.mul(0.25)) as Node<'vec3'>).sub(spot(positionGeometry as Node<'vec3'>)).mul(screenSize).mul(2).length()
+  const spare = float(0.9).div(pixels.max(0.25))
+  material.positionNode = positionGeometry.add(beside.mul(run.x).mul(spare)) as never
+  material.vertexNode = raised() as never
+  material.normalNode = transformNormalToView(vec3(0, 1, 0)) as never
+  const across = varying(run.x.mul(shape.y.div(100).add(spare)))
+  const along = varying(run.y)
+  const [inner, outer, period, dash] = [shape.x.div(100), shape.y.div(100), shape.z.div(10), shape.w.div(10)].map((v) => varying(v))
+  const [tint, mode, cell] = [kind.x, kind.y, kind.z].map((v) => varying(v))
+  // How much of the pixel's width lies between two edges, and how much of its length is dash.
+  const breadth = fwidth(across).max(0.0005)
+  const span = (from: Node<'float'>, to: Node<'float'>) => across.add(breadth.mul(0.5)).min(to).sub(across.sub(breadth.mul(0.5)).max(from)).div(breadth).clamp(0, 1)
+  const length = fwidth(along).max(0.0005)
+  const laid = (at: Node<'float'>) => at.div(period).floor().mul(dash).add(at.sub(at.div(period).floor().mul(period)).min(dash))
+  const dashes = laid(along.add(length.mul(0.5)) as Node<'float'>).sub(laid(along.sub(length.mul(0.5)) as Node<'float'>)).div(length).clamp(0, 1)
+  const right = span(inner, outer)
+  const left = span(outer.negate() as Node<'float'>, inner.negate() as Node<'float'>)
+  const whole = span(outer.negate() as Node<'float'>, outer)
+  const is = (n: number) => step(n - 0.5, mode).mul(step(mode, n + 0.5))
+  const inCell = vec2(across.div(outer).mul(0.5).add(0.5).clamp(0.02, 0.98), along.clamp(0.01, 0.99))
+  const column = cell.sub(cell.div(SHEET.columns).floor().mul(SHEET.columns)).add(0.5).floor()
+  const row = cell.div(SHEET.columns).add(0.001).floor()
+  const drawn = texture(sheet, vec2(column.add(inCell.x).div(SHEET.columns), row.add(inCell.y.oneMinus()).div(SHEET.rows))).a
+  const cover = left.add(right).mul(dashes).mul(is(0)).add(right.add(left.mul(dashes)).mul(is(1))).add(left.add(right).max(whole.mul(dashes)).mul(is(2))).add(drawn.mul(whole).mul(is(3)))
+  // Tyres wear it away in patches, and the stones show through.
+  const xz = vec2(positionWorld.x, positionWorld.z)
+  const wear = noiseAt(xz.mul(0.71)).r.mul(0.55).add(noiseAt(xz.mul(0.09)).g.mul(0.45))
+  const grit = noiseAt(xz.mul(5.3)).g.sub(0.5).mul(smoothstep(24, 6, positionView.length()))
+  const kept = smoothstep(0.16, 0.5, wear.add(grit.mul(0.7))).mul(0.62).add(0.32)
+  const paver = step(1.5, tint)
+  material.opacityNode = cover.mul(mix(kept, float(0.9), paver)).clamp(0, 1) as never
+  const paint = mix(color(town.laneWhite), color(town.laneYellow), step(0.5, tint))
+  material.colorNode = mix(paint.mul(wear.mul(0.24).add(0.84)), color(town.paver).mul(wear.mul(0.5).add(0.72)), paver) as never
+  return material
+}
+
+/**
+ * Barriers, girders and columns: concrete poured on the spot, streaked by rain and grey with soot, and
+ * the steel of the guard rails. `mark` holds how light it is, the height above the road, whether it is
+ * steel, and how much of the sky it sees.
+ */
+export function structureMaterial(): MeshStandardNodeMaterial {
+  // Seen from both sides, but only the far side of a wall may throw a shadow, or it would fall on the near one.
+  const material = new MeshStandardNodeMaterial({ color: town.structure, roughness: 0.92, metalness: 0, side: DoubleSide, shadowSide: BackSide })
+  const mark = attribute<'vec4'>('mark', 'vec4')
+  const steel = step(0.5, mark.z)
+  // Metres along the road, near enough. Turning with the wall itself would tear on every bend.
+  const p = positionWorld
+  const along = p.x.mul(1.13).add(p.z.mul(0.28)) as Node<'float'>
+  const flat = step(0.7, normalWorldGeometry.y.abs())
+  const at = mix(vec2(along, p.y), vec2(p.x, p.z), flat)
+  const streak = noiseAt(vec2(along.mul(0.83), p.y.mul(0.03))).g.sub(0.5).mul(0.05).add(noiseAt(vec2(along.mul(0.19), p.y.mul(0.02))).r.sub(0.5).mul(0.07)).mul(flat.oneMinus())
+  const blotch = noiseAt(at.mul(0.07)).r.sub(0.5).mul(0.14)
+  // Tyres and spray darken the foot of a barrier.
+  const spray = smoothstep(0.42, 0.02, mark.y.mul(2.55)).mul(noiseAt(vec2(along.mul(0.07), 0.3)).r.mul(0.5).add(0.12))
+  const pour = joint(along, 6.1, 0.02).mul(flat.oneMinus()).mul(0.3)
+  const tone = streak.add(blotch).add(1).mul(spray.oneMinus()).mul(pour.oneMinus()).mul(mark.x.mul(255 / 128))
+  // The scan's own warm stains would turn a bridge brown, so only its light and dark are used.
+  const poured = materialColor.mul(grain('concrete', at.mul(0.42), 0.5).g).mul(tone)
+  const plate = color(town.steel).mul(blotch.mul(0.6).add(1))
+  material.colorNode = mix(poured, plate, steel) as never
+  material.roughnessNode = mix(materialRoughness, float(0.5), steel) as never
+  material.metalnessNode = steel.mul(0.55) as never
+  material.aoNode = mark.w as never
+  return material
+}
+
+/** Painted steel and poured floors of the station: the vertex colour, with a little of the concrete's grain on every side. */
+export function masonryMaterial(): MeshStandardNodeMaterial {
+  const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.8, metalness: 0, vertexColors: true })
+  const p = positionWorld
+  const at = mix(vec2(p.x.mul(1.13).add(p.z.mul(0.28)), p.y), vec2(p.x, p.z), step(0.7, normalWorldGeometry.y.abs()))
+  material.colorNode = materialColor.mul(grain('concrete', at.mul(0.42), 0.7)).mul(noiseAt(at.mul(0.09)).r.mul(0.22).add(0.88)) as never
+  return material
+}
+
+/** The bed under a railway: grey stones, concrete ties every 76 cm, and rust along the rails. `uv` is metres across and along. */
+export function ballastMaterial(): MeshStandardNodeMaterial {
+  const material = new MeshStandardNodeMaterial({ color: 0x77716a, roughness: 1, metalness: 0 })
+  const [across, along] = [uv().x, uv().y]
+  const xz = vec2(positionWorld.x, positionWorld.z)
+  const stones = grain('asphalt', xz.div(1.3)).mul(noiseAt(xz.mul(0.13)).r.mul(0.4).add(noiseAt(turn(xz).mul(0.61)).g.mul(0.3)).add(0.65))
+  const every = 0.76
+  const pixel = fwidth(along).max(1e-4)
+  const middle = along.div(every).fract().sub(0.5).abs().mul(every)
+  // Thinner than a pixel, a tie is a share of its colour.
+  const tie = mix(smoothstep(pixel.mul(0.5).add(0.12), float(0.12).sub(pixel.mul(0.5)), middle), float(0.31), smoothstep(0.25, 0.7, pixel)).mul(step(across.abs(), 1.3))
+  const rust = smoothstep(0.42, 0.1, across.abs().sub(0.84).abs()).mul(0.5)
+  const bed = materialColor.mul(stones)
+  const poured = vec3(0.3, 0.285, 0.26).mul(noiseAt(xz.mul(0.7)).g.mul(0.4).add(0.8))
+  material.colorNode = mix(mix(bed, poured, tie), vec3(0.13, 0.082, 0.052), rust) as never
+  // Stones roll away from the edge of the bed.
+  material.opacityNode = step(across.abs(), noiseAt(xz.mul(0.43)).g.mul(0.9).add(noiseAt(xz.mul(2.3)).r.mul(0.35)).add(1.95)) as never
+  material.alphaTest = 0.5
   return material
 }
 

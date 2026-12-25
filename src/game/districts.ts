@@ -4,7 +4,7 @@ import { MeshBuilder } from './geom.ts'
 import type { Heightfield } from './height.ts'
 import { F_WATER } from './height.ts'
 import { makeSignTexture } from './materials.ts'
-import type { Road, WaterFile } from './types.ts'
+import type { WaterFile } from './types.ts'
 
 /**
  * Facade colours and street-tree species are not in the spec.
@@ -188,7 +188,7 @@ function deckBetween(a: THREE.Vector3, b: THREE.Vector3, width: number, mat: THR
   return mesh
 }
 
-export function dressDistricts(root: THREE.Object3D, height: Heightfield, water: WaterFile, roads: Road[]): void {
+export function dressDistricts(root: THREE.Object3D, height: Heightfield, water: WaterFile): void {
   const group = new THREE.Group()
   group.name = 'districts'
   const wood = lit(WOOD, 0.78)
@@ -338,7 +338,6 @@ export function dressDistricts(root: THREE.Object3D, height: Heightfield, water:
   shelter(group, height, nudgeLand(height, -1087.6, 548.8))
   sign('Boat rental', -1568, 470, height, group)
 
-  schoolPath(group, height, roads)
   beacons(group, height)
   gemProps(group, height)
   root.add(mergeStill(group))
@@ -382,27 +381,6 @@ function nudgeLand(height: Heightfield, x: number, z: number): { x: number; z: n
     }
   }
   return { x, z }
-}
-
-function schoolPath(group: THREE.Group, height: Heightfield, roads: Road[]): void {
-  const mat = lit(0x5b5a57, 0.94)
-  for (const road of roads) {
-    if (!/^school street$/i.test(road.n)) continue
-    for (let i = 0; i < road.p.length - 3; i += 3) {
-      const ax = road.p[i]
-      const az = road.p[i + 1]
-      const bx = road.p[i + 3]
-      const bz = road.p[i + 4]
-      const len = Math.hypot(bx - ax, bz - az)
-      if (len < 2) continue
-      const dx = (bx - ax) / len
-      const dz = (bz - az) / len
-      const off = road.w * 0.5 + 2.8
-      const a = new THREE.Vector3(ax - dz * off, height.sample(ax, az) + 0.08, az + dx * off)
-      const b = new THREE.Vector3(bx - dz * off, height.sample(bx, bz) + 0.08, bz + dx * off)
-      group.add(deckBetween(a, b, 3.05, mat))
-    }
-  }
 }
 
 function beacons(group: THREE.Group, height: Heightfield): void {

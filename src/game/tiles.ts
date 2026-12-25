@@ -21,6 +21,8 @@ export interface TileSet {
   present: number[][]
   /** Tiles that carry downtown-density labels, parapets, and facades. */
   rich: number[][]
+  /** Tiles with streets, which have a file each in assets/streets. */
+  paved: number[][]
 }
 
 export interface VectorTile {

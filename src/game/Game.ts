@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { F_BUILDING, F_WATER, Heightfield } from './height.ts'
 import type { HomeRow } from './homes.ts'
 import type { ShopRow } from './shops.ts'
+import { unpack } from './unpack.ts'
 import { World } from './world.ts'
 import { Walker, type FlightInput } from './actor.ts'
 import { Bike, Car, Helicopter, NO_HANDS, Wagon, type VehicleInput } from './vehicles.ts'
@@ -24,7 +25,7 @@ import { Forest, loadForest } from './forest.ts'
 import { Horizon, loadFarPhoto, loadHorizon } from './horizon.ts'
 import { streamSurfaces } from './cc0.ts'
 import { loadCover, loadGround } from './ground.ts'
-import { buildFreeway } from './freeway.ts'
+import { loadFreeway } from './freeway.ts'
 import { Wildlife } from './wildlife.ts'
 import { addBanners } from './banners.ts'
 import { projectSun, shaftGain, valleyFog } from './wind.ts'
@@ -41,11 +42,12 @@ import { loadHistory } from './history.ts'
 import { Feats, Rewards } from './arcade.ts'
 import { Activities } from './beams.ts'
 import { Deliveries } from './deliveries.ts'
+import type { PostsFile } from './posts.ts'
+import { layRoads, type RoadRow } from './roads.ts'
 import { RoadGraph } from './route.ts'
 import { Colors } from './fun/colors.ts'
 import { Fun } from './fun/fun.ts'
 import type { Who } from './fun/types.ts'
-import { Instances } from './instances.ts'
 import { finish, frameDone, lendScheduler, rest } from './slices.ts'
 import { createTownClock } from './period.ts'
 import { START } from './start.ts'
@@ -55,112 +57,6 @@ import type { CamKind, CamMode, Meta, RideKind, Road, WaterFile } from './types.
 type Mount = Bike | Car | Wagon | Helicopter
 
 let softenedNoted = false
-
-/** Centerline of the Hwy 24 median through Lafayette Station. The two carriageways sit ~23 m off this line. */
-const BART_MEDIAN: [number, number][] = [
-  [-160.1, -518],
-  [-112.3, -532.8],
-  [-64.5, -547.5],
-  [0.6, -567.5],
-  [31.1, -576.9],
-  [78.9, -591.7],
-  [126.7, -606.4],
-  [174.5, -621.1],
-  [223.3, -635],
-  [271.6, -647.9],
-  [321.2, -659.7],
-  [370.4, -670.3],
-  [419.4, -680.5],
-  [468.3, -690.7],
-  [517.3, -700.9],
-  [566.2, -711],
-  [615.2, -721.2],
-  [664.1, -731.3],
-]
-
-function medianLength(pts: [number, number][]): number {
-  let total = 0
-  for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])
-  return total
-}
-
-function medianPoint(pts: [number, number][], dist: number): { x: number; z: number; yaw: number } {
-  let left = dist
-  for (let i = 1; i < pts.length; i++) {
-    const ax = pts[i - 1][0]
-    const az = pts[i - 1][1]
-    const bx = pts[i][0]
-    const bz = pts[i][1]
-    const len = Math.hypot(bx - ax, bz - az) || 0.001
-    if (left <= len || i === pts.length - 1) {
-      const t = Math.max(0, Math.min(1, left / len))
-      const dx = bx - ax
-      const dz = bz - az
-      return { x: ax + dx * t, z: az + dz * t, yaw: Math.atan2(-dz, dx) }
-    }
-    left -= len
-  }
-  const last = pts[pts.length - 1]
-  return { x: last[0], z: last[1], yaw: 0 }
-}
-
-function bartNose(): THREE.BufferGeometry {
-  const y0 = -1.52
-  const y1 = 1.52
-  const z0 = -1.4
-  const z1 = 1.4
-  const geo = new THREE.BufferGeometry()
-  geo.setAttribute(
-    'position',
-    new THREE.Float32BufferAttribute(
-      [
-        0, y0, z0, 0, y0, z1, 0, y1, z1, 0, y1, z0,
-        3.5, y0, z0 * 0.7, 3.5, y0, z1 * 0.7, 3.5, y0 + 0.9, z1 * 0.5, 3.5, y0 + 0.9, z0 * 0.5,
-      ],
-      3,
-    ),
-  )
-  geo.setIndex([
-    0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 3, 2, 6, 3, 6, 7, 0, 3, 7, 0, 7, 4, 1, 5, 6, 1, 6, 2,
-  ])
-  geo.computeVertexNormals()
-  return geo
-}
-
-function dingBubble(): THREE.Sprite {
-  const canvas = document.createElement('canvas')
-  canvas.width = 320
-  canvas.height = 128
-  const g = canvas.getContext('2d')
-  if (g) {
-    g.clearRect(0, 0, 320, 128)
-    g.fillStyle = '#f7f3ea'
-    g.strokeStyle = '#1c2430'
-    g.lineWidth = 8
-    g.beginPath()
-    g.roundRect(12, 8, 296, 84, 28)
-    g.fill()
-    g.stroke()
-    g.beginPath()
-    g.moveTo(54, 90)
-    g.lineTo(78, 118)
-    g.lineTo(108, 90)
-    g.closePath()
-    g.fill()
-    g.stroke()
-    g.fillStyle = '#1c2430'
-    g.font = '700 52px Georgia, serif'
-    g.textAlign = 'center'
-    g.textBaseline = 'middle'
-    g.fillText('ding-dong', 160, 52)
-  }
-  const tex = new THREE.CanvasTexture(canvas)
-  tex.colorSpace = THREE.SRGBColorSpace
-  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }))
-  sprite.scale.set(6.4, 2.55, 1)
-  sprite.renderOrder = 12
-  return sprite
-}
 
 /** What to give up, in order, when frames run slow. */
 const PACE = [
@@ -390,24 +286,26 @@ export class Game {
         console.warn(err)
         return null
       })
+      const freeway = loadFreeway(base).catch((err) => {
+        console.warn(err)
+        return null
+      })
       const woods = loadForest(base, this.quality === 'low').catch((err) => {
         console.warn(err)
         return null
       })
-      const [meta, roads, water, tileset, homes, shops, stories, storefronts, terrainBuf, splats, eraLines, history] = await Promise.all([
+      const [meta, rows, water, tileset, homes, shops, stories, storefronts, ground, splats, posts, eraLines, history] = await Promise.all([
         this.getJSON<Meta>(`${base}data/meta.json`),
-        this.getJSON<Road[]>(`${base}data/roads.json`),
+        this.getJSON<RoadRow[]>(`${base}data/roads.json`),
         this.getJSON<WaterFile>(`${base}data/water.json`),
         this.getJSON<TileSet>(`${base}data/tileset.json`),
         this.getJSON<HomeRow[]>(`${base}data/homes.json`),
         this.getJSON<ShopRow[]>(`${base}data/shops.json`),
         loadStories(base),
         loadStorefronts(base),
-        fetch(`${base}data/terrain.bin`).then((res) => {
-          if (!res.ok) throw new Error('terrain missing')
-          return res.arrayBuffer()
-        }),
+        fetch(`${base}assets/land/height.lft`).then(unpack),
         loadSplatManifest(base),
+        this.getJSON<PostsFile>(`${base}data/posts.json`),
         loadEraCopy(base),
         loadHistory(base),
         lettering(),
@@ -415,8 +313,9 @@ export class Game {
       this.hud.building(0.3)
       this.eraLines = eraLines
       this.meta = meta
-      const height = new Heightfield(terrainBuf, meta.terrain)
-      this.world = new World(this.scene, meta, height, roads, tileset, homes, shops, textures, base)
+      const height = new Heightfield(ground)
+      const roads = layRoads(rows, height)
+      this.world = new World(this.scene, meta, height, roads, tileset, homes, shops, posts, textures, base)
       this.world.setQuality(this.quality)
       this.world.setStorefronts(storefronts)
       this.world.fetchAround(START.x, START.z, NEIGHBOURS)
@@ -425,7 +324,8 @@ export class Game {
       const land = loadGround(this.picture.renderer, base, 'small')
       this.world.cover = await cover
       await finish(this.world.raise(water))
-      this.scene.add(buildFreeway(BART_MEDIAN, (x, z) => height.sample(x, z)))
+      const roadway = await freeway
+      if (roadway) await finish(this.world.openFreeway(roadway))
       const far = await hills
       if (far) new Horizon(this.scene, far)
       const trees = await woods
@@ -521,6 +421,8 @@ export class Game {
       this.streets = new StreetAtlas(roads)
       this.hud.setMap(roads, water, height, this.streets)
       this.hud.setStreetProgress(this.streets.share())
+      const atlas = this.streets
+      void atlas.recall(base).then(() => this.hud.setStreetProgress(atlas.share())).catch((err) => console.warn('older walks unavailable', err))
       this.hud.setQualityLabel(this.quality)
       this.parkOnShore(this.heli)
       this.applyEra(loadEra(), false)
@@ -553,7 +455,6 @@ export class Game {
   private furnish(height: Heightfield, water: WaterFile): void {
     const { world } = this
     world.furnish(water)
-    world.later((stage) => this.buildTrain(stage))
     world.later((stage) => {
       addBanners(stage, height)
     })
@@ -873,6 +774,7 @@ export class Game {
     for (const car of [this.car, this.vintage]) this.traffic.shade.put(car.x, car.y, car.z, car.heading, 2.5, 5.3, this.portals?.inside ? 0 : 0.72)
     if (!this.portals?.inside) this.world.lamps?.shine(this.traffic.glow, this.camera.position)
     if (this.active instanceof Car) beam(this.traffic.glow, pos.x, pos.y, pos.z, pos.heading, this.active.pitch)
+    this.traffic.hour = this.atmo.minutes / 60
     if (this.mode === 'play') this.traffic.update(dt, this.atmo.time, pos.x, pos.z, pos.y, this.ride === 'foot', this.mover())
     else this.traffic.hold()
     if (this.mode === 'title' && !this.picking) {
@@ -934,7 +836,7 @@ export class Game {
     }
     this.picture.syncBloom(gradeGolden.value)
     this.world.orientStreetNames(this.camera)
-    this.tickTrain()
+    this.world.bart?.update(dt, this.camera.position)
     this.picture.render()
     this.input.endFrame()
     document.body.dataset.mode = this.mode
@@ -1286,11 +1188,11 @@ export class Game {
     // Set down on a roof, you step out onto the roof, on whichever side has some.
     const roof = ride === this.heli ? this.world.blockers.roofAt(ride.x, ride.z) : null
     const up = roof != null && Math.abs(ride.y - roof) < 1.5
-    const resolved = up ? this.roofBeside(ride, roof) : this.world.blockers.resolve(x, z, 0.4)
+    const resolved = up ? this.roofBeside(ride, roof) : this.world.blockers.resolve(x, z, 0.4, ride.y)
     this.scene.add(this.walker.group)
     this.walker.group.visible = true
     this.walker.sit(false)
-    this.walker.place(resolved.x, up ? roof : this.world.surface(resolved.x, resolved.z, null), resolved.z, ride.heading)
+    this.walker.place(resolved.x, up ? roof : this.world.surface(resolved.x, resolved.z, ride.y + 0.5), resolved.z, ride.heading)
     // Step off with some of the speed still in the legs.
     this.walker.vx = ride.vx * 0.8
     this.walker.vz = ride.vz * 0.8
@@ -1493,12 +1395,8 @@ export class Game {
     const face = this.pendingFace
     this.pendingFace = null
     const prefer = face ? Math.atan2(face.x - sx, -(face.z - sz)) : this.walker.heading
-    // A train hold frames the consist from the look target. Street heading
-    // would turn down the freeway and stack the cars into one.
-    const sideOn = face != null && new URLSearchParams(location.search).get('egg') === 'train'
-    const heading = sideOn || (face && Math.hypot(sx - 32, sz + 577) < 80) ? prefer : this.world.streetHeading(sx, sz, prefer)
+    const heading = face && Math.hypot(sx - 32, sz + 577) < 80 ? prefer : this.world.streetHeading(sx, sz, prefer)
     if (face && Math.hypot(sx - 32, sz + 577) < 80) this.cam.dist = 28
-    if (sideOn) this.cam.dist = 22
     this.walker.place(sx, y, sz, heading)
     this.walker.heading = heading
     this.cam.cut(heading)
@@ -1696,12 +1594,6 @@ export class Game {
 
   private toldSoft = false
   private mile = -1
-  private train: THREE.Group | null = null
-  private trainCars: THREE.Group[] = []
-  private trainBubble: THREE.Sprite | null = null
-  private bartRails: THREE.Group | null = null
-  private bartPlatform: THREE.Group | null = null
-  private trainUntil = 0
 
   private noteSoftened(): void {
     if (this.toldSoft || softenedNoted) return
@@ -1938,261 +1830,14 @@ export class Game {
     if (pause) document.body.dataset.cast = String(shown)
   }
 
+  /** Five taps on the station: the next train hurries in and says hello. */
   private toyTrain(): void {
-    if (this.eraId !== 'today') return
-    if (!this.train) this.buildTrain()
-    if (!this.train) return
-    this.train.visible = true
-    if (this.trainBubble) this.trainBubble.visible = true
-    this.trainUntil = performance.now() + 3400
+    const { bart } = this.world
+    if (this.eraId !== 'today' || !bart) return
+    bart.summon()
     this.audio.ensure()
     this.audio.toot()
-  }
-
-  private buildTrain(stage: THREE.Object3D = this.scene): void {
-    const shell = new THREE.MeshStandardMaterial({
-      color: 0xe6e6e6,
-      emissive: 0xc8c8c8,
-      emissiveIntensity: 0.55,
-      roughness: 0.42,
-      metalness: 0.02,
-    })
-    const blue = new THREE.MeshStandardMaterial({
-      color: 0x0099d8,
-      emissive: 0x0099d8,
-      emissiveIntensity: 0.42,
-      roughness: 0.4,
-    })
-    const glass = new THREE.MeshStandardMaterial({
-      color: 0x1e3c4e,
-      emissive: 0x163044,
-      emissiveIntensity: 0.4,
-      roughness: 0.22,
-    })
-    const pane = new THREE.MeshStandardMaterial({
-      color: 0xd7e6f2,
-      emissive: 0x9bb8cc,
-      emissiveIntensity: 0.28,
-      roughness: 0.16,
-    })
-    const lamp = new THREE.MeshStandardMaterial({
-      color: 0xfff1c4,
-      emissive: 0xfff6d0,
-      emissiveIntensity: 2.4,
-      roughness: 0.3,
-    })
-    const group = new THREE.Group()
-    group.name = 'bart-egg'
-    group.frustumCulled = false
-    const cars: THREE.Group[] = []
-    for (let i = 0; i < 4; i++) {
-      const car = new THREE.Group()
-      car.rotation.order = 'YXZ'
-      const body = new THREE.Mesh(new THREE.BoxGeometry(13.6, 3.05, 2.8), shell)
-      const band = new THREE.Mesh(new THREE.BoxGeometry(13.65, 0.4, 2.94), blue)
-      band.position.y = -0.72
-      const windows = new THREE.Mesh(new THREE.BoxGeometry(11.2, 0.64, 2.9), glass)
-      windows.position.y = 0.58
-      const shine = new THREE.Mesh(new THREE.BoxGeometry(10.4, 0.22, 2.96), pane)
-      shine.position.y = 0.78
-      // The side stripe vanishes from the drone. A roof stripe keeps the consist readable.
-      const roofStripe = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.08, 0.72), blue)
-      roofStripe.position.y = 1.58
-      car.add(body, band, windows, shine, roofStripe)
-      if (i === 0) {
-        const nose = new THREE.Mesh(bartNose(), shell)
-        nose.position.x = 6.8
-        const noseBand = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.28, 2.15), blue)
-        noseBand.position.set(8.1, -0.95, 0)
-        const light = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 8), lamp)
-        light.position.set(10.7, -0.35, 0)
-        light.frustumCulled = false
-        car.add(nose, noseBand, light)
-      }
-      cars.push(car)
-      group.add(car)
-    }
-    const bubble = dingBubble()
-    bubble.scale.set(11, 4.4, 1)
-    bubble.frustumCulled = false
-    bubble.visible = false
-    stage.add(bubble)
-    group.visible = true
-    stage.add(group)
-    this.train = group
-    this.trainCars = cars
-    this.trainBubble = bubble
-    this.layBartRails(stage)
-    this.layBartPlatform(stage)
-    this.tickTrain()
-  }
-
-  private layBartRails(stage: THREE.Object3D): void {
-    const total = medianLength(BART_MEDIAN)
-    const step = 4
-    const count = Math.floor(total / step) + 1
-    const tieMat = new THREE.MeshStandardMaterial({ color: 0x6b5344, roughness: 0.9 })
-    const railMat = new THREE.MeshStandardMaterial({
-      color: 0x5c6168,
-      emissive: 0x3a3e44,
-      emissiveIntensity: 0.35,
-      roughness: 0.45,
-      metalness: 0.2,
-    })
-    railMat.polygonOffset = true
-    railMat.polygonOffsetFactor = -2
-    railMat.polygonOffsetUnits = -2
-    const ties = new Instances(new THREE.BoxGeometry(2.15, 0.08, 0.32), tieMat, count)
-    const rails = new Instances(new THREE.BoxGeometry(4.15, 0.1, 0.14), railMat, count * 2)
-    const dummy = new THREE.Object3D()
-    for (let i = 0; i < count; i++) {
-      const at = medianPoint(BART_MEDIAN, i * step)
-      const y = this.world.height.sample(at.x, at.z) + 0.08
-      dummy.position.set(at.x, y, at.z)
-      dummy.rotation.set(0, at.yaw, 0)
-      dummy.scale.set(1, 1, 1)
-      dummy.updateMatrix()
-      ties.setMatrixAt(i, dummy.matrix)
-      const ox = Math.sin(at.yaw) * 0.72
-      const oz = Math.cos(at.yaw) * 0.72
-      dummy.position.set(at.x + ox, y + 0.08, at.z + oz)
-      dummy.updateMatrix()
-      rails.setMatrixAt(i * 2, dummy.matrix)
-      dummy.position.set(at.x - ox, y + 0.08, at.z - oz)
-      dummy.updateMatrix()
-      rails.setMatrixAt(i * 2 + 1, dummy.matrix)
-    }
-    ties.frustumCulled = false
-    rails.frustumCulled = false
-    const group = new THREE.Group()
-    group.name = 'bart-rails'
-    group.add(ties, rails)
-    stage.add(group)
-    this.bartRails = group
-  }
-
-  /** Island platform and canopy on the near side of the median, clear of the consist. */
-  private layBartPlatform(stage: THREE.Object3D): void {
-    const deckStart = 80
-    const deckEnd = 320
-    const step = 8
-    const deckCount = Math.floor((deckEnd - deckStart) / step) + 1
-    const roofStart = 128
-    const roofEnd = 272
-    const roofCount = Math.floor((roofEnd - roofStart) / step) + 1
-    const concrete = new THREE.MeshStandardMaterial({
-      color: 0xc8c2b6,
-      emissive: 0x9a9488,
-      emissiveIntensity: 0.4,
-      roughness: 0.92,
-    })
-    const roofMat = new THREE.MeshStandardMaterial({
-      color: 0xd9d4c8,
-      emissive: 0xc4bfb2,
-      emissiveIntensity: 0.55,
-      roughness: 0.68,
-    })
-    const postMat = new THREE.MeshStandardMaterial({ color: 0x4e545c, roughness: 0.6 })
-    const deck = new Instances(new THREE.BoxGeometry(8.05, 0.85, 4.6), concrete, deckCount)
-    const roof = new Instances(new THREE.BoxGeometry(8.05, 0.18, 5.6), roofMat, roofCount)
-    const posts = new Instances(new THREE.BoxGeometry(0.22, 4.2, 0.22), postMat, roofCount * 2)
-    deck.castShadow = false
-    roof.castShadow = false
-    posts.castShadow = false
-    const dummy = new THREE.Object3D()
-    const place = (arc: number) => {
-      const at = medianPoint(BART_MEDIAN, arc)
-      const ground = this.world.height.sample(at.x, at.z)
-      const ox = Math.sin(at.yaw)
-      const oz = Math.cos(at.yaw)
-      const side = 5.2
-      return { at, ground, ox, oz, x: at.x + ox * side, z: at.z + oz * side }
-    }
-    for (let i = 0; i < deckCount; i++) {
-      const spot = place(deckStart + i * step)
-      dummy.rotation.set(0, spot.at.yaw, 0)
-      dummy.scale.set(1, 1, 1)
-      dummy.position.set(spot.x, spot.ground + 0.48, spot.z)
-      dummy.updateMatrix()
-      deck.setMatrixAt(i, dummy.matrix)
-    }
-    for (let i = 0; i < roofCount; i++) {
-      const spot = place(roofStart + i * step)
-      dummy.rotation.set(0, spot.at.yaw, 0)
-      dummy.scale.set(1, 1, 1)
-      dummy.position.set(spot.x, spot.ground + 5.2, spot.z)
-      dummy.updateMatrix()
-      roof.setMatrixAt(i, dummy.matrix)
-      const inset = 1.7
-      dummy.position.set(spot.x + spot.ox * inset, spot.ground + 2.95, spot.z + spot.oz * inset)
-      dummy.updateMatrix()
-      posts.setMatrixAt(i * 2, dummy.matrix)
-      dummy.position.set(spot.x - spot.ox * inset, spot.ground + 2.95, spot.z - spot.oz * inset)
-      dummy.updateMatrix()
-      posts.setMatrixAt(i * 2 + 1, dummy.matrix)
-    }
-    deck.frustumCulled = false
-    roof.frustumCulled = false
-    posts.frustumCulled = false
-    const laneMat = new THREE.MeshStandardMaterial({ color: 0x3f3e3b, roughness: 0.88 })
-    const paintMat = new THREE.MeshBasicMaterial({ color: 0xece7dc })
-    const lanes = new Instances(new THREE.BoxGeometry(10, 0.08, 7.2), laneMat, deckCount * 2)
-    const dashes = new Instances(new THREE.BoxGeometry(0.18, 0.02, 2.2), paintMat, deckCount * 2)
-    for (let i = 0; i < deckCount; i++) {
-      const spot = place(deckStart + i * step)
-      for (const side of [-1, 1]) {
-        dummy.rotation.set(0, spot.at.yaw, 0)
-        dummy.scale.set(1, 1, 1)
-        dummy.position.set(spot.at.x + spot.ox * side * 16, spot.ground + 0.06, spot.at.z + spot.oz * side * 16)
-        dummy.updateMatrix()
-        lanes.setMatrixAt(i * 2 + (side > 0 ? 1 : 0), dummy.matrix)
-        dummy.position.set(spot.at.x + spot.ox * side * 16, spot.ground + 0.12, spot.at.z + spot.oz * side * 16)
-        dummy.updateMatrix()
-        dashes.setMatrixAt(i * 2 + (side > 0 ? 1 : 0), dummy.matrix)
-      }
-    }
-    lanes.frustumCulled = false
-    dashes.frustumCulled = false
-    const group = new THREE.Group()
-    group.name = 'bart-platform'
-    group.add(deck, roof, posts, lanes, dashes)
-    stage.add(group)
-    this.bartPlatform = group
-  }
-
-  private showStation(on: boolean): void {
-    if (this.train) this.train.visible = on
-    if (this.bartRails) this.bartRails.visible = on
-    if (this.bartPlatform) this.bartPlatform.visible = on
-    if (!on && this.trainBubble) this.trainBubble.visible = false
-  }
-
-  private tickTrain(): void {
-    const train = this.train
-    if (!train) return
-    const live = this.eraId === 'today'
-    this.showStation(live)
-    if (!live) return
-    const hold = new URLSearchParams(location.search).get('egg') === 'train'
-    const now = performance.now()
-    const left = this.trainUntil - now
-    const tooting = left > 0
-    const lead = tooting && !hold ? 80 + (1 - left / 3400) * 560 : 200
-    const sway = tooting || hold ? 1 : 0
-    const swayT = hold ? 0.85 : now / 1000
-    for (let i = 0; i < this.trainCars.length; i++) {
-      const car = this.trainCars[i]
-      const at = medianPoint(BART_MEDIAN, lead - i * 16.8)
-      const y = this.world.height.sample(at.x, at.z) + 1.72
-      car.position.set(at.x, y, at.z)
-      car.rotation.set(Math.sin(swayT * 4.1 + i * 0.4) * 0.012 * sway, at.yaw, Math.sin(swayT * 5.2 + i * 0.65) * 0.04 * sway)
-    }
-    const leadCar = this.trainCars[0]
-    if (this.trainBubble && leadCar) {
-      const show = tooting || hold
-      this.trainBubble.visible = show
-      if (show) this.trainBubble.position.set(leadCar.position.x, leadCar.position.y + 5.4, leadCar.position.z)
-    }
+    this.hud.toast('Ding-dong! A train is pulling in at Lafayette Station.')
   }
 
   private fly(t: number): void {

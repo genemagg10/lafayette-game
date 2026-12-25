@@ -2,53 +2,55 @@ import * as THREE from 'three'
 import type { Road } from './types.ts'
 import type { World } from './world.ts'
 import { carLook, Fleet, type CarState } from './cars.ts'
+import { Flow, type Hurdle } from './flow.ts'
 import { GroundPatches } from './shade.ts'
-import { clamp, damp, hash01, headingFromForward, wrapAngle } from './math.ts'
+import { lightAt } from './posts.ts'
+import { clamp, damp, hash01, headingFromForward, lerp, wrapAngle } from './math.ts'
 import { loadPerson, Person, type Look } from './people.ts'
+import { bends, type Bend } from './roads.ts'
 
-interface Pt { x: number; z: number }
-interface Route { pts: Pt[]; cum: number[]; len: number; name: string; width: number; speed: number; walk: boolean }
+/** `one` when traffic runs one way, which is onward. */
+interface Route { pts: Bend[]; cum: number[]; len: number; name: string; width: number; speed: number; walk: boolean; one: boolean }
 interface Stop { route: Route; d: number; x: number; z: number }
 
 const CELL = 90
 /** What a parked or driven car weighs beside the player's. */
 const CAR_MASS = 1.6
 
-function makeRoute(road: Road): Route | null {
-  const pts: Pt[] = []
-  for (let i = 0; i < road.p.length; i += 3) pts.push({ x: road.p[i], z: road.p[i + 1] })
-  return measure(pts, road)
+/** The same line the other way round. */
+function turned(pts: Bend[]): Bend[] {
+  return pts.map(({ x, z, lanes }) => ({ x, z, lanes: lanes && [...lanes.slice(2), ...lanes.slice(0, 2)] })).reverse()
 }
 
-function measure(pts: Pt[], road: Road): Route | null {
+function measure(pts: Bend[], road: Road): Route | null {
   if (pts.length < 2) return null
   const cum = [0]
   for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z))
   const len = cum[cum.length - 1]
   if (len < 12) return null
   const speed = /primary|secondary/.test(road.t) ? 12.5 : /tertiary/.test(road.t) ? 10.5 : 8
-  return { pts, cum, len, name: road.n, width: road.w, speed, walk: road.d === 1 }
+  return { pts, cum, len, name: road.n, width: road.w, speed, walk: road.d === 1, one: road.o === 1 }
 }
 
 /** Join pieces of the same street end to end, so a car does not reach the end of its road at every corner. */
 function chain(roads: Road[]): Route[] {
-  const groups = new Map<string, { road: Road; pts: Pt[] }[]>()
+  const groups = new Map<string, { road: Road; pts: Bend[] }[]>()
   const routes: Route[] = []
   for (const road of roads) {
     if (!road.n) {
-      const solo = makeRoute(road)
+      const solo = measure(bends(road), road)
       if (solo) routes.push(solo)
       continue
     }
-    const pts: Pt[] = []
-    for (let i = 0; i < road.p.length; i += 3) pts.push({ x: road.p[i], z: road.p[i + 1] })
-    const list = groups.get(road.n) ?? []
-    list.push({ road, pts })
-    groups.set(road.n, list)
+    // The halves of a divided street stay apart from each other, and from where it runs both ways.
+    const key = `${road.n}|${road.o ?? 0}`
+    const list = groups.get(key) ?? []
+    list.push({ road, pts: bends(road) })
+    groups.set(key, list)
   }
-  const touch = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.z - b.z) < 1.5
+  const touch = (a: Bend, b: Bend) => Math.hypot(a.x - b.x, a.z - b.z) < 1.5
   // Two carriageways meet at their ends. Only join pieces that carry straight on.
-  const onward = (a: Pt, b: Pt, c: Pt, d: Pt) => {
+  const onward = (a: Bend, b: Bend, c: Bend, d: Bend) => {
     const ux = b.x - a.x
     const uz = b.z - a.z
     const vx = d.x - c.x
@@ -64,7 +66,7 @@ function chain(roads: Road[]): Route[] {
       for (let grew = true; grew; ) {
         grew = false
         for (let i = 0; i < unused.length; i++) {
-          for (const p of [unused[i].pts, unused[i].pts.slice().reverse()]) {
+          for (const p of first.road.o ? [unused[i].pts] : [unused[i].pts, turned(unused[i].pts)]) {
             const n = line.length
             if (touch(line[n - 1], p[0]) && onward(line[n - 2], line[n - 1], p[0], p[1])) line = line.concat(p.slice(1))
             else if (touch(line[0], p[p.length - 1]) && onward(p[p.length - 2], p[p.length - 1], line[0], line[1])) line = p.slice(0, -1).concat(line)
@@ -85,9 +87,9 @@ function chain(roads: Road[]): Route[] {
   return routes
 }
 
-const spot = { x: 0, z: 0, dx: 0, dz: 1 }
+const spot = { x: 0, z: 0, dx: 0, dz: 1, i: 0, t: 0 }
 
-/** Point and unit direction along a route. Returns a shared object. */
+/** Point and unit direction along a route, and how far it is past which of its points. Returns a shared object. */
 function sample(route: Route, d: number): typeof spot {
   const at = clamp(d, 0, route.len)
   let lo = 0
@@ -105,6 +107,8 @@ function sample(route: Route, d: number): typeof spot {
   spot.z = a.z + (b.z - a.z) * t
   spot.dx = (b.x - a.x) / span
   spot.dz = (b.z - a.z) / span
+  spot.i = lo
+  spot.t = t
   return spot
 }
 
@@ -152,9 +156,14 @@ interface Driver extends CarState {
   pace: number
   wait: number
   look: number
+  /** The stop sign ahead, and the last one it stopped for. */
+  sign?: Halt | null
+  halted?: Halt | null
   /** A borrowed car on its way back. */
   homeward?: boolean
 }
+
+type Halt = ReturnType<World['halts']>[number]
 
 /** Something moving that may run into cars. */
 export interface Mover {
@@ -181,6 +190,8 @@ interface Slide {
   vz: number
   turn: number
   rock: number
+  /** How the car leaned before it was hit. */
+  lean: number
   ground: number
   blink: number
 }
@@ -226,16 +237,6 @@ const LOOKS: { model: string; look: Look }[] = [
   { model: 'eli', look: { skin: 0x99684c, hair: 0x4e4843, shirt: 0xa24c38, pants: 0x59606a } },
 ]
 
-/**
- * Lights for the two directions through a junction. Cross traffic gets the other half of the
- * cycle, with both red for a moment in between.
- */
-export function signalGreen(x: number, z: number, time: number, dx: number, dz: number): boolean {
-  const offset = hash01((Math.floor(x / 80) * 13 + Math.floor(z / 80) * 17) | 0)
-  const t = (time / 26 + offset) % 1
-  return Math.abs(dx) >= Math.abs(dz) ? t < 0.46 : t >= 0.5 && t < 0.96
-}
-
 /** Cars and people on the streets around you. Whoever falls behind comes back somewhere ahead. */
 export class Traffic {
   private readonly fleet: Fleet
@@ -249,6 +250,8 @@ export class Traffic {
   private readonly walking: Ring
   private readonly paths: Ring
   private year = 2026
+  /** Time of day, for how busy the freeway is. */
+  hour = 12
   private seed = 1
   private quota = { cars: 22, people: 12 }
   private camera: THREE.Camera
@@ -265,6 +268,7 @@ export class Traffic {
   private readonly strays: Stray[] = []
   /** Spaces whose cars are out on loan. */
   private readonly empty: { x: number; z: number }[] = []
+  private readonly flow: Flow | null
 
   constructor(scene: THREE.Scene, roads: Road[], world: World, lake: { x: number; z: number }, camera: THREE.Camera, base: string) {
     this.world = world
@@ -272,6 +276,8 @@ export class Traffic {
     this.shade = new GroundPatches(scene, 'shade')
     this.glow = new GroundPatches(scene, 'glow')
     this.fleet = new Fleet(scene, base, this.shade, this.glow)
+    this.flow = world.freeway ? new Flow(world.freeway) : null
+    if (this.flow) this.flow.onHorn = (distance) => this.onHorn?.(distance)
     const drive = chain(roads.filter((r) => r.d === 0 && r.b === 0 && r.w >= 6 && /primary|secondary|tertiary|residential|unclassified/.test(r.t)))
     this.driving = new Ring(drive.filter((route) => route.len > 60), 24)
     this.walking = new Ring(drive.filter((route) => /boulevard|plaza|moraga|oak hill|first|lafayette circle|dewing|brown|school|golden gate/i.test(route.name)), 14)
@@ -299,11 +305,13 @@ export class Traffic {
   /** Fewer neighbours on a small device. */
   setQuality(tier: 'low' | 'medium' | 'high'): void {
     this.quota = tier === 'high' ? { cars: 22, people: 12 } : tier === 'medium' ? { cars: 15, people: 8 } : { cars: 9, people: 5 }
-    this.fleet.range = tier === 'high' ? 340 : tier === 'medium' ? 260 : 180
+    this.fleet.setQuality(tier)
+    this.flow?.setQuality(tier)
   }
 
   setYear(year: number): void {
     this.year = year
+    this.flow?.setYear(year)
     this.drivers.forEach((car, i) => Object.assign(car, carLook(i + 1, year)))
     for (const car of this.world.parked()) Object.assign(car, carLook(car.x * 0.37 + car.z, year))
   }
@@ -362,9 +370,9 @@ export class Traffic {
       this.knock(car, -nx * push, -nz * push, clamp((oz * nx - ox * nz) * 0.6, -1, 1) * push * 0.2, Math.min(2.2, push * 0.13))
       return true
     }
-    for (const car of this.standing()) test(car)
-    for (const car of this.drivers) {
-      if (!car.route || !test(car)) continue
+    for (const car of this.standing(x, z, 6)) test(car)
+    for (const car of this.moving(x, z, 6)) {
+      if (!test(car)) continue
       car.v = 0
       car.wait = 1.4
     }
@@ -373,7 +381,7 @@ export class Traffic {
 
   /** Set a car sliding. */
   private knock(car: CarState, vx: number, vz: number, turn: number, up: number): void {
-    const slide = this.slides.get(car) ?? { vx: 0, vy: 0, vz: 0, turn: 0, rock: 0, ground: car.y, blink: 0 }
+    const slide = this.slides.get(car) ?? { vx: 0, vy: 0, vz: 0, turn: 0, rock: 0, lean: car.roll, ground: car.y, blink: 0 }
     slide.vx += vx
     slide.vz += vz
     slide.vy = Math.max(slide.vy, up)
@@ -388,7 +396,7 @@ export class Traffic {
 
   /** A thump on the ground makes every car nearby jump. */
   quake(x: number, z: number, reach: number, power: number): void {
-    for (const car of [...this.standing(), ...this.drivers.filter((driver) => driver.route)]) {
+    for (const car of [...this.standing(x, z, reach), ...this.moving(x, z, reach)]) {
       const d = Math.hypot(car.x - x, car.z - z)
       if (d > reach) continue
       const k = 1 - d / reach
@@ -422,11 +430,11 @@ export class Traffic {
       }
       slide.rock *= Math.exp(-1.7 * dt)
       slide.blink -= dt
-      car.roll = Math.sin(slide.blink * 15) * slide.rock * 0.07
+      car.roll = slide.lean + Math.sin(slide.blink * 15) * slide.rock * 0.07
       if (slide.blink > 0) car.brake = Math.sin(slide.blink * 14) > 0 ? 1 : 0
       else if (v < 0.05 && slide.rock < 0.03 && slide.vy === 0) {
         car.brake = 0
-        car.roll = 0
+        car.roll = slide.lean
         this.slides.delete(car)
       }
     }
@@ -447,8 +455,8 @@ export class Traffic {
       near = d
       best = car
     }
-    for (const car of this.standing()) test(car)
-    for (const car of this.drivers) if (car.route && !car.homeward && car.v < 1.5) test(car)
+    for (const car of this.standing(x, z, 10)) test(car)
+    for (const car of this.moving(x, z, 10)) if (!('homeward' in car && car.homeward) && car.v < 1.5) test(car)
     return best
   }
 
@@ -459,6 +467,10 @@ export class Traffic {
     if (stray >= 0) {
       const [{ home }] = this.strays.splice(stray, 1)
       return { home, driven: false }
+    }
+    if (this.flow?.has(car)) {
+      this.flow.release(car)
+      return { home: null, driven: true }
     }
     const driver = this.drivers.find((it) => it === car)
     if (driver) {
@@ -486,12 +498,13 @@ export class Traffic {
         if (stray.driver.route) continue
       } else if (stray.t < 12 || far < 12) continue
       else {
-        const lane = this.driving.around(car.x, car.z, 0, 34).sort((a, b) => Math.hypot(a.x - car.x, a.z - car.z) - Math.hypot(b.x - car.x, b.z - car.z))[0]
+        // Not the street that runs under the bridge it was left on.
+        const lane = this.driving.around(car.x, car.z, 0, 34).filter((at) => Math.abs(this.world.surface(at.x, at.z, null) - car.y) < 2.5).sort((a, b) => Math.hypot(a.x - car.x, a.z - car.z) - Math.hypot(b.x - car.x, b.z - car.z))[0]
         if (lane) {
           const p = sample(lane.route, lane.d)
-          const along = Math.sin(car.heading) * p.dx - Math.cos(car.heading) * p.dz >= 0 ? 1 : -1
-          const dir = ([along, -along] as (1 | -1)[]).find((d) => this.laneAt(lane.route, lane.d, d, 1).legal) ?? 1
-          const { offset } = this.laneAt(lane.route, lane.d, dir, 1)
+          const along: 1 | -1 = Math.sin(car.heading) * p.dx - Math.cos(car.heading) * p.dz >= 0 ? 1 : -1
+          const dir: 1 | -1 = lane.route.one ? 1 : along
+          const offset = this.laneAt(lane.route, lane.d, dir, 1)
           stray.driver = Object.assign(car, { route: lane.route, d: lane.d, dir, lane: 1, offset, v: 0, pace: 0.95, wait: 1.1, look: 0, homeward: true })
           this.drivers.push(stray.driver)
           this.onHome?.()
@@ -515,9 +528,15 @@ export class Traffic {
   private readonly back: { x: number; z: number }[] = []
   private readonly eye = { x: 0, z: 0 }
 
-  /** Every car nobody is driving. */
-  private *standing(): Iterable<CarState> {
-    for (const car of this.world.parked()) if (!this.empty.length || !this.empty.some((at) => Math.abs(at.x - car.x) < 0.6 && Math.abs(at.z - car.z) < 0.6)) yield car
+  /** Every car with somebody at the wheel, within about `reach` of a spot. */
+  private *moving(x: number, z: number, reach: number): Iterable<CarState & { v: number; wait: number }> {
+    for (const car of this.drivers) if (car.route && Math.abs(car.x - x) < reach && Math.abs(car.z - z) < reach) yield car
+    if (this.flow) yield* this.flow.near(x, z, reach)
+  }
+
+  /** Every car nobody is driving, within about `reach` of a spot. */
+  private *standing(x: number, z: number, reach: number): Iterable<CarState> {
+    for (const car of this.world.parked(x, z, reach)) if (!this.empty.length || !this.empty.some((at) => Math.abs(at.x - car.x) < 0.6 && Math.abs(at.z - car.z) < 0.6)) yield car
     for (const stray of this.strays) if (!stray.driver) yield stray.car
   }
 
@@ -526,10 +545,22 @@ export class Traffic {
     this.eye.z = pz
     this.sendHome(dt, px, pz)
     this.updateCars(dt, time, px, pz, py, onFoot)
+    this.updateFlow(dt, px, pz, py, player)
     this.slideCars(dt)
     this.updatePeople(dt, px, pz, py, player)
     this.updateBirds(dt)
     this.hold()
+  }
+
+  private updateFlow(dt: number, px: number, pz: number, py: number, player: Mover): void {
+    if (!this.flow) return
+    if (!this.world.freewayOpen) {
+      this.flow.clear()
+      return
+    }
+    const hurdles: Hurdle[] = [{ x: px, y: py, z: pz, vx: player.vx, vz: player.vz }]
+    for (const { car, driver } of this.strays) if (!driver) hurdles.push({ x: car.x, y: car.y, z: car.z, vx: 0, vz: 0 })
+    this.flow.update(dt, this.hour, this.eye, hurdles, (car) => this.slides.has(car))
   }
 
   /** Keep the street dressed while nothing is moving, as on the title screen. */
@@ -541,18 +572,19 @@ export class Traffic {
 
   private *everyCar(): Iterable<CarState> {
     for (const car of this.drivers) if (car.route) yield car
-    yield* this.standing()
+    if (this.flow) yield* this.flow
+    const { x, z } = this.camera.position
+    yield* this.standing(x, z, this.fleet.range)
   }
 
-  /** Lane centre to the right of the route line, and which way traffic runs here. 0 is either way. */
-  private laneAt(route: Route, d: number, dir: 1 | -1, lane: number): { offset: number; legal: boolean } {
-    const p = sample(route, d)
-    const dx = p.dx * dir
-    const dz = p.dz * dir
-    const gap = this.world.sibling(p.x, p.z, dx, dz, route.name)
-    // Drive on the right: the other carriageway must be on the left.
-    if (gap) return { offset: lane ? 1.62 : -1.62, legal: gap < 0 }
-    return { offset: Math.min(3.1, Math.max(1.55, route.width * 0.25)), legal: true }
+  /** Middle of a lane, right of the route line in the direction of travel. `lane` 0 is the left one and 1 the right one. */
+  private laneAt(route: Route, d: number, dir: 1 | -1, lane: number): number {
+    const { i, t } = sample(route, d)
+    const [a, b] = [route.pts[i].lanes, route.pts[i + 1].lanes]
+    const k = (dir > 0 ? 0 : 2) + lane
+    if (a && b && k < a.length) return lerp(a[k], b[k], t)
+    if (route.one) return route.width > 6.4 ? (lane - 0.5) * 3.2 : 0
+    return Math.min(3.1, Math.max(1.55, route.width * 0.25))
   }
 
   private place(car: Driver, px: number, pz: number, near: number): boolean {
@@ -564,9 +596,8 @@ export class Traffic {
       if (pick.route.speed < 12 && hash01(this.seed++ * 17) > 0.45) continue
       const dir = hash01(this.seed++ * 13) > 0.5 ? 1 : -1
       const lane = hash01(this.seed++ * 19) > 0.5 ? 1 : 0
-      const way = ([dir, -dir] as (1 | -1)[]).find((d) => this.laneAt(pick.route, pick.d, d, lane).legal)
-      if (!way) continue
-      const { offset } = this.laneAt(pick.route, pick.d, way, lane)
+      const way = pick.route.one ? 1 : dir
+      const offset = this.laneAt(pick.route, pick.d, way, lane)
       const p = sample(pick.route, pick.d)
       const x = p.x - p.dz * way * offset
       const z = p.z + p.dx * way * offset
@@ -588,10 +619,13 @@ export class Traffic {
       const p = sample(stop.route, stop.d)
       for (const dir of [1, -1] as const) {
         const ahead = (stop.x - car.x) * fx + (stop.z - car.z) * fz
-        if (ahead > 4 && (p.dx * fx + p.dz * fz) * dir > -0.2 && this.laneAt(stop.route, stop.d, dir, car.lane).legal) options.push({ stop, dir })
+        if (ahead > 4 && (p.dx * fx + p.dz * fz) * dir > -0.2 && (dir > 0 || !stop.route.one)) options.push({ stop, dir })
       }
     }
     if (!options.length) return false
+    // The same street carries on where it splits in two, or the halves come together again.
+    const on = options.filter(({ stop }) => car.route?.name && stop.route.name === car.route.name)
+    if (on.length) options.splice(0, options.length, ...on)
     const { stop, dir } = options[Math.floor(hash01(this.seed++ * 23) * options.length) % options.length]
     car.route = stop.route
     car.d = stop.d
@@ -617,19 +651,19 @@ export class Traffic {
       }
       const route = car.route
       if ((car.dir > 0 ? route.len - car.d : car.d) < 9 && !this.turnOff(car)) {
-        if (range > 90) {
+        if (range > 90 || route.one) {
           car.route = null
           return
         }
         car.dir = car.dir > 0 ? -1 : 1
       }
+      const fx = Math.sin(car.heading)
+      const fz = -Math.cos(car.heading)
       car.look -= dt
       if (car.look <= 0) {
         car.look = 0.4
-        car.offset = this.laneAt(route, car.d, car.dir, car.lane).offset
+        car.sign = this.signAhead(car, fx, fz)
       }
-      const fx = Math.sin(car.heading)
-      const fz = -Math.cos(car.heading)
       let limit = route.speed * car.pace * (this.year < 1970 ? 0.8 : 1)
       // Slow for the bend ahead.
       const far = sample(route, car.d + car.dir * (10 + car.v))
@@ -651,6 +685,7 @@ export class Traffic {
       // Steer for a point down the lane, so corners come out as curves.
       car.d += car.dir * car.v * dt
       const reach = 5.5 + car.v * 0.45
+      car.offset = this.laneAt(route, car.d + car.dir * reach, car.dir, car.lane)
       const aim = sample(route, car.d + car.dir * reach)
       const tx = aim.x - aim.dz * car.dir * car.offset - car.x
       const tz = aim.z + aim.dx * car.dir * car.offset - car.z
@@ -699,16 +734,47 @@ export class Traffic {
     return clear
   }
 
+  /** Metres to a line this car has to stop at. */
   private redAhead(car: Driver, fx: number, fz: number, time: number): number {
     let clear = 80
     for (const light of this.world.signals()) {
+      if (light.dx * fx + light.dz * fz < 0.7) continue
       const ahead = (light.x - car.x) * fx + (light.z - car.z) * fz
       // Once over the line, clear the junction.
-      if (ahead < 5.5 || ahead > 42) continue
-      if (Math.abs((light.x - car.x) * -fz + (light.z - car.z) * fx) > 7) continue
-      if (!signalGreen(light.x, light.z, time, fx, fz)) clear = Math.min(clear, ahead)
+      if (ahead < 1.2 || ahead > 46 || Math.abs((light.x - car.x) * -fz + (light.z - car.z) * fx) > 7) continue
+      const now = lightAt(light, time)
+      // Too close to pull up for a yellow.
+      if (now === 'go' || (now === 'slow' && ahead < 4 + car.v * 1.2)) continue
+      clear = Math.min(clear, ahead + 5)
+    }
+    // Stop signs stand to the right of the lane, level with the line.
+    if (car.sign && car.sign !== car.halted) {
+      const ahead = (car.sign.x - car.x) * fx + (car.sign.z - car.z) * fz
+      if (ahead < -1 || ahead > 60) car.sign = null
+      else {
+        clear = Math.min(clear, ahead + 5)
+        if (car.v < 0.4 && ahead < 5) {
+          car.halted = car.sign
+          car.wait = 0.7 + hash01(this.seed++ * 7) * 0.9
+        }
+      }
     }
     return clear
+  }
+
+  /** The next stop sign this car will come to. */
+  private signAhead(car: Driver, fx: number, fz: number): Halt | null {
+    let best: Halt | null = null
+    let least = 45
+    for (const sign of this.world.halts()) {
+      if (Math.abs(sign.x - car.x) > 45 || Math.abs(sign.z - car.z) > 45 || sign.dx * fx + sign.dz * fz < 0.8) continue
+      const ahead = (sign.x - car.x) * fx + (sign.z - car.z) * fz
+      const right = (sign.x - car.x) * -fz + (sign.z - car.z) * fx
+      if (ahead < 1.5 || ahead > least || right < 0.5 || right > 6.5) continue
+      least = ahead
+      best = sign
+    }
+    return best
   }
 
   private updatePeople(dt: number, px: number, pz: number, py: number, player: Mover): void {
@@ -806,11 +872,8 @@ export class Traffic {
     const route = walker.route
     if (!route) return 0
     if (route.walk) return 0.6 * walker.side
-    const p = sample(route, walker.d)
-    const gap = this.world.sibling(p.x, p.z, p.dx, p.dz, route.name)
     // On a divided street the sidewalk is on the outside.
-    if (gap) return -Math.sign(gap) * 7.9
-    return walker.side * (route.width * 0.5 + 1)
+    return (route.one ? 1 : walker.side) * (route.width * 0.5 + 1)
   }
 
   private addBirds(scene: THREE.Scene, world: World, lake: { x: number; z: number }): void {

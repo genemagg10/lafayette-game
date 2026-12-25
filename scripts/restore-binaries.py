@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Rebuild binary map files from ASCII parts.
 
-GitHub's file API stores text as UTF-8, which corrupts terrain.bin and lion.spz.
-Those two files are uploaded as ordered base64 parts named
+GitHub's file API stores text as UTF-8, which corrupts lion.spz.
+That file is uploaded as ordered base64 parts named
 `<path>.b64part.NN`. This step runs in GitHub Actions before the Vite build.
 When the parts are absent, the real files already in the tree are left alone.
 """
@@ -11,10 +11,7 @@ import base64
 import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-TARGETS = (
-    "public/data/terrain.bin",
-    "public/splats/lion.spz",
-)
+TARGETS = ("public/splats/lion.spz",)
 
 
 def main() -> None:

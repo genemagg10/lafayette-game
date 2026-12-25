@@ -200,8 +200,10 @@ export class Blockers {
   private cell = 42
   private grid = new Map<string, Block[]>()
   private year = 2026
-  /** Round things to walk around: tree trunks. */
-  posts: ((x: number, z: number, reach: number) => { x: number; z: number; y: number; r: number }[]) | null = null
+  /** Round things to walk around: tree trunks, lamps and signals. */
+  posts: ((x: number, z: number, reach: number) => Iterable<{ x: number; z: number; y: number; r: number }>) | null = null
+  /** Barriers that only hold back whoever is level with them. */
+  rails: ((x: number, z: number, radius: number, feetY: number) => { x: number; z: number } | null) | null = null
 
   setYear(year: number): void {
     this.year = year
@@ -350,6 +352,8 @@ export class Blockers {
       pz = post.z + (d > 0.001 ? dz / d : 0) * (need + 0.02)
       hit = true
     }
+    const held = feetY != null ? this.rails?.(px, pz, radius, feetY) : null
+    if (held) return { ...held, hit: true }
     return { x: px, z: pz, hit }
   }
 

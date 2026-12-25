@@ -3,38 +3,52 @@ import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
 import { uniform } from 'three/tsl'
 import { WaterMesh } from 'three/addons/objects/WaterMesh.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { Blockers, MeshBuilder, appendRibbon, drapePath, pointInPoly, tint } from './geom.ts'
-import { Heightfield, F_PARKING, F_ROAD, F_WATER } from './height.ts'
-import { badgeTexture, facadeMaterial, foliageMaterial, glassMaterial, waterMaterial, pavingMaterial, hillDry, makeSignTexture, pillTexture, poiAccent, roadMaterial, streetNameTexture, townLeafMaterial, type Textures } from './materials.ts'
+import { Blockers, MeshBuilder, drapePath, pointInPoly, tint } from './geom.ts'
+import { Heightfield, F_ROAD, F_WATER } from './height.ts'
+import { badgeTexture, facadeMaterial, foliageMaterial, glassMaterial, waterMaterial, pavingMaterial, hillDry, makeSignTexture, pillTexture, poiAccent, roadMaterial, roadPaintMaterial, flatworkMaterial, streetMaterial, streetNameTexture, structureMaterial, townLeafMaterial, type Textures } from './materials.ts'
 import { dressTown } from './dress.ts'
 import { dressFacade, runsOf, type Front } from './facades.ts'
 import { SignBoard } from './signs.ts'
-import { TerrainChunks } from './terrain.ts'
+import { Terrain } from './terrain.ts'
 import { addClassroomRows, dressDistricts, footprintSize, schoolDress } from './districts.ts'
+import { Bart } from './bart.ts'
 import { spanVisible } from './eras.ts'
+import { Freeway, type FreewayFile } from './freeway.ts'
 import { dressFifties } from './period.ts'
 import { forwardFromHeading, hash01, headingFromForward, wrapAngle } from './math.ts'
 import { Homes, type HomeRow } from './homes.ts'
 import { parseOsmColor, town } from './palette.ts'
-import { coreBoulevard, inDowntown, medianShrub, plantBushes, type Bush } from './downtown.ts'
+import { coreBoulevard, inDowntown, plantBushes, type Bush } from './downtown.ts'
 import type { Forest } from './forest.ts'
-import { Cover, groundMaterial, type GroundCover } from './ground.ts'
+import { Cover, type GroundCover } from './ground.ts'
 import { TENANTS, lookFor, type Look } from './blocks.ts'
 import { Shops, coverOf, raiseShop, type ShopRow } from './shops.ts'
 import { SKINS, makeSkins, type SkinName } from './kit.ts'
 import { landmarkAt, looseLandmarks } from './landmarks.ts'
+import { Pavement, type Edging, type PavingMaterials } from './pavement.ts'
+import { layPaint, symbolSheet } from './paint.ts'
+import { layTrails, trailMaterial } from './trails.ts'
 import { Lettering, neonMaterial, paverMaterial, seamMaterial, shingleMaterial, sidingMaterial, stoneMaterial, tileMaterial } from './skins.ts'
 import type { Site } from './site.ts'
 import { tileKey, tileOf, type TileSet, type VectorTile } from './tiles.ts'
+import { CarPark } from './carpark.ts'
 import { parkedCar, type CarState } from './cars.ts'
 import { Instances } from './instances.ts'
+import { UI_FONT } from './pieces.ts'
 import { rest, type Work } from './slices.ts'
-import { signalGreen } from './traffic.ts'
-import { StreetLamps, type Lamp } from './lamps.ts'
+import { START } from './start.ts'
+import { Posts, type PostsFile, type Signal } from './posts.ts'
+import { StreetLamps } from './lamps.ts'
 import type { Meta, Road, Season, WaterFile } from './types.ts'
 import type { Quality } from './pipeline.ts'
 
 const WHITE = new THREE.Color(0xffffff)
+/** When Highway 24 opened as a freeway through town. */
+const FREEWAY_YEAR = 1957
+/** When the station opened. */
+const BART_YEAR = 1973
+/** Signals on mast arms, and these signs. */
+const SIGNAL_YEAR = 1958
 
 /** The blocks with brick pavements and black acorn lamps: the boulevard's core and the streets round the plaza. */
 function inPaved(x: number, z: number): boolean {
@@ -91,6 +105,9 @@ export class World {
   private readonly tileset: TileSet
   private readonly present = new Set<string>()
   private readonly richTiles = new Set<string>()
+  private readonly pavedTiles = new Set<string>()
+  /** The streets as surveyed. */
+  private readonly pavement: Pavement
   private readonly built = new Map<string, THREE.Group>()
   private readonly empty = new Set<string>()
   private readonly inflight = new Map<string, Promise<void>>()
@@ -107,21 +124,19 @@ export class World {
   private readonly segGrid = new Map<string, Seg[]>()
   private readonly signs: THREE.Object3D[] = []
   private readonly shops: { x: number; z: number; wall: number }[] = []
-  private signalColor: THREE.InstancedMesh | null = null
-  private readonly signalBase: number[] = []
-  private readonly signalPos: { x: number; z: number; dx: number; dz: number }[] = []
-  private terrainAttr: Record<'position' | 'normal', THREE.BufferAttribute> | null = null
-  private terrain: TerrainChunks | null = null
+  private readonly postsFile: PostsFile
+  private posts: Posts | null = null
+  private terrain: Terrain | null = null
   /** Below 1, hills coarsen closer to the camera. */
   private terrainReach = 1
   /** What the ground is made of, from the aerial survey. */
   cover: GroundCover | null = null
-  private terrainCarved = false
-  /** Grid window lowered since the last normal pass. */
-  private carve = { i0: Infinity, i1: -1, j0: Infinity, j1: -1 }
   /** Every tree in town. Null if its files did not load. */
   forest: Forest | null = null
   private segCell = 40
+  /** Highway 24, and the tracks down the middle of it. Null until their file is in. */
+  freeway: Freeway | null = null
+  bart: Bart | null = null
   private readonly poles: { x: number; z: number; r: number }[] = []
   private readonly drivePolys: number[][] = []
   private readonly driveGrid = new Map<string, number[]>()
@@ -132,7 +147,6 @@ export class World {
   private readonly blocks: Shops
   /** Metres around the camera where houses have their doors, trim and planting. */
   private yardReach = 220
-  private readonly tmpColor = new THREE.Color()
   private readonly reedGeo = reedClump()
   private readonly bushMat: THREE.Material
   private reedMat: THREE.Material
@@ -143,15 +157,17 @@ export class World {
   /** One material for each skin a downtown building can wear. */
   private readonly skinMats: Record<SkinName, THREE.Material>
   private readonly roofMat: THREE.Material
-  private readonly lineMat: THREE.MeshBasicMaterial
   private readonly walkMat: MeshStandardNodeMaterial
-  private readonly trailMat: THREE.MeshStandardMaterial
+  private readonly trailMat = trailMaterial()
   private eraYear = 2026
   /** Rings of 512 m tiles kept around the player. */
   private tileReach = 2
-  private readonly parkedCars = new Map<string, CarState[]>()
+  private readonly parkedCars = new CarPark()
   readonly townGlassMat: MeshStandardNodeMaterial
   private readonly paverMat: MeshStandardNodeMaterial
+  private readonly streetMats: PavingMaterials
+  private readonly paintMat = roadPaintMaterial(symbolSheet(UI_FONT))
+  private readonly edging: Edging = { bricked: inPaved, drive: (x, z) => this.onDrive(x, z) }
   private readonly waterMat: MeshStandardNodeMaterial
   private eraBits: { obj: THREE.Object3D; startYear: number | null; endYear: number | null }[] = []
 
@@ -162,15 +178,20 @@ export class World {
   /** The tile under construction. */
   private site: { key: string; work: Work } | null = null
 
-  constructor(scene: THREE.Scene, meta: Meta, height: Heightfield, roads: Road[], tileset: TileSet, homes: HomeRow[], shops: ShopRow[], textures: Textures, baseUrl: string) {
+  constructor(scene: THREE.Scene, meta: Meta, height: Heightfield, roads: Road[], tileset: TileSet, homes: HomeRow[], shops: ShopRow[], posts: PostsFile, textures: Textures, baseUrl: string) {
     this.meta = meta
+    this.postsFile = posts
     this.height = height
     this.roads = roads
     this.tileset = tileset
     this.baseUrl = baseUrl
     for (const pair of tileset.present) this.present.add(tileKey(pair[0], pair[1]))
     for (const pair of tileset.rich) this.richTiles.add(tileKey(pair[0], pair[1]))
+    for (const pair of tileset.paved) this.pavedTiles.add(tileKey(pair[0], pair[1]))
+    this.pavement = new Pavement(height)
     this.waterLevel = height.waterLevel
+    this.blockers.posts = (x, z, reach) => this.uprights(x, z, reach)
+    this.blockers.rails = (x, z, radius, y) => (this.freewayOpen ? (this.freeway?.guard.push(x, z, radius, y) ?? null) : null)
     scene.add(this.root)
 
     this.roadMat = roadMaterial()
@@ -216,16 +237,9 @@ export class World {
     }
     this.paverMat = paverMaterial()
     this.waterMat = waterMaterial(textures.waterNormals)
+    this.streetMats = { asphalt: streetMaterial(), concrete: flatworkMaterial(), brick: this.paverMat }
     this.roofMat = pavingMaterial('concrete', 0.92, 0.25)
-    this.lineMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      polygonOffset: true,
-      polygonOffsetFactor: -4,
-      polygonOffsetUnits: -4,
-    })
     this.walkMat = pavingMaterial('concrete', 0.92, 0.3)
-    this.trailMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, vertexColors: true })
     this.roadMat.polygonOffset = true
     this.roadMat.polygonOffsetFactor = -4
     this.roadMat.polygonOffsetUnits = -4
@@ -238,7 +252,7 @@ export class World {
     this.bushMat = townLeafMaterial()
     this.reedMat = foliageMaterial(0x6a8f45, 0.9, 0.85)
     this.blocks = new Shops(shops)
-    this.homes = new Homes(homes, height, (x, z, max) => this.nearestRoad(x, z, max), (x, z) => this.onTrail(x, z), this.finished)
+    this.homes = new Homes(homes, height, (x, z, max) => this.nearestRoad(x, z, max), (x, z) => this.pavement.asphalt(x, z) !== null, (x, z) => this.onTrail(x, z), this.finished)
 
   }
 
@@ -246,25 +260,49 @@ export class World {
   *raise(water: WaterFile): Work {
     this.indexRoads()
     yield
-    yield* this.buildTerrain()
+    this.terrain = new Terrain(this.height)
+    this.root.add(this.terrain.root)
+    yield
     this.root.add(this.buildWater(water))
     yield
-    this.addLamps()
-    this.signalColor = this.addSignals()
+    yield* this.addPosts(this.postsFile)
     this.addMemorial()
+  }
+
+  /** Highway 24 and BART, on their bridges. */
+  *openFreeway(file: FreewayFile): Work {
+    const freeway = new Freeway(file, this.height)
+    const group = new THREE.Group()
+    group.name = 'freeway'
+    const structure = structureMaterial()
+    yield* freeway.build(group, { asphalt: this.streetMats.asphalt, paint: this.paintMat, structure })
+    this.root.add(group)
+    this.tagSpan(group, FREEWAY_YEAR, null)
+    this.freeway = freeway
+    const bart = new Bart(file, this.height)
+    yield
+    yield* bart.build(structure)
+    this.root.add(bart.root)
+    this.tagSpan(bart.root, BART_YEAR, null)
+    this.bart = bart
   }
 
   plant(forest: Forest, quality: Quality): void {
     this.forest = forest
     forest.setQuality(quality)
-    this.blockers.posts = (x, z, reach) => forest.trunks(x, z, reach)
     this.root.add(forest.root)
   }
 
-  /** Benches, planters and parked cars along the boulevard. */
+  /** Trunks and poles near a spot, for whoever might walk into one. */
+  private *uprights(x: number, z: number, reach: number): Iterable<{ x: number; z: number; y: number; r: number }> {
+    if (this.forest) yield* this.forest.trunks(x, z, reach)
+    if (this.posts) yield* this.posts.near(x, z, reach)
+    if (this.freeway && this.freewayOpen) yield* this.freeway.columns(x, z, reach)
+  }
+
+  /** Benches and planters along the boulevard. */
   dressStreets(): void {
-    const curb = dressTown(this.root, this.roads, this.height, this.meta.spawn, (x, z, dx, dz, name) => this.sibling(x, z, dx, dz, name), (x, z, name, slack) => this.nearJunction(x, z, name, slack))
-    this.parkedCars.set('curb', curb)
+    dressTown(this.root, this.postsFile, this.height)
   }
 
   /** Scenery for the slack in later frames. */
@@ -272,7 +310,7 @@ export class World {
     const { spawn } = this.meta
     this.chores.push(this.homes.raise(spawn.x, spawn.z))
     this.later((stage) => {
-      dressDistricts(stage, this.height, water, this.roads)
+      dressDistricts(stage, this.height, water)
       this.poles.push({ x: 1124, z: 130, r: 1.15 }, { x: 1140, z: 118, r: 1.15 })
     })
     this.later((stage) => dressFifties(this, stage))
@@ -368,7 +406,7 @@ export class World {
           name: road.n,
           cls: road.t,
         }
-        this.insertSeg(seg)
+        this.insertSeg(this.segGrid, seg)
       }
     }
   }
@@ -403,58 +441,30 @@ export class World {
     return best
   }
 
-  /** True within `slack` metres of the edge of a street with another name. */
-  private nearJunction(x: number, z: number, name: string, slack: number): boolean {
-    for (const seg of this.segsAt(x, z)) {
-      if (!seg.paved || seg.name === name || seg.w < 5 || seg.cls === 'service') continue
-      const d = this.segDistance(x, z, seg)
-      if (d && d.dist < seg.w * 0.5 + slack) return true
-    }
-    return false
+  /** Cars standing in lots, driveways and along the curb: in every loaded tile, or only around a spot. */
+  parked(x?: number, z?: number, reach?: number): Iterable<CarState> {
+    return this.parkedCars.near(x, z, reach)
   }
 
-  /** Split a road where another street crosses it, so paint and medians stop at the junction. */
-  private betweenJunctions(pts: { x: number; y: number; z: number }[], name: string, slack: number): { x: number; y: number; z: number }[][] {
-    const runs: { x: number; y: number; z: number }[][] = []
-    let run: { x: number; y: number; z: number }[] = []
-    for (const p of pts) {
-      if (!this.nearJunction(p.x, p.z, name, slack)) run.push(p)
-      else if (run.length) {
-        runs.push(run)
-        run = []
-      }
-    }
-    if (run.length) runs.push(run)
-    return runs.filter((part) => part.length > 1)
+  signals(): readonly Signal[] {
+    return this.posts?.signals ?? []
   }
 
-  /** Cars standing in lots and along the curb, in every loaded tile. */
-  *parked(): Iterable<CarState> {
-    for (const cars of this.parkedCars.values()) yield* cars
+  /** Where traffic halts for a sign, and the way it is going. */
+  halts(): readonly { x: number; z: number; dx: number; dz: number }[] {
+    return this.posts?.stops ?? []
   }
 
-  signals(): readonly { x: number; z: number; dx: number; dz: number }[] {
-    return this.signalPos
-  }
-
-  private insertSeg(seg: Seg): void {
-    const minX = Math.min(seg.ax, seg.bx)
-    const maxX = Math.max(seg.ax, seg.bx)
-    const minZ = Math.min(seg.az, seg.bz)
-    const maxZ = Math.max(seg.az, seg.bz)
-    const i0 = Math.floor(minX / this.segCell)
-    const i1 = Math.floor(maxX / this.segCell)
-    const j0 = Math.floor(minZ / this.segCell)
-    const j1 = Math.floor(maxZ / this.segCell)
-    for (let j = j0; j <= j1; j++) {
-      for (let i = i0; i <= i1; i++) {
+  private insertSeg(grid: Map<string, Seg[]>, seg: Seg): void {
+    const cell = (v: number) => Math.floor(v / this.segCell)
+    const i1 = cell(Math.max(seg.ax, seg.bx))
+    const j1 = cell(Math.max(seg.az, seg.bz))
+    for (let j = cell(Math.min(seg.az, seg.bz)); j <= j1; j++) {
+      for (let i = cell(Math.min(seg.ax, seg.bx)); i <= i1; i++) {
         const id = `${i},${j}`
-        let list = this.segGrid.get(id)
-        if (!list) {
-          list = []
-          this.segGrid.set(id, list)
-        }
-        list.push(seg)
+        const list = grid.get(id)
+        if (list) list.push(seg)
+        else grid.set(id, [seg])
       }
     }
   }
@@ -494,48 +504,35 @@ export class World {
   /** Flat floor while a memory portal has moved the walker off the heightfield. */
   memoryFloor: number | null = null
 
+  /**
+   * What holds up someone at height `refY`: the ground, the street, or the freeway if they are not under
+   * it. Without a height, a bridge does not count.
+   */
   surface(x: number, z: number, refY: number | null): number {
     if (this.memoryFloor !== null) return this.memoryFloor
-    const ground = this.height.sample(x, z)
-    let best = ground
-    let bestScore = 0
-    for (const seg of this.segsAt(x, z)) {
-      const abx = seg.bx - seg.ax
-      const abz = seg.bz - seg.az
-      const ab2 = abx * abx + abz * abz || 1
-      let t = ((x - seg.ax) * abx + (z - seg.az) * abz) / ab2
-      t = Math.max(0, Math.min(1, t))
-      const sx = seg.ax + abx * t
-      const sz = seg.az + abz * t
-      if (Math.hypot(x - sx, z - sz) > seg.w * 0.5 + 0.3) continue
-      const authored = seg.ay + (seg.by - seg.ay) * t
-      const y = authored > ground + 6 ? authored : ground + 0.12
-      const close = refY == null ? y <= ground + 2.4 : Math.abs(y - refY) < 2.1
-      if (close && y > bestScore) {
-        bestScore = y
-        best = y
-      }
-    }
-    return Math.max(ground, best, this.deckAt(x, z))
+    const ground = Math.max(this.pavement.at(x, z) ?? this.height.sample(x, z), this.deckAt(x, z))
+    const road = this.highway(x, z)
+    if (road === null) return ground
+    return (refY === null ? road <= ground + 2.4 : refY > road - 2.1) ? road : ground
   }
 
+  /** Asphalt under someone at height `y`, on the ground or on a bridge. */
   onPaved(x: number, z: number, y: number): boolean {
-    for (const seg of this.segsAt(x, z)) {
-      if (!seg.paved) continue
-      const abx = seg.bx - seg.ax
-      const abz = seg.bz - seg.az
-      const ab2 = abx * abx + abz * abz || 1
-      let t = ((x - seg.ax) * abx + (z - seg.az) * abz) / ab2
-      t = Math.max(0, Math.min(1, t))
-      const sx = seg.ax + abx * t
-      const sz = seg.az + abz * t
-      if (Math.hypot(x - sx, z - sz) > seg.w * 0.55) continue
-      const ground = this.height.sample(sx, sz)
-      const authored = seg.ay + (seg.by - seg.ay) * t
-      const sy = authored > ground + 6 ? authored : ground + 0.12
-      if (Math.abs(sy - y) < 2.2) return true
-    }
-    return false
+    const street = this.pavement.asphalt(x, z)
+    if (street !== null && Math.abs(street - y) < 2.2) return true
+    const road = this.highway(x, z)
+    return road !== null && Math.abs(road - y) < 2.2
+  }
+
+  /** Whether Highway 24 has been built yet, and is where you are. */
+  get freewayOpen(): boolean {
+    return this.eraYear >= FREEWAY_YEAR && this.memoryFloor === null
+  }
+
+  /** Height of the freeway or the station platform at a place, in the years it was there. */
+  private highway(x: number, z: number): number | null {
+    if (this.eraYear < FREEWAY_YEAR) return null
+    return (this.eraYear < BART_YEAR ? null : this.bart?.at(x, z)) ?? this.freeway?.at(x, z) ?? null
   }
 
   /** Closest paved approach, used to keep a house off the asphalt. */
@@ -646,26 +643,9 @@ export class World {
     return { x: hit.x, z: hit.z }
   }
 
-  /** Asphalt, a parking lot, or a house driveway. Grass tufts stay off these. */
+  /** Asphalt, a sidewalk, a house driveway or the freeway. Grass tufts stay off these. */
   paved(x: number, z: number): boolean {
-    if (this.height.flag(x, z) & (F_ROAD | F_PARKING)) return true
-    if (this.onDrive(x, z)) return true
-    // Asked thousands of times for one patch of grass, so it makes no lists and stops at the first hit.
-    const i = Math.floor(x / this.segCell)
-    const j = Math.floor(z / this.segCell)
-    for (let dj = -1; dj <= 1; dj++) {
-      for (let di = -1; di <= 1; di++) {
-        for (const seg of this.segGrid.get(`${i + di},${j + dj}`) ?? []) {
-          if (seg.trail || seg.w < 2.2) continue
-          const abx = seg.bx - seg.ax
-          const abz = seg.bz - seg.az
-          const t = Math.max(0, Math.min(1, ((x - seg.ax) * abx + (z - seg.az) * abz) / (abx * abx + abz * abz || 1)))
-          const edge = seg.w * 0.5 + 1.6
-          if ((seg.ax + abx * t - x) ** 2 + (seg.az + abz * t - z) ** 2 <= edge * edge) return true
-        }
-      }
-    }
-    return false
+    return this.pavement.at(x, z) !== null || this.onDrive(x, z) || this.highway(x, z) !== null
   }
 
   noteDrives(polys: number[][]): void {
@@ -1023,7 +1003,7 @@ export class World {
   }
 
   update(x: number, z: number, airborne: boolean, camera: THREE.Camera, time: number): void {
-    this.terrain?.update(camera.position, this.terrainReach)
+    this.terrain?.update(camera, this.terrainReach)
     this.pickWater(camera.position)
     this.lamps?.update(camera.position)
     const radius = this.tileReach + (airborne ? 1 : 0)
@@ -1073,17 +1053,7 @@ export class World {
     for (const sign of this.signs) {
       sign.rotation.y = Math.atan2(camera.position.x - sign.position.x, camera.position.z - sign.position.z)
     }
-    if (this.signalColor?.instanceColor) {
-      for (let i = 0; i < this.signalPos.length; i++) {
-        const p = this.signalPos[i]
-        this.tmpColor.setHex(signalGreen(p.x, p.z, time, p.dx, p.dz) ? 0x3ddc6e : 0xe23b3b)
-        this.signalColor.setColorAt(i, this.tmpColor)
-        // Red is the top lens and green the bottom one.
-        this.signalColor.instanceMatrix.array[i * 16 + 13] = this.signalBase[i] + (signalGreen(p.x, p.z, time, p.dx, p.dz) ? -0.31 : 0.31)
-      }
-      this.signalColor.instanceColor.needsUpdate = true
-      this.signalColor.instanceMatrix.needsUpdate = true
-    }
+    this.posts?.tick(time)
   }
 
   private forTiles(x: number, z: number, radius: number, visit: (key: string, tx: number, tz: number) => void): void {
@@ -1105,9 +1075,14 @@ export class World {
 
   private async download(tx: number, tz: number, key: string): Promise<void> {
     try {
-      const res = await fetch(`${this.baseUrl}data/tiles/${this.tileset.zoom}/${tx}/${tz}.json`)
-      if (!res.ok) throw new Error(String(res.status))
-      this.ready.push({ key, tile: (await res.json()) as VectorTile })
+      const get = async () => {
+        const res = await fetch(`${this.baseUrl}data/tiles/${this.tileset.zoom}/${tx}/${tz}.json`)
+        if (!res.ok) throw new Error(String(res.status))
+        return (await res.json()) as VectorTile
+      }
+      const streets = this.pavedTiles.has(key) ? this.pavement.load(`${this.baseUrl}assets/streets/${tx}_${tz}.lft`, tx, tz) : null
+      const [tile] = await Promise.all([get(), streets])
+      this.ready.push({ key, tile })
       this.fails.delete(key)
       this.retryAt.delete(key)
     } catch (err) {
@@ -1154,62 +1129,6 @@ export class World {
     this.built.delete(key)
   }
 
-  /** Two samples per DEM cell. Facets land near 6 m instead of a 13 m chevron. */
-  private terrainDims(): { sub: number; cols: number; rows: number } {
-    const sub = 2
-    const h = this.height
-    return { sub, cols: (h.cols - 1) * sub + 1, rows: (h.rows - 1) * sub + 1 }
-  }
-
-  private demCell(i: number, j: number, sub: number): { x: number; z: number; elev: number; ii: number; jj: number; f: number } {
-    const h = this.height
-    const fx = i / sub
-    const fz = j / sub
-    const i0 = Math.min(h.cols - 1, Math.floor(fx))
-    const j0 = Math.min(h.rows - 1, Math.floor(fz))
-    const i1 = Math.min(h.cols - 1, i0 + 1)
-    const j1 = Math.min(h.rows - 1, j0 + 1)
-    const tx = fx - i0
-    const tz = fz - j0
-    const at = (jj: number, ii: number) => h.heights[jj * h.cols + ii]
-    const elev =
-      at(j0, i0) * (1 - tx) * (1 - tz) +
-      at(j0, i1) * tx * (1 - tz) +
-      at(j1, i0) * (1 - tx) * tz +
-      at(j1, i1) * tx * tz
-    const x = h.originX + (fx / (h.cols - 1)) * h.sizeX
-    const z = h.originZ + (fz / (h.rows - 1)) * h.sizeZ
-    let f = h.flags[j0 * h.cols + i0]
-    const corners = h.flags[j0 * h.cols + i1] | h.flags[j1 * h.cols + i0] | h.flags[j1 * h.cols + i1]
-    if (corners & F_WATER) f |= F_WATER
-    return { x, z, elev, ii: i0, jj: j0, f }
-  }
-
-  private *buildTerrain(): Work {
-    const { sub, cols, rows } = this.terrainDims()
-    const positions = new Float32Array(cols * rows * 3)
-    let k = 0
-    for (let j = 0; j < rows; j++) {
-      for (let i = 0; i < cols; i++) {
-        const cell = this.demCell(i, j, sub)
-        positions[k++] = cell.x
-        positions[k++] = cell.elev
-        positions[k++] = cell.z
-      }
-      if (j % 64 === 0) yield
-    }
-    const normals = new Float32Array(positions.length)
-    this.terrainNormals(positions, normals, 0, cols - 1, 0, rows - 1)
-    this.terrainAttr = {
-      position: new THREE.BufferAttribute(positions, 3),
-      normal: new THREE.BufferAttribute(normals, 3),
-    }
-    yield
-    this.terrain = new TerrainChunks(this.terrainAttr, cols, rows, groundMaterial())
-    this.root.add(this.terrain.root)
-    yield
-  }
-
   /** What grows at a point. See `Cover`. */
   coverAt(x: number, z: number): number {
     return this.cover?.at(x, z) ?? Cover.straw
@@ -1236,22 +1155,26 @@ export class World {
       group.add(mesh)
     }
     const creeks = new MeshBuilder()
-    const creekColor = new THREE.Color(0x45554a)
-    for (const creek of water.creeks) {
-      const pts: { x: number; y: number; z: number }[] = []
-      const n = creek.p.length / 2
-      for (let i = 0; i < n; i++) {
-        const x = creek.p[i * 2]
-        const z = creek.p[i * 2 + 1]
-        pts.push({ x, y: this.height.sample(x, z) + 0.18, z })
+    const creekColor = new THREE.Color(0x262e24)
+    for (const { p } of water.creeks) {
+      let last: number[] | null = null
+      for (let i = 0; i < p.length; i += 4) {
+        const [a, b] = [Math.max(0, i - 4), Math.min(p.length - 4, i + 4)]
+        const len = Math.hypot(p[b] - p[a], p[b + 1] - p[a + 1]) || 1
+        const [sx, sz] = [((p[a + 1] - p[b + 1]) / len) * (p[i + 3] / 2), ((p[b] - p[a]) / len) * (p[i + 3] / 2)]
+        const next = [p[i] - sx, p[i + 2], p[i + 1] - sz, p[i] + sx, p[i + 2], p[i + 1] + sz]
+        if (last) {
+          creeks.tri(last[0], last[1], last[2], next[0], next[1], next[2], last[3], last[4], last[5], creekColor)
+          creeks.tri(last[3], last[4], last[5], next[0], next[1], next[2], next[3], next[4], next[5], creekColor)
+        }
+        last = next
       }
-      appendRibbon(creeks, pts, 2.3, creekColor, 0)
     }
     const cg = creeks.geometry()
     if (cg) {
       const mesh = new THREE.Mesh(
         cg,
-        new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, metalness: 0.05, vertexColors: true }),
+        new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.16, metalness: 0, vertexColors: true }),
       )
       mesh.userData.unique = true
       group.add(mesh)
@@ -1259,101 +1182,16 @@ export class World {
     return group
   }
 
-  private addLamps(): void {
-    const poles: Lamp[] = []
-    for (const road of this.roads) {
-      if (!road.s || road.b > 0) continue
-      // The hill streets are dark at night. Lamps belong to downtown and the through roads.
-      const through = /primary|secondary|tertiary/.test(road.t)
-      if (!through && Math.hypot(road.p[0] - this.meta.spawn.x, road.p[1] - this.meta.spawn.z) > 650) continue
-      const n = road.p.length / 3
-      let carry = 12
-      for (let i = 0; i < n - 1; i++) {
-        const ax = road.p[i * 3]
-        const az = road.p[i * 3 + 1]
-        const bx = road.p[(i + 1) * 3]
-        const bz = road.p[(i + 1) * 3 + 1]
-        const len = Math.hypot(bx - ax, bz - az)
-        if (len < 1) continue
-        const dx = (bx - ax) / len
-        const dz = (bz - az) / len
-        let d = carry
-        while (d < len) {
-          const acorn = inPaved(ax + dx * d, az + dz * d)
-          const pair = acorn && this.sibling(ax + dx * d, az + dz * d, dx, dz, road.n) !== 0
-          const off = pair ? 6.5 : road.w * 0.5 + (acorn ? 0.9 : 1.5)
-          const x = ax + dx * d
-          const z = az + dz * d
-          const gap = this.sibling(x, z, dx, dz, road.n)
-          const side = gap ? -Math.sign(gap) : hash01((x * 10) | 0) > 0.5 ? 1 : -1
-          const px = x - dz * off * side
-          const pz = z + dx * off * side
-          // The arm reaches back over the road.
-          poles.push({ x: px, z: pz, heading: headingFromForward(dz * side, -dx * side), acorn })
-          this.poles.push({ x: px, z: pz, r: acorn ? 0.5 : 1.15 })
-          d += acorn ? 21 : 32
-        }
-        carry = d - len
-      }
-    }
-    this.lamps = new StreetLamps(this.root, poles, this.height, this.lampMat)
+  /** Lamps, signals and signs. */
+  private *addPosts(file: PostsFile): Work {
+    const posts = new Posts(file, this.height)
+    this.posts = posts
+    this.lamps = new StreetLamps(this.root, posts.lamps, this.height, this.lampMat)
+    for (const lamp of posts.lamps) this.poles.push({ x: lamp.x, z: lamp.z, r: lamp.acorn ? 0.5 : 0.8 })
+    yield* posts.build(file, this.height)
+    this.root.add(posts.root)
+    this.tagSpan(posts.root, SIGNAL_YEAR, null)
   }
-
-  /** Mast-arm signals on the far corner of each approach. Returns the lit lens, which `update` moves and tints. */
-  private addSignals(): THREE.InstancedMesh | null {
-    const list = this.meta.signals
-    if (!list.length) return null
-    const pole = new THREE.CylinderGeometry(0.09, 0.13, 6, 8)
-    pole.translate(0, 3, 0)
-    // The arm reaches back over the lanes along local -x.
-    const arm = new THREE.CylinderGeometry(0.05, 0.08, 5.4, 6)
-    arm.rotateZ(Math.PI / 2)
-    arm.translate(-2.7, 5.75, 0)
-    const heads = [-5.2, -2.6].map((x) => {
-      const box = new THREE.BoxGeometry(0.36, 1.02, 0.26)
-      box.translate(x, 5.6, 0)
-      return box
-    })
-    const postGeo = mergeGeometries([pole, arm, ...heads]) ?? pole
-    const lensGeo = mergeGeometries(
-      [-5.2, -2.6].flatMap((x) =>
-        [0.145, -0.145].map((z) => {
-          const lens = new THREE.CircleGeometry(0.12, 12)
-          if (z < 0) lens.rotateY(Math.PI)
-          lens.translate(x, 5.6, z)
-          return lens
-        }),
-      ),
-    ) ?? pole
-    const posts = new THREE.InstancedMesh(postGeo, new THREE.MeshStandardMaterial({ color: 0x24292c, roughness: 0.55, metalness: 0.3 }), list.length)
-    const lenses = new THREE.InstancedMesh(lensGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }), list.length)
-    lenses.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(list.length * 3), 3)
-    const dummy = new THREE.Object3D()
-    for (let i = 0; i < list.length; i++) {
-      const s = list[i]
-      const road = this.nearestRoad(s.x, s.z, 20)
-      const dx = road?.dx ?? 1
-      const dz = road?.dz ?? 0
-      const gap = road ? this.sibling(s.x, s.z, dx, dz, this.roadName(s.x, s.z)) : 0
-      const side = gap ? -Math.sign(gap) : hash01(i * 7) > 0.5 ? 1 : -1
-      const off = (road?.w ?? 8) * 0.5 + 1.5
-      const x = s.x - dz * off * side
-      const z = s.z + dx * off * side
-      dummy.position.set(x, this.surface(x, z, null), z)
-      // Local +x points from the lane to the pole.
-      dummy.rotation.set(0, Math.atan2(-dx * side, -dz * side), 0)
-      dummy.updateMatrix()
-      posts.setMatrixAt(i, dummy.matrix)
-      lenses.setMatrixAt(i, dummy.matrix)
-      this.poles.push({ x, z, r: 0.5 })
-      this.signalPos.push({ x: s.x, z: s.z, dx, dz })
-      this.signalBase.push(dummy.position.y)
-    }
-    posts.castShadow = true
-    this.root.add(posts, lenses)
-    return lenses
-  }
-
 
   private addMemorial(): void {
     const m = this.meta.memorial
@@ -1424,7 +1262,7 @@ export class World {
     const lettering = new Lettering()
     const signs = new SignBoard(lettering)
     const pavers = new MeshBuilder()
-    const median: { x: number; z: number }[] = []
+    const slabs = new MeshBuilder()
     const bushes: Bush[] = []
     const ground = (x: number, z: number) => this.height.sample(x, z)
     const site: Site = {
@@ -1438,6 +1276,15 @@ export class World {
         const len = Math.hypot(x2 - x1, z2 - z1)
         this.apron(pavers, { x1, z1, x2, z2, nx: -(z2 - z1) / len, nz: (x2 - x1) / len }, 12)
       },
+    }
+    this.settle(group, key)
+    yield
+    yield* this.pavement.build(tx, tz, group, this.streetMats, this.edging)
+    const paint = this.pavement.paint(tx, tz)
+    if (paint) {
+      const corner = [this.tileset.originX + tx * meters, this.tileset.originZ + tz * meters] as const
+      yield* layPaint(paint, ...corner, this.pavement, ground, group, this.paintMat)
+      if (paint.trails) layTrails(paint.trails, ...corner, this.height, group, this.trailMat)
     }
     const bart = this.bartAt()
     for (const raw of data.building ?? []) {
@@ -1531,8 +1378,6 @@ export class World {
       place.build(site)
       yield
     }
-    this.settle(group, key)
-    yield
     this.addMesh(group, walls, this.windowMat, true)
     this.addMesh(group, shops, this.storeMat, true)
     this.addMesh(group, paper, this.paperMat, true)
@@ -1550,12 +1395,11 @@ export class World {
       this.tagSpan(station, 1973, null)
     }
     yield
-    yield* this.addRoads(group, data.transportation ?? [], rich, { pavers, median })
+    this.addMesh(group, pavers, this.paverMat, false, true)
+    this.addMesh(group, slabs, this.walkMat, false, true)
+    yield* this.addRoads(group, data.transportation ?? [], rich)
     plantBushes(group, bushes, this.bushMat, true)
-    plantBushes(group, median.map((spot, i) => medianShrub(spot, i, this.height)), this.bushMat, false)
     yield
-    this.addLanduse(group, data.landuse ?? [])
-    this.addCrossings(group, data.crossing ?? [])
     this.addLabels(group, data, rich, signs, fronts)
     this.addTenants(group, signs, fronts)
     yield
@@ -1578,7 +1422,24 @@ export class World {
     const { drives, cars } = this.homes.gardens(...area, 0)
     if (!this.driven.has(key)) this.noteDrives(drives)
     this.driven.add(key)
-    if (cars.length) this.parkedCars.set(key, cars.map((car) => parkedCar(car.x, this.height.sample(car.x, car.z) + 0.1, car.z, car.heading, car.seed)))
+    const [tx, tz] = key.split(',').map(Number)
+    const seen = this.pavement.paint(tx, tz)?.cars.map(([x, z, h]) => ({ x: area[0] + x / 100, z: area[1] + z / 100, heading: (h * Math.PI) / 180 })) ?? []
+    // The player's own cars wait by the park.
+    const kept = [START.car, START.vintage, START.wagon]
+    const all = [...cars, ...seen].filter((car) => !kept.some((own) => Math.hypot(own.x - car.x, own.z - car.z) < 5))
+    this.parkedCars.set(key, area[0], area[1], all.map((car) => this.parkedAt(car.x, car.z, car.heading)))
+  }
+
+  /** A car standing square on whatever ground it is on. */
+  private parkedAt(x: number, z: number, heading: number): CarState {
+    const [fx, fz] = [Math.sin(heading), -Math.cos(heading)]
+    const at = (along: number, across: number) => {
+      const [px, pz] = [x + fx * along - fz * across, z + fz * along + fx * across]
+      return this.pavement.asphalt(px, pz) ?? this.height.sample(px, pz) + 0.03
+    }
+    const [front, back, right, left] = [at(1.4, 0), at(-1.4, 0), at(0, 0.8), at(0, -0.8)]
+    const car = parkedCar(x, (front + back) / 2, z, heading, x * 0.37 + z, this.eraYear)
+    return Object.assign(car, { pitch: Math.atan2(front - back, 2.8), roll: Math.atan2(right - left, 1.6) })
   }
 
   private addMesh(group: THREE.Group, builder: MeshBuilder, material: THREE.Material, shadow: boolean, receive = shadow): void {
@@ -1591,311 +1452,70 @@ export class World {
     group.add(mesh)
   }
 
-  /**
-   * Lower every terrain vertex under a ribbon, plus one cell past its edge,
-   * so a facet whose corner sits outside the asphalt cannot arch through it.
-   * The ribbon was already sampled from the uncarved heightfield.
-   */
-  private carveCorridor(pts: { x: number; y: number; z: number }[], width: number, lift: number): void {
-    if (!this.terrainAttr || pts.length < 2 || width <= 0) return
-    const arr = this.terrainAttr.position.array as Float32Array
-    const { cols, rows } = this.terrainDims()
-    const h = this.height
-    const skirt = 11
-    const half = width * 0.5
-    const reach = half + skirt
-    for (let s = 0; s < pts.length - 1; s++) {
-      const a = pts[s]
-      const b = pts[s + 1]
-      const dx = b.x - a.x
-      const dz = b.z - a.z
-      const len = Math.hypot(dx, dz)
-      if (len < 0.05) continue
-      const inv = 1 / len
-      const fx = dx * inv
-      const fz = dz * inv
-      const px = -fz
-      const pz = fx
-      const yL0 = h.sample(a.x + px * half, a.z + pz * half) + lift
-      const yR0 = h.sample(a.x - px * half, a.z - pz * half) + lift
-      const yL1 = h.sample(b.x + px * half, b.z + pz * half) + lift
-      const yR1 = h.sample(b.x - px * half, b.z - pz * half) + lift
-      const minX = Math.min(a.x, b.x) - reach
-      const maxX = Math.max(a.x, b.x) + reach
-      const minZ = Math.min(a.z, b.z) - reach
-      const maxZ = Math.max(a.z, b.z) + reach
-      const i0 = Math.max(0, Math.floor(((minX - h.originX) / h.sizeX) * (cols - 1)) - 1)
-      const i1 = Math.min(cols - 1, Math.ceil(((maxX - h.originX) / h.sizeX) * (cols - 1)) + 1)
-      const j0 = Math.max(0, Math.floor(((minZ - h.originZ) / h.sizeZ) * (rows - 1)) - 1)
-      const j1 = Math.min(rows - 1, Math.ceil(((maxZ - h.originZ) / h.sizeZ) * (rows - 1)) + 1)
-      for (let j = j0; j <= j1; j++) {
-        const row = j * cols
-        for (let i = i0; i <= i1; i++) {
-          const idx = row + i
-          const o = idx * 3
-          const x = arr[o]
-          const z = arr[o + 2]
-          const relX = x - a.x
-          const relZ = z - a.z
-          const t = (relX * fx + relZ * fz) * inv
-          if (t < -0.05 || t > 1.05) continue
-          const lat = relX * px + relZ * pz
-          if (Math.abs(lat) > reach) continue
-          if ((h.flag(x, z) & F_WATER) !== 0) continue
-          const tc = t < 0 ? 0 : t > 1 ? 1 : t
-          const yL = yL0 + (yL1 - yL0) * tc
-          const yR = yR0 + (yR1 - yR0) * tc
-          let roadY: number
-          if (lat >= half) roadY = yL
-          else if (lat <= -half) roadY = yR
-          else roadY = yR + ((yL - yR) * (lat + half)) / width
-          const cap = roadY - 0.08
-          if (arr[o + 1] > cap) {
-            arr[o + 1] = cap
-            this.terrainCarved = true
-            if (i < this.carve.i0) this.carve.i0 = i
-            if (i > this.carve.i1) this.carve.i1 = i
-            if (j < this.carve.j0) this.carve.j0 = j
-            if (j > this.carve.j1) this.carve.j1 = j
-          }
-        }
-      }
-    }
-  }
-
-  /**
-   * Central-difference normals on the regular terrain grid, for a window of it.
-   * `computeVertexNormals` walked every triangle in town each time a tile landed.
-   */
-  private terrainNormals(pos: Float32Array, out: Float32Array, i0: number, i1: number, j0: number, j1: number): void {
-    const { cols, rows } = this.terrainDims()
-    for (let j = j0; j <= j1; j++) {
-      const up = Math.max(0, j - 1) * cols
-      const down = Math.min(rows - 1, j + 1) * cols
-      for (let i = i0; i <= i1; i++) {
-        const o = (j * cols + i) * 3
-        if (inDowntown(pos[o], pos[o + 2])) {
-          out[o] = 0
-          out[o + 1] = 1
-          out[o + 2] = 0
-          continue
-        }
-        const l = (j * cols + Math.max(0, i - 1)) * 3
-        const r = (j * cols + Math.min(cols - 1, i + 1)) * 3
-        const u = (up + i) * 3
-        const d = (down + i) * 3
-        const nx = -(pos[r + 1] - pos[l + 1]) / (pos[r] - pos[l])
-        const nz = -(pos[d + 1] - pos[u + 1]) / (pos[d + 2] - pos[u + 2])
-        const inv = 1 / Math.sqrt(nx * nx + 1 + nz * nz)
-        out[o] = nx * inv
-        out[o + 1] = inv
-        out[o + 2] = nz * inv
-      }
-    }
-  }
-
-  /** One normal pass after every corridor in the tile has been lowered. */
-  private finishTerrain(): void {
-    if (!this.terrainCarved || !this.terrainAttr) return
-    const { cols, rows } = this.terrainDims()
-    const i0 = Math.max(0, this.carve.i0 - 1)
-    const i1 = Math.min(cols - 1, this.carve.i1 + 1)
-    const j0 = Math.max(0, this.carve.j0 - 1)
-    const j1 = Math.min(rows - 1, this.carve.j1 + 1)
-    const pos = this.terrainAttr.position
-    const normals = this.terrainAttr.normal
-    this.terrainNormals(pos.array as Float32Array, normals.array as Float32Array, i0, i1, j0, j1)
-    // Only the rows this tile touched go back to the GPU.
-    for (const attr of [pos, normals]) {
-      attr.addUpdateRange(j0 * cols * 3, (j1 - j0 + 1) * cols * 3)
-      attr.needsUpdate = true
-    }
-    this.carve = { i0: Infinity, i1: -1, j0: Infinity, j1: -1 }
-    this.terrainCarved = false
-  }
-
-  /** Centerline and both edges sit on the heightfield. Lift is only a z-fight bias. */
-  private groundRibbon(
-    out: MeshBuilder,
-    pts: { x: number; y: number; z: number }[],
-    width: number,
-    color: THREE.Color,
-    lift: number,
-  ): void {
-    appendRibbon(out, pts, width, color, lift, (x, z) => this.height.sample(x, z))
-  }
-
-  /** Paving from a shopfront out to the pavement, so nothing downtown stands in bare ground. Streets are laid over it. */
+  /** Paving from a shopfront out to the sidewalk or street, so nothing downtown stands in bare ground. */
   private apron(out: MeshBuilder, front: Pick<Front, 'x1' | 'z1' | 'x2' | 'z2' | 'nx' | 'nz'>, depth = 0): void {
     const len = Math.hypot(front.x2 - front.x1, front.z2 - front.z1)
-    let deep = depth
-    if (!deep) {
-      const mx = (front.x1 + front.x2) / 2
-      const mz = (front.z1 + front.z2) / 2
-      const road = this.nearestRoad(mx + front.nx * 2, mz + front.nz * 2, 30)
-      if (!road) return
-      const away = (road.x - mx) * front.nx + (road.z - mz) * front.nz
-      deep = Math.min(9, away - (coreBoulevard(this.roadName(road.x, road.z), road.x, road.z) ? 9.2 : road.w / 2 + 0.6))
-      if (deep < 0.4) return
-    }
-    const steps = Math.max(1, Math.ceil(len / 4))
+    const steps = Math.max(1, Math.ceil(len / 2.5))
     const at = (s: number, d: number) => {
       const x = front.x1 + ((front.x2 - front.x1) * s) / steps + front.nx * d
       const z = front.z1 + ((front.z2 - front.z1) * s) / steps + front.nz * d
-      return [x, this.height.sample(x, z) + 0.045, z] as const
+      return [x, this.height.sample(x, z) + 0.02, z] as const
     }
-    const rows = Math.max(1, Math.ceil(deep / 4))
-    for (let i = 0; i < steps; i++) {
+    const most = depth || 9
+    const reach: number[] = []
+    for (let s = 0; s <= steps; s++) {
+      let d = 0.2
+      const paved = () => {
+        const [x, , z] = at(s, d)
+        return this.pavement.at(x, z) !== null
+      }
+      while (d < most && !paved()) d += 0.3
+      // Nothing to walk out to, unless the caller knows how far it goes.
+      reach.push(d < most ? d : depth)
+    }
+    for (let s = 0; s < steps; s++) {
+      const rows = Math.max(1, Math.ceil(Math.max(reach[s], reach[s + 1]) / 3))
+      if (!reach[s] || !reach[s + 1]) continue
       for (let j = 0; j < rows; j++) {
-        const near = (deep * j) / rows
-        const far = (deep * (j + 1)) / rows
-        out.tri(...at(i, near), ...at(i, far), ...at(i + 1, near), WHITE)
-        out.tri(...at(i, far), ...at(i + 1, far), ...at(i + 1, near), WHITE)
+        const [a, b] = [j / rows, (j + 1) / rows]
+        out.tri(...at(s, reach[s] * a), ...at(s, reach[s] * b), ...at(s + 1, reach[s + 1] * a), WHITE)
+        out.tri(...at(s, reach[s] * b), ...at(s + 1, reach[s + 1] * b), ...at(s + 1, reach[s + 1] * a), WHITE)
       }
     }
   }
 
-  private *addRoads(
-    group: THREE.Group,
-    rows: unknown[][],
-    rich: boolean,
-    street: { pavers: MeshBuilder; median: { x: number; z: number }[] },
-  ): Work {
-    const casing = new MeshBuilder()
-    const asphalt = new MeshBuilder()
-    const walk = new MeshBuilder()
-    const trail = new MeshBuilder()
-    const paint = new MeshBuilder()
-    const freewayCasing = new MeshBuilder()
-    const freewayAsphalt = new MeshBuilder()
-    const freewayPaint = new MeshBuilder()
-    const curb = new THREE.Color(town.curb)
-    const paved = new THREE.Color(town.asphalt)
-    const pavedAlt = new THREE.Color(town.asphaltAlt)
-    const walkColor = new THREE.Color(town.sidewalk)
-    const trailColor = new THREE.Color(town.dirt)
-    const white = new THREE.Color(town.laneWhite)
-    const yellow = new THREE.Color(town.laneYellow)
+  /** The street names painted for whoever flies over. */
+  private *addRoads(group: THREE.Group, rows: unknown[][], rich: boolean): Work {
     const named: { name: string; cls: string; pts: { x: number; y: number; z: number }[]; len: number }[] = []
     for (const raw of rows) {
       if (!Array.isArray(raw) || raw.length < 10) continue
       const cls = String(raw[0])
       const name = String(raw[1] ?? '')
-      const width = Number(raw[2])
       const flags = Number(raw[3])
-      let lanes = 0
-      let coordAt = 4
-      const laneField = Number(raw[4])
-      if (Number.isFinite(laneField) && laneField >= 0 && laneField <= 12 && Math.abs(Number(raw[5])) > 30) {
-        lanes = laneField
-        coordAt = 5
-      }
+      // Some rows give a number of lanes before the first point.
+      const lanes = Number(raw[4])
+      const coordAt = lanes >= 0 && lanes <= 12 && Math.abs(Number(raw[5])) > 30 ? 5 : 4
+      if (name.length < 3 || cls === 'service') continue
+      if ((flags & 2) !== 0 || /^(path|track|footway|steps|cycleway)$/.test(cls)) continue
       const rawPts: { x: number; y: number; z: number }[] = []
       for (let i = coordAt; i + 2 < raw.length; i += 3) {
         rawPts.push({ x: Number(raw[i]), y: Number(raw[i + 1]), z: Number(raw[i + 2]) })
       }
-      if (rawPts.length < 2 || !Number.isFinite(width)) continue
-      const pts = drapePath(rawPts, (x, z) => this.height.sample(x, z), 4)
-      const minorTrail = /^(path|track|footway|steps|cycleway)$/.test(cls)
-      const dirtRibbon = (flags & 2) !== 0 || minorTrail
-      if (dirtRibbon && pts.some((p) => p.x > -500 && p.x < 1100 && p.z > -1100 && p.z < -200)) continue
-      const shorePath = /lakeside nature trail|dock trail/i.test(name)
-      const dirt = (flags & 2) !== 0 && !shorePath
-      let sidewalk = (flags & 1) !== 0 && !dirt
-      const oneway = (flags & 8) !== 0
-      const big = /^(motorway|trunk|primary|secondary)/.test(cls)
-      const freeway = /^(motorway|trunk)/.test(cls)
-      const boulevard = [pts[0], pts[pts.length >> 1], pts[pts.length - 1]].some((p) => coreBoulevard(name, p.x, p.z))
-      const salt = ((pts[0].x * 3 + pts[0].z) | 0) & 1
-      const asphaltColor = salt ? pavedAlt : paved
-      const moragaFour = /^moraga road$/i.test(name) && pts.some((p) => p.x > 420 && p.z < 760 && p.z > -520)
-      const deerWalk = /^deer hill road$/i.test(name) && pts.some((p) => p.x < 500 && p.z < -640 && p.z > -900)
-      const deerEast = /^deer hill road$/i.test(name) && pts.some((p) => p.x > 900)
-      const hillCampus = /^pleasant hill road$/i.test(name) && pts.some((p) => p.x > 2100 && p.z < -1500)
-      let drawWidth = width
-      let laneCount = lanes > 0 ? lanes : dirt ? 0 : Math.max(1, Math.round(width / 3.3))
-      if (moragaFour) {
-        drawWidth = 14.6
-        laneCount = 4
-        sidewalk = true
-      } else if (deerEast) {
-        drawWidth = Math.max(width, 12.4)
-        laneCount = Math.max(laneCount, 3)
-        sidewalk = true
-      } else if (deerWalk) {
-        sidewalk = true
-      } else if (hillCampus) {
-        drawWidth = Math.max(width, 16.2)
-        laneCount = 4
-        sidewalk = true
-      }
-      const paired = !dirt && !freeway && cls !== 'service' && big ? this.pairSide(pts, name) : 0
-      const trailWidth = dirt ? Math.max(width, cls === 'steps' ? 2.05 : 2.65) : drawWidth
-      if (shorePath) {
-        this.carveCorridor(pts, 3.6, 0.08)
-        this.groundRibbon(asphalt, pts, 3.6, asphaltColor, 0.08)
-      } else if (dirt) {
-        this.carveCorridor(pts, trailWidth, 0.05)
-        this.groundRibbon(trail, pts, trailWidth, trailColor, 0.05)
-      } else if (paired) {
-        this.dividedRoad(pts, name, paired, { walk: boulevard ? street.pavers : walk, soil: walk, casing, asphalt, paint }, { asphalt: asphaltColor, walk: boulevard ? WHITE : walkColor, curb, white }, boulevard ? street : null)
-      } else if (freeway) {
-        this.carveCorridor(pts, width + 1.15, 0.05)
-        this.groundRibbon(freewayCasing, pts, width + 1.15, curb, 0.05)
-        this.groundRibbon(freewayAsphalt, pts, width, asphaltColor, 0.1)
-        this.lanePaint(freewayPaint, pts, width, laneCount, oneway || big, white, yellow)
-      } else {
-        const outer = sidewalk ? drawWidth + 3.4 : drawWidth + 0.85
-        this.carveCorridor(pts, outer, sidewalk ? 0.04 : 0.065)
-        // Brick underfoot on the streets round the plaza too.
-        const bricked = sidewalk && inPaved(pts[pts.length >> 1].x, pts[pts.length >> 1].z)
-        // Strips along each side. One wide ribbon under the road rises through the asphalt wherever the ground dips.
-        for (const side of [-1, 1]) {
-          if (sidewalk) this.offsetRibbon(bricked ? street.pavers : walk, pts, 1.9, bricked ? WHITE : walkColor, 0.04, side * (drawWidth / 2 + 0.75))
-          this.offsetRibbon(casing, pts, 0.6, curb, 0.065, side * (drawWidth / 2 + 0.125))
-        }
-        this.groundRibbon(asphalt, pts, drawWidth, asphaltColor, 0.1)
-        if (cls !== 'service' && drawWidth >= 3.2) {
-          for (const run of this.betweenJunctions(pts, name, 1.4)) this.lanePaint(paint, run, drawWidth, laneCount, oneway, white, yellow)
-        }
-        if (/^school street$/i.test(name)) {
-          const lot = this.shiftLine(pts, drawWidth * 0.5 + 2.8)
-          this.carveCorridor(lot, 3.05, 0.08)
-          this.groundRibbon(asphalt, lot, 3.05, asphaltColor, 0.08)
-        }
-      }
-      if (name.length > 2) {
-        let len = 0
-        for (let i = 0; i < pts.length - 1; i++) len += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].z - pts[i].z)
-        named.push({ name, cls, pts, len })
-      }
+      if (rawPts.length < 2) continue
+      const high = /^(motorway|trunk)/.test(cls)
+      const pts = drapePath(rawPts, (x, z) => (high ? this.freeway?.at(x, z) : null) ?? this.height.sample(x, z), 4)
+      let len = 0
+      for (let i = 0; i < pts.length - 1; i++) len += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].z - pts[i].z)
+      named.push({ name, cls, pts, len })
       yield
-    }
-    this.addMesh(group, walk, this.walkMat, false, true)
-    this.addMesh(group, street.pavers, this.paverMat, false, true)
-    this.addMesh(group, casing, this.walkMat, false, true)
-    this.addMesh(group, asphalt, this.roadMat, false, true)
-    this.addMesh(group, trail, this.trailMat, false, true)
-    this.addMesh(group, paint, this.lineMat, false)
-    const belt = new THREE.Group()
-    belt.name = 'freeway-era'
-    this.addMesh(belt, freewayCasing, this.walkMat, false)
-    this.addMesh(belt, freewayAsphalt, this.roadMat, false)
-    this.addMesh(belt, freewayPaint, this.lineMat, false)
-    if (belt.children.length > 0) {
-      group.add(belt)
-      this.tagSpan(belt, 1957, null)
     }
     named.sort((a, b) => b.len - a.len)
     const painted: { name: string; x: number; z: number }[] = []
     for (const road of named) {
-      const minor = /^(service|footway|path|track|steps|cycleway)$/.test(road.cls)
-      if (road.cls === 'service' || minor) continue
       if (!rich && !/^(motorway|trunk|primary|secondary|tertiary|residential|unclassified)/.test(road.cls)) continue
       this.paintStreetNames(group, road.name, road.pts, road.cls, painted)
       yield
     }
-    this.finishTerrain()
   }
 
   /** Repeat the painted name along the roadway so a high camera still has one in frame. */
@@ -1920,7 +1540,7 @@ export class World {
         pz += (dx / span) * 3.6
       }
       const decal = this.addStreetName(group, name, px, pz, px + dx, pz + dz, y)
-      if (/^(motorway|trunk)/.test(cls)) this.tagSpan(decal, 1957, null)
+      if (/^(motorway|trunk)/.test(cls)) this.tagSpan(decal, FREEWAY_YEAR, null)
       painted.push({ name, x: px, z: pz })
       dropped += 1
     }
@@ -1944,175 +1564,6 @@ export class World {
       const b = pts[i]
       place(b.x, b.z, b.y, b.x - a.x, b.z - a.z)
     }
-  }
-
-  private shiftLine(pts: { x: number; y: number; z: number }[], offset: number): { x: number; y: number; z: number }[] {
-    return pts.map((p, i) => {
-      const prev = pts[Math.max(0, i - 1)]
-      const next = pts[Math.min(pts.length - 1, i + 1)]
-      let dx = next.x - prev.x
-      let dz = next.z - prev.z
-      const len = Math.hypot(dx, dz) || 1
-      dx /= len
-      dz /= len
-      const x = p.x - dz * offset
-      const z = p.z + dx * offset
-      return { x, y: this.height.sample(x, z), z }
-    })
-  }
-
-  /** Planes down the median, sweetgums on the pavers, pears at the grey crossings [S, SIMP]. */
-  /** Which side the other carriageway is on, -1 or 1, when most of this road has one. */
-  private pairSide(pts: { x: number; y: number; z: number }[], name: string): number {
-    let votes = 0
-    for (let i = 0; i < pts.length; i++) {
-      const [dx, dz] = heading(pts, i)
-      votes += Math.sign(this.sibling(pts[i].x, pts[i].z, dx, dz, name))
-    }
-    return Math.abs(votes) > pts.length * 0.55 ? Math.sign(votes) : 0
-  }
-
-  /**
-   * One direction of a divided street: two lanes, parking at the outer curb, a sidewalk, and
-   * this side's half of the planted median. The other carriageway draws the rest.
-   */
-  private dividedRoad(
-    pts: { x: number; y: number; z: number }[],
-    name: string,
-    inward: number,
-    out: { walk: MeshBuilder; soil: MeshBuilder; casing: MeshBuilder; asphalt: MeshBuilder; paint: MeshBuilder },
-    colors: { asphalt: THREE.Color; walk: THREE.Color; curb: THREE.Color; white: THREE.Color },
-    planted: { median: { x: number; z: number }[] } | null,
-  ): void {
-    const inner = 3.35
-    const outer = 5.65
-    const mid = (outer - inner) / 2
-    this.carveCorridor(this.shiftLine(pts, -inward * 2.2), 16.5, 0.04)
-    this.groundRibbon(out.walk, this.shiftLine(pts, -inward * (outer + 2)), 4, colors.walk, 0.05)
-    this.groundRibbon(out.casing, this.shiftLine(pts, -inward * mid), inner + outer + 0.5, colors.curb, 0.075)
-    this.groundRibbon(out.asphalt, this.shiftLine(pts, -inward * mid), inner + outer, colors.asphalt, 0.1)
-    const bed = new THREE.Color(planted ? 0x6a5540 : 0x76804f)
-    for (const run of this.betweenJunctions(pts, name, 3.2)) {
-      this.offsetRibbon(out.paint, run, 0.12, colors.white, 0.16, inward * (inner - 0.25))
-      this.offsetRibbon(out.paint, run, 0.12, colors.white, 0.16, -inward * (inner + 0.05))
-      this.dashes(out.paint, run, colors.white, 0)
-      // Parking bays along the outer curb.
-      for (let i = 1; i < run.length; i += 2) {
-        const [dx, dz] = heading(run, i)
-        const at = (o: number, s: number) => ({ x: run[i].x - dz * o + dx * s, z: run[i].z + dx * o + dz * s })
-        const a = at(-inward * (inner + 0.05), -0.05)
-        const b = at(-inward * (outer - 0.1), -0.05)
-        const y = this.height.sample(a.x, a.z) + 0.16
-        const y2 = this.height.sample(b.x, b.z) + 0.16
-        out.paint.tri(a.x, y, a.z, b.x, y2, b.z, a.x + dx * 0.1, y, a.z + dz * 0.1, colors.white)
-        out.paint.tri(b.x, y2, b.z, b.x + dx * 0.1, y2, b.z + dz * 0.1, a.x + dx * 0.1, y, a.z + dz * 0.1, colors.white)
-      }
-      const rim: { x: number; y: number; z: number }[] = []
-      const heart: { x: number; y: number; z: number }[] = []
-      const flush = () => {
-        if (rim.length > 1) {
-          this.band(out.soil, rim, heart, bed, 0.085)
-          this.groundRibbon(out.casing, rim, 0.3, colors.curb, 0.12)
-        }
-        rim.length = 0
-        heart.length = 0
-      }
-      for (let i = 0; i < run.length; i++) {
-        const [dx, dz] = heading(run, i)
-        const gap = this.sibling(run[i].x, run[i].z, dx, dz, name)
-        if (Math.sign(gap) !== inward || Math.abs(gap) / 2 < inner + 0.45) {
-          flush()
-          continue
-        }
-        rim.push({ x: run[i].x - dz * inward * (inner + 0.15), y: 0, z: run[i].z + dx * inward * (inner + 0.15) })
-        heart.push({ x: run[i].x - (dz * gap) / 2, y: 0, z: run[i].z + (dx * gap) / 2 })
-      }
-      flush()
-      if (!planted) continue
-      for (let i = 1; i < run.length; i++) {
-        const [dx, dz] = heading(run, i)
-        const p = run[i]
-        const gap = this.sibling(p.x, p.z, dx, dz, name)
-        // The two halves share a median, so only the northern one plants it.
-        if (!gap || dx * gap <= 0) continue
-        const half = Math.abs(gap) / 2 - inner - 0.55
-        if (half < 0.15) continue
-        const step = Math.hypot(p.x - run[i - 1].x, p.z - run[i - 1].z)
-        for (let d = 0; d < step; d += 1.25) {
-          const k = planted.median.length
-          const off = gap / 2 + (hash01(k * 13) - 0.5) * 2 * half
-          planted.median.push({ x: p.x - dx * d - dz * off, z: p.z - dz * d + dx * off })
-        }
-      }
-    }
-  }
-
-  /** Ground between two lines with matching points. */
-  private band(out: MeshBuilder, a: { x: number; z: number }[], b: { x: number; z: number }[], color: THREE.Color, lift: number): void {
-    const y = (p: { x: number; z: number }) => this.height.sample(p.x, p.z) + lift
-    for (let i = 1; i < a.length; i++) {
-      const [p, q, r, s] = [a[i - 1], b[i - 1], a[i], b[i]]
-      out.tri(p.x, y(p), p.z, q.x, y(q), q.z, r.x, y(r), r.z, color)
-      out.tri(q.x, y(q), q.z, s.x, y(s), s.z, r.x, y(r), r.z, color)
-    }
-  }
-
-  /** Bold lane paint: white edges, yellow center, white dividers from the lane count. */
-  private lanePaint(
-    paint: MeshBuilder,
-    pts: { x: number; y: number; z: number }[],
-    width: number,
-    lanes: number,
-    oneway: boolean,
-    white: THREE.Color,
-    yellow: THREE.Color,
-  ): void {
-    const edge = Math.max(0.55, width * 0.5 - 0.28)
-    this.offsetRibbon(paint, pts, 0.16, white, 0.16, edge)
-    this.offsetRibbon(paint, pts, 0.16, white, 0.16, -edge)
-    const count = Math.max(1, lanes)
-    if (count >= 2 && !oneway) {
-      this.offsetRibbon(paint, pts, 0.14, yellow, 0.17, 0.16)
-      this.offsetRibbon(paint, pts, 0.14, yellow, 0.17, -0.16)
-    } else if (count >= 2) {
-      this.dashes(paint, pts, white, 0)
-    }
-    if (count >= 3) {
-      const span = width * 0.5 - 0.7
-      for (let lane = 1; lane < count; lane++) {
-        const off = -span + (span * 2 * lane) / count
-        if (Math.abs(off) < 0.35) continue
-        this.dashes(paint, pts, white, off)
-      }
-    }
-  }
-
-  private offsetRibbon(
-    builder: MeshBuilder,
-    pts: { x: number; y: number; z: number }[],
-    width: number,
-    color: THREE.Color,
-    lift: number,
-    offset: number,
-  ): void {
-    const ground = (x: number, z: number) => this.height.sample(x, z)
-    if (Math.abs(offset) < 0.02) {
-      appendRibbon(builder, pts, width, color, lift, ground)
-      return
-    }
-    const shifted = pts.map((p, i) => {
-      const prev = pts[Math.max(0, i - 1)]
-      const next = pts[Math.min(pts.length - 1, i + 1)]
-      let dx = next.x - prev.x
-      let dz = next.z - prev.z
-      const len = Math.hypot(dx, dz) || 1
-      dx /= len
-      dz /= len
-      const x = p.x + -dz * offset
-      const z = p.z + dx * offset
-      return { x, y: ground(x, z), z }
-    })
-    appendRibbon(builder, shifted, width, color, lift, ground)
   }
 
   private addStreetName(group: THREE.Group, name: string, x: number, z: number, bx: number, bz: number, y: number): THREE.Mesh {
@@ -2189,102 +1640,6 @@ export class World {
       mesh.matrix.makeBasis(right, up, normal)
       mesh.matrix.setPosition(mesh.position.x, mesh.position.y, mesh.position.z)
     }
-  }
-
-  private dashes(builder: MeshBuilder, pts: { x: number; y: number; z: number }[], color: THREE.Color, offset = 0): void {
-    const dash = 3
-    const gap = 6
-    let carry = 0
-    for (let i = 0; i < pts.length - 1; i++) {
-      const a = pts[i]
-      const b = pts[i + 1]
-      const dx = b.x - a.x
-      const dz = b.z - a.z
-      const len = Math.hypot(dx, dz)
-      if (len < 0.3) continue
-      const ux = dx / len
-      const uz = dz / len
-      const rx = -uz
-      const rz = ux
-      let d = carry
-      while (d < len) {
-        const t0 = d
-        const t1 = Math.min(len, d + dash)
-        if (t1 - t0 > 0.45) {
-          const c0x = a.x + ux * t0 + rx * offset
-          const c0z = a.z + uz * t0 + rz * offset
-          const c1x = a.x + ux * t1 + rx * offset
-          const c1z = a.z + uz * t1 + rz * offset
-          const y0 = this.height.sample(c0x, c0z) + 0.2
-          const y1 = this.height.sample(c1x, c1z) + 0.2
-          const hw = 0.06
-          builder.tri(c0x - rx * hw, y0, c0z - rz * hw, c0x + rx * hw, y0, c0z + rz * hw, c1x - rx * hw, y1, c1z - rz * hw, color)
-          builder.tri(c0x + rx * hw, y0, c0z + rz * hw, c1x + rx * hw, y1, c1z + rz * hw, c1x - rx * hw, y1, c1z - rz * hw, color)
-        }
-        d += dash + gap
-      }
-      carry = Math.max(0, d - len)
-    }
-  }
-
-  private addLanduse(group: THREE.Group, rows: unknown[][]): void {
-    const pads = new MeshBuilder()
-    const color = new THREE.Color(0x5f7d38)
-    for (const raw of rows) {
-      if (!Array.isArray(raw) || raw.length < 8) continue
-      if (String(raw[0]) !== 'park') continue
-      const poly: number[] = []
-      for (let i = 2; i < raw.length; i++) poly.push(Number(raw[i]))
-      const contour: THREE.Vector2[] = []
-      for (let i = 0; i < poly.length; i += 2) contour.push(new THREE.Vector2(poly[i], poly[i + 1]))
-      let faces: number[][] = []
-      try {
-        faces = THREE.ShapeUtils.triangulateShape(contour, [])
-      } catch {
-        faces = []
-      }
-      for (const face of faces) {
-        const pts = face.map((idx) => {
-          const x = poly[idx * 2]
-          const z = poly[idx * 2 + 1]
-          return { x, y: this.height.sample(x, z) + 0.03, z }
-        })
-        if (pts.length < 3) continue
-        pads.tri(pts[0].x, pts[0].y, pts[0].z, pts[1].x, pts[1].y, pts[1].z, pts[2].x, pts[2].y, pts[2].z, color)
-      }
-    }
-    this.addMesh(group, pads, this.skinMats.turf, false, true)
-  }
-
-  /** Continental crosswalks: bars along the lane, from curb to curb. */
-  private addCrossings(group: THREE.Group, rows: number[][]): void {
-    const stripe = new MeshBuilder()
-    const white = new THREE.Color(town.crosswalk)
-    for (const cross of rows) {
-      if (cross.length < 3) continue
-      const [x, z, ang] = cross
-      const fx = Math.sin(ang)
-      const fz = -Math.cos(ang)
-      const rx = Math.cos(ang)
-      const rz = Math.sin(ang)
-      const half = Math.min(8, (this.nearestRoad(x, z, 12)?.w ?? 9) * 0.5) - 0.35
-      const count = Math.max(3, Math.floor((half * 2) / 1.15))
-      const at = (across: number, along: number) => {
-        const px = x + rx * across + fx * along
-        const pz = z + rz * across + fz * along
-        return [px, this.height.sample(px, pz) + 0.17, pz] as const
-      }
-      for (let k = 0; k < count; k++) {
-        const c = -half + ((k + 0.5) * half * 2) / count
-        const a = at(c - 0.26, -1.5)
-        const b = at(c + 0.26, -1.5)
-        const d = at(c - 0.26, 1.5)
-        const e = at(c + 0.26, 1.5)
-        stripe.tri(...a, ...b, ...d, white)
-        stripe.tri(...b, ...e, ...d, white)
-      }
-    }
-    this.addMesh(group, stripe, this.lineMat, false)
   }
 
   private addLabels(group: THREE.Group, data: VectorTile, rich: boolean, signs: SignBoard, fronts: Front[]): void {
@@ -2633,199 +1988,16 @@ export class World {
     group.add(mesh)
   }
 
+  /** A pin over each of the bigger lots. */
   private addParking(group: THREE.Group, lots: number[][]): void {
-    const b = new MeshBuilder()
-    const lines = new MeshBuilder()
-    const color = new THREE.Color(town.asphalt)
-    const paint = new THREE.Color(town.laneWhite)
-    const boxes: number[][] = []
-    for (const lot of lots) {
-      if (lot.length < 6) continue
-      let minX = Infinity
-      let maxX = -Infinity
-      let minZ = Infinity
-      let maxZ = -Infinity
-      let sx = 0
-      let sz = 0
+    for (const lot of lots.filter((shape) => shape.length >= 6).slice(0, 4)) {
       const n = lot.length / 2
+      let [sx, sz] = [0, 0]
       for (let i = 0; i < n; i++) {
-        const x = lot[i * 2]
-        const z = lot[i * 2 + 1]
-        sx += x
-        sz += z
-        if (x < minX) minX = x
-        if (x > maxX) maxX = x
-        if (z < minZ) minZ = z
-        if (z > maxZ) maxZ = z
+        sx += lot[i * 2] / n
+        sz += lot[i * 2 + 1] / n
       }
-      sx /= n
-      sz /= n
-      const inset = 0
-      const shaped: number[] = []
-      for (let i = 0; i < n; i++) {
-        const x = lot[i * 2]
-        const z = lot[i * 2 + 1]
-        shaped.push(sx + (x - sx) * (1 - inset), sz + (z - sz) * (1 - inset))
-      }
-      const contour: THREE.Vector2[] = []
-      let sMinX = Infinity
-      let sMaxX = -Infinity
-      let sMinZ = Infinity
-      let sMaxZ = -Infinity
-      for (let i = 0; i < shaped.length; i += 2) {
-        const x = shaped[i]
-        const z = shaped[i + 1]
-        contour.push(new THREE.Vector2(x, z))
-        if (x < sMinX) sMinX = x
-        if (x > sMaxX) sMaxX = x
-        if (z < sMinZ) sMinZ = z
-        if (z > sMaxZ) sMaxZ = z
-      }
-      let faces: number[][] = []
-      try {
-        faces = THREE.ShapeUtils.triangulateShape(contour, [])
-      } catch {
-        faces = []
-      }
-      for (const face of faces) {
-        const pts = face.map((idx) => {
-          const x = shaped[idx * 2]
-          const z = shaped[idx * 2 + 1]
-          return { x, y: this.height.sample(x, z) + 0.07, z }
-        })
-        if (pts.length < 3) continue
-        b.tri(pts[0].x, pts[0].y, pts[0].z, pts[1].x, pts[1].y, pts[1].z, pts[2].x, pts[2].y, pts[2].z, color)
-      }
-      this.stallLines(lines, sMinX, sMaxX, sMinZ, sMaxZ, paint, lot)
-      const w = sMaxX - sMinX
-      const d = sMaxZ - sMinZ
-      if (Math.max(w, d) >= 14 && Math.min(w, d) >= 8) boxes.push(lot)
-    }
-    const geo = b.geometry()
-    if (!geo) return
-    const mesh = new THREE.Mesh(geo, this.roadMat)
-    mesh.receiveShadow = true
-    mesh.userData.unique = true
-    group.add(mesh)
-    const stalls = lines.geometry()
-    if (stalls) {
-      const paintMesh = new THREE.Mesh(stalls, this.lineMat)
-      paintMesh.userData.unique = true
-      paintMesh.renderOrder = 2
-      group.add(paintMesh)
-    }
-    if (boxes.length) this.addLotCars(group, boxes)
-    let pins = 0
-    for (const lot of lots) {
-      if (lot.length < 6 || pins >= 4) continue
-      let sx = 0
-      let sz = 0
-      const n = lot.length / 2
-      for (let i = 0; i < n; i++) {
-        sx += lot[i * 2]
-        sz += lot[i * 2 + 1]
-      }
-      this.addPin(group, sx / n, sz / n, poiAccent('parking'))
-      pins += 1
+      this.addPin(group, sx, sz, poiAccent('parking'))
     }
   }
-
-  private insideLot(x: number, z: number, lot: number[]): boolean {
-    const n = lot.length / 2
-    let inside = false
-    for (let i = 0, j = n - 1; i < n; j = i++) {
-      const xi = lot[i * 2]
-      const zi = lot[i * 2 + 1]
-      const xj = lot[j * 2]
-      const zj = lot[j * 2 + 1]
-      if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi || 1e-9) + xi) inside = !inside
-    }
-    return inside
-  }
-
-  private stallLines(lines: MeshBuilder, minX: number, maxX: number, minZ: number, maxZ: number, color: THREE.Color, lot: number[]): void {
-    const w = maxX - minX
-    const d = maxZ - minZ
-    if (Math.max(w, d) < 14 || Math.min(w, d) < 8) return
-    const alongX = w >= d
-    const span = alongX ? w : d
-    const cross = alongX ? d : w
-    const gap = 8.2
-    const depth = Math.min(7.2, cross * 0.26)
-    const count = Math.floor((span - 4) / gap)
-    if (count < 2) return
-    const mark = (x0: number, z0: number, x1: number, z1: number) => {
-      const mx = (x0 + x1) / 2
-      const mz = (z0 + z1) / 2
-      if (!this.insideLot(mx, mz, lot)) return
-      const dx = x1 - x0
-      const dz = z1 - z0
-      const len = Math.hypot(dx, dz) || 1
-      const half = 0.06
-      const px = (-dz / len) * half
-      const pz = (dx / len) * half
-      const y0 = this.height.sample(x0, z0) + 0.16
-      const y1 = this.height.sample(x1, z1) + 0.16
-      lines.tri(x0 - px, y0, z0 - pz, x0 + px, y0, z0 + pz, x1 - px, y1, z1 - pz, color)
-      lines.tri(x0 + px, y0, z0 + pz, x1 + px, y1, z1 + pz, x1 - px, y1, z1 - pz, color)
-    }
-    for (let s = 0; s < count; s++) {
-      const t = 3 + s * gap
-      if (alongX) {
-        const x = minX + t
-        mark(x, minZ + 1.2, x, minZ + 1.2 + depth)
-        if (cross > 18) mark(x, maxZ - 1.2, x, maxZ - 1.2 - depth)
-      } else {
-        const z = minZ + t
-        mark(minX + 1.2, z, minX + 1.2 + depth, z)
-        if (cross > 18) mark(maxX - 1.2, z, maxX - 1.2 - depth, z)
-      }
-    }
-  }
-
-  /** A few cars in the stalls, so a lot is not only paint. */
-  private addLotCars(group: THREE.Group, lots: number[][]): void {
-    const cars: CarState[] = []
-    for (const lot of lots) {
-      let minX = Infinity
-      let maxX = -Infinity
-      let minZ = Infinity
-      let maxZ = -Infinity
-      for (let i = 0; i < lot.length; i += 2) {
-        minX = Math.min(minX, lot[i])
-        maxX = Math.max(maxX, lot[i])
-        minZ = Math.min(minZ, lot[i + 1])
-        maxZ = Math.max(maxZ, lot[i + 1])
-      }
-      const w = maxX - minX
-      const depth = maxZ - minZ
-      if (w * depth < 280 || Math.min(w, depth) < 9) continue
-      // Rows of stalls along the long side, about half of them taken.
-      const long = w >= depth
-      const run = long ? w : depth
-      const across = long ? depth : w
-      let placed = 0
-      for (let row = 3; row < across - 2.5 && placed < 26; row += row % 2 === 1 ? 5.4 : 11.6) {
-        for (let s = 1.8; s < run - 1.4 && placed < 26; s += 2.85) {
-          const x = long ? minX + s : minX + row
-          const z = long ? minZ + row : minZ + s
-          const seed = Math.round(x * 7 + z * 13)
-          if (hash01(seed) > 0.5) continue
-          if (!this.insideLot(x, z, lot) || Math.hypot(x - 452, z + 426) < 12 || this.blockers.roofAt(x, z) != null) continue
-          const nose = (long ? 0 : Math.PI / 2) + (hash01(seed + 5) > 0.7 ? Math.PI : 0)
-          cars.push(parkedCar(x, this.height.sample(x, z) + 0.08, z, nose + (hash01(seed + 9) - 0.5) * 0.05, seed))
-          placed += 1
-        }
-      }
-    }
-    if (cars.length) this.parkedCars.set(group.name, [...(this.parkedCars.get(group.name) ?? []), ...cars])
-  }
-}
-
-/** Unit direction of travel at a point of a line. */
-function heading(pts: { x: number; z: number }[], i: number): [number, number] {
-  const a = pts[Math.max(0, i - 1)]
-  const b = pts[Math.min(pts.length - 1, i + 1)]
-  const len = Math.hypot(b.x - a.x, b.z - a.z) || 1
-  return [(b.x - a.x) / len, (b.z - a.z) / len]
 }
