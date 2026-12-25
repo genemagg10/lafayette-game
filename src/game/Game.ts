@@ -13,6 +13,8 @@ import { ChaseCamera, type Motion } from './camera.ts'
 import { Input } from './input.ts'
 import { AudioBus } from './audio.ts'
 import { Atmosphere } from './atmosphere.ts'
+import type { Bus, Buses, Call } from './buses.ts'
+import { BusSeat } from './passenger.ts'
 import { Traffic, type Mover } from './traffic.ts'
 import { Collectibles } from './collectibles.ts'
 import { Discover, type ViewSpot } from './discover.ts'
@@ -64,7 +66,11 @@ import { START } from './start.ts'
 import { StreetAtlas } from './streets.ts'
 import type { CamKind, CamMode, Meta, RideKind, Road, WaterFile } from './types.ts'
 
-type Mount = Bike | Car | Wagon | Helicopter
+type Mount = Bike | Car | Wagon | Helicopter | BusSeat
+
+/** When a bus gets to a stop, as the board there puts it. */
+const when = ({ seconds, left }: { seconds: number; left: number }) =>
+  left < 1 ? 'here now' : left < 60 ? 'pulling in' : seconds < 45 ? 'coming up the road' : `${Math.round(seconds / 60) || 1} min away`
 
 let softenedNoted = false
 
@@ -118,6 +124,7 @@ export class Game {
   private feel!: Feel
   private litter!: Litter
   private readonly eye = new THREE.Vector3()
+  private busSeat!: BusSeat
   private garage!: Garage
   /** Slowing down to hop out. */
   private leaving = false
@@ -386,6 +393,12 @@ export class Game {
       this.traffic.onChirp = (distance) => {
         if (distance < 60) this.audio.chirpChirp()
       }
+      this.busSeat = new BusSeat((bus, dt) => this.traffic.driveBus(bus, dt, null))
+      this.scene.add(this.busSeat.group)
+      this.traffic.onDoors = (bus, open, distance) => {
+        if (distance < 70) this.audio.doors(open, distance)
+        if (bus.ridden && !open) this.hud.toast(`Next stop: ${this.nextStop(bus)}`)
+      }
       this.garage = new Garage(this.scene, this.traffic, this.world, base)
       this.traffic.onHome = () => {
         this.audio.chirpChirp()
@@ -439,8 +452,11 @@ export class Game {
       this.focus.set(START.x, 160, START.z)
       this.furnish(height)
       void this.getJSON<FixturesFile>(`${base}data/fixtures.json`)
-        .then((file) => this.world.chore(this.world.equip(file)))
-        .catch((err) => console.warn('poles and docks unavailable', err))
+        .then((file) => {
+          this.world.chore(this.world.equip(file))
+          this.traffic.runBuses(file.bus, file.stops)
+        })
+        .catch((err) => console.warn('poles, docks and buses unavailable', err))
       void loadDoors(base)
         .then((doors) => this.world.homes.address(doors))
         .catch((err) => console.warn('house numbers unavailable', err))
@@ -544,6 +560,8 @@ export class Game {
           heading,
           look: this.cam.mode === 'cine' ? heading : this.cam.yaw,
           rides: rides.map(({ icon, ride }) => ({ icon, x: ride.x, z: ride.z })),
+          buses: this.traffic.buses?.all.filter((bus) => !bus.ridden) ?? [],
+          afoot: this.ride === 'foot' || this.active instanceof BusSeat,
           year: ERA_BY_ID[this.eraId].year,
         }
       },
@@ -555,9 +573,16 @@ export class Game {
       lead: () => this.lead,
       course: () => this.fun?.running?.way ?? null,
       landmarks: () => this.discover.openPlaces(),
+      stops: () => this.traffic.buses?.calls ?? [],
+      due: ({ x, z }) => {
+        const line = this.traffic.buses
+        const stop = line?.stopAt(x, z, 1)
+        return line && stop ? `The next one is ${when(line.due(stop))}.` : ''
+      },
+      busWay: () => this.traffic.buses?.way() ?? [],
       activities: () => this.fun?.marks() ?? [],
       hall: () => this.discover.hall(),
-      riding: () => going(this.who()),
+      riding: () => this.going,
       way: (spot, by) => {
         const { x, z } = this.position()
         return this.way(x, z, spot.x, spot.z, by)
@@ -580,6 +605,11 @@ export class Game {
   private toggleMap(open = !this.mapped): void {
     if (open && document.pointerLockElement) document.exitPointerLock()
     this.map?.toggle(open)
+  }
+
+  /** How the player would set off from here. Somebody on the bus walks the rest. */
+  private get going(): Going {
+    return this.active instanceof BusSeat ? 'foot' : going(this.who())
   }
 
   /** What the player is being led to: a food run gives way to a place they picked themselves. */
@@ -612,7 +642,7 @@ export class Game {
     this.toggleMap(false)
     if (this.portals?.inside || this.portals?.locked) this.portals.forceExit()
     if (this.mode === 'pause') this.resume()
-    const called = by !== going(this.who())
+    const called = by !== this.going
     if (called) this.chooseTravel(by === 'foot' ? 'walk' : by)
     this.faceAlong(spot, by, called)
     this.fun?.go(spot)
@@ -907,7 +937,6 @@ export class Game {
     const streamX = this.mode === 'title' ? this.camera.position.x : memory && portals ? portals.holdX : pos.x
     const streamZ = this.mode === 'title' ? this.camera.position.z : memory && portals ? portals.holdZ : pos.z
     const airborne = this.mode === 'title' || this.ride === 'heli' || this.walker.flying
-    this.world.labelled = !this.picking
     this.world.update(streamX, streamZ, airborne, this.camera, this.atmo.time)
     if (!this.unveiling && this.world.finished.length) void this.unveil()
     // The patch under your own feet fades as you leave the ground.
@@ -926,7 +955,12 @@ export class Game {
     if (playing) {
       const camKind: CamKind = this.walker.flying ? 'fly' : this.ride
       const ride = this.active
-      const motion: Motion = { course: ride?.course ?? pos.heading, turbo: ride ? ride.turbo : this.walker.turbo, airborne: ride?.airborne ?? false }
+      const motion: Motion = {
+        course: ride?.course ?? pos.heading,
+        turbo: ride ? ride.turbo : this.walker.turbo,
+        airborne: ride?.airborne ?? false,
+        long: ride instanceof Car || ride instanceof BusSeat ? ride.long : undefined,
+      }
       if (this.cam.mode === 'first') {
         motion.eye = ride?.eye ? ride.group.localToWorld(this.eye.copy(ride.eye)) : this.walker.eyes(this.eye, pos.heading)
         motion.rise = ride ? -ride.group.matrixWorld.elements[9] : 0
@@ -1000,7 +1034,7 @@ export class Game {
     if (this.eraAnim) return
     if (this.input.useEdge) this.use()
     if (this.portals?.locked) return
-    if (this.input.hornEdge) this.horn()
+    if (this.input.hornEdge && !(this.active instanceof BusSeat)) this.horn()
     if (this.ride === 'foot') {
       const f = forwardFromHeading(this.cam.yaw)
       const r = rightFromHeading(this.cam.yaw)
@@ -1054,7 +1088,8 @@ export class Game {
       }
     } else if (this.active) {
       this.active.update(dt, this.hands(this.active), this.world)
-      if (this.leaving && !this.active.airborne && Math.abs(this.active.speed) < 2.2) this.dismount()
+      if (this.active instanceof BusSeat) this.rideBus(this.active)
+      if (this.leaving && this.active && !this.active.airborne && Math.abs(this.active.speed) < 2.2) this.dismount()
       this.walker.animate(dt)
       if (this.active === this.wagon && Math.abs(this.wagon.speed) > 0.8) {
         this.hoof -= dt * (0.6 + Math.abs(this.wagon.speed) * 0.09)
@@ -1091,7 +1126,7 @@ export class Game {
       this.rewards.step(here.x, here.z, this.discover.placeCount().found)
       const { input } = this
       this.guide(dt)
-      this.fun?.update(dt, this.who(), { use: input.useEdge, held: input.using, move: Math.min(1, Math.hypot(input.moveX, input.moveY)) }, this.kidId)
+      this.fun?.update(dt, this.who(), { use: input.useEdge && !(this.active instanceof BusSeat), held: input.using, move: Math.min(1, Math.hypot(input.moveX, input.moveY)) }, this.kidId)
     }
     if (this.portals?.inside) this.portals.contain(this.walker.x, this.walker.z, (dx, dz) => this.walker.ease(dx, dz))
     else this.softenEdge(dt)
@@ -1106,9 +1141,13 @@ export class Game {
 
   /** Said once a session for each kind of ride. */
   private coach(ride: Mount): void {
+    const touch = this.input.usingTouch
+    if (ride instanceof BusSeat) {
+      this.hud.toast(`The 6 to ${this.busBound(ride.bus)}. ${touch ? 'Tap Turbo' : 'Hold Shift'} and the driver hurries.`)
+      return
+    }
     if (this.coached.has(ride.kind)) return
     this.coached.add(ride.kind)
-    const touch = this.input.usingTouch
     const turbo = touch ? 'Tap Turbo to keep getting faster.' : 'Hold Shift for turbo.'
     const trick = ride instanceof Car
       ? touch ? 'Hold Drift in a bend, then let go for a boost.' : 'Hold Space in a bend to drift, then let go for a boost.'
@@ -1149,6 +1188,7 @@ export class Game {
   /** Cars are solid, whether they are parked or driving. Hit hard enough, they slide. */
   private bumpCars(): void {
     const ride = this.active
+    if (ride instanceof BusSeat) return
     if (ride === this.heli && this.heli.agl > 2) return
     // A car is tested at its nose and its tail.
     for (const end of ride instanceof Car || ride === this.wagon ? [1.25, -1.25] : [0]) {
@@ -1252,7 +1292,17 @@ export class Game {
       this.hud.toast('This memory couldn’t be opened.')
       return
     }
+    if (this.active instanceof BusSeat) {
+      this.ring(this.active)
+      return
+    }
     if (!this.portals?.inside && this.fun?.use()) return
+    const bus = this.busHere()
+    if (bus) {
+      this.busSeat.board(bus)
+      this.mount(this.busSeat, true)
+      return
+    }
     if (this.ride === 'foot' && !this.walker.flying && !this.nearestRide() && this.nearClock()) {
       this.pause()
       this.hud.toast('Wind the town clock.')
@@ -1298,6 +1348,46 @@ export class Game {
     } else if (!fresh) this.hud.toast(loan.line)
   }
 
+  /** The bus that somebody on foot could step onto. */
+  private busHere(): Bus | null {
+    if (this.ride !== 'foot' || this.walker.flying || this.portals?.inside) return null
+    const { x, y, z } = this.walker
+    const line = this.traffic.buses
+    const bus = line?.boarding(x, z, y, 2.7) ?? null
+    return bus && line?.last(bus) ? null : bus
+  }
+
+  private busBound(bus: Bus | null): string {
+    return (bus && this.traffic.buses?.calls[bus.next].bound) ?? ''
+  }
+
+  private nextStop(bus: Bus): string {
+    return this.traffic.buses?.calls[bus.next].name ?? ''
+  }
+
+  /** Get off if the doors are open. Otherwise ring the bell, or think better of it. */
+  private ring(seat: BusSeat): void {
+    if (!seat.bus) return
+    if (seat.bus.open > 0) {
+      this.dismount()
+      return
+    }
+    seat.rung = !seat.rung
+    if (seat.rung) this.audio.stopBell()
+    this.hud.toast(seat.rung ? `Stop requested: ${this.nextStop(seat.bus)}` : 'Staying on.')
+  }
+
+  /** Let the player off where they asked, and at the last stop whether they did or not. */
+  private rideBus(seat: BusSeat): void {
+    const { bus } = seat
+    const line = this.traffic.buses
+    if (!bus || !line || bus.open <= 0 || bus.v > 0) return
+    const last = line.last(bus)
+    if (!(seat.rung || last) || line.standing(bus) < 1) return
+    this.dismount()
+    if (last) this.hud.toast('End of the line. The 6 back to town leaves from across the road.')
+  }
+
   private mount(ride: Mount, cutCam: boolean): void {
     const last = this.active
     if (last && last !== ride) {
@@ -1325,11 +1415,12 @@ export class Game {
     const ride = this.active
     if (!ride) return
     const right = rightFromHeading(ride.heading)
-    let x = ride.x + right.x * 1.9
-    let z = ride.z + right.z * 1.9
+    const { side, ahead } = ride.out
+    let x = ride.x + right.x * side + right.z * ahead
+    let z = ride.z + right.z * side - right.x * ahead
     if (this.world.isDeep(x, z)) {
-      x = ride.x - right.x * 1.9
-      z = ride.z - right.z * 1.9
+      x = ride.x - right.x * side
+      z = ride.z - right.z * side
     }
     // Set down on a roof, you step out onto the roof, on whichever side has some.
     const roof = ride === this.heli ? this.world.blockers.roofAt(ride.x, ride.z) : null
@@ -1348,7 +1439,8 @@ export class Game {
     this.input.cruise = false
     ride.dip(-0.8)
     if (ride instanceof Car) this.audio.door()
-    if (this.garage.isLoan(ride)) this.garage.giveBack()
+    if (ride instanceof BusSeat) ride.leave()
+    else if (this.garage.isLoan(ride)) this.garage.giveBack()
     else this.settling = { ride, t: 2.5 }
     this.cam.snap(ride.heading)
   }
@@ -1585,6 +1677,19 @@ export class Game {
     }
   }
 
+  /** What a passenger needs to know. */
+  private busNote({ rung }: BusSeat, bus: Bus, touch: boolean): string {
+    const name = this.nextStop(bus)
+    if (bus.open > 0) return touch ? name : `Press E to get off at ${name}`
+    return rung ? `Stopping at ${name}` : touch ? `Next stop: ${name}` : `Press E to get off at ${name}`
+  }
+
+  /** What the board at a real stop says. */
+  private stopNote(stop: Call, line: Buses): string {
+    if (stop === line.calls.at(-1)) return 'From here the 6 goes on to Moraga. Back to town, it leaves from across the road'
+    return `The 6 to ${stop.bound} is ${when(line.due(stop))}`
+  }
+
   private present(pos: { x: number; y: number; z: number; speed: number; agl: number; heading: number }): void {
     const flying = this.ride === 'foot' && this.walker.flying
     const near = this.ride === 'foot' && !flying && !this.portals?.inside ? this.nearestRide() : null
@@ -1592,13 +1697,17 @@ export class Game {
     const clock = this.ride === 'foot' && !flying && !near && !this.portals?.inside && this.nearClock()
     const touch = this.input.usingTouch
     const portal = this.portals?.hint(this.ride === 'foot' && !flying, touch) ?? { prompt: null, use: null }
-    const todo = !portal.use && !this.portals?.inside ? (this.fun?.offer() ?? null) : null
-    const offer = this.ride === 'foot' && !flying && !near && !clock && !this.portals?.inside ? this.garage.offer(pos.x, pos.z, pos.y) : null
-    const pill = portal.use ?? todo ?? (offer ? `Borrow this ${CAR_NAMES[offer.kind]}` : clock ? 'Town clock' : near ? `Hop on ${this.rideName(near)}` : swap ? 'Hop out' : this.ride !== 'foot' ? 'Hop out' : null)
+    const aboard = this.active instanceof BusSeat ? this.active : null
+    const todo = !portal.use && !this.portals?.inside && !aboard ? (this.fun?.offer() ?? null) : null
+    const line = this.portals?.inside ? null : this.traffic.buses
+    const bus = !todo && !portal.use ? this.busHere() : null
+    const stop = this.ride === 'foot' && !flying && !bus && !near && !todo ? (line?.stopAt(pos.x, pos.z, 5) ?? null) : null
+    const offer = this.ride === 'foot' && !flying && !bus && !stop && !near && !clock && !this.portals?.inside ? this.garage.offer(pos.x, pos.z, pos.y) : null
+    const pill = portal.use ?? todo ?? (aboard?.bus ? (aboard.bus.open > 0 ? 'Get off' : aboard.rung ? 'Stay on' : 'Ring the bell') : bus ? 'Ride the bus' : offer ? `Borrow this ${CAR_NAMES[offer.kind]}` : clock ? 'Town clock' : near ? `Hop on ${this.rideName(near)}` : swap ? 'Hop out' : this.ride !== 'foot' ? 'Hop out' : null)
     this.hud.setUseLabel(pill)
-    const wheels = this.ride !== 'foot' && this.ride !== 'heli'
-    this.hud.setContext(flying || this.ride === 'heli' ? 'Up' : this.active instanceof Car ? 'Drift' : this.ride === 'bike' ? 'Hop' : wheels ? null : 'Jump')
-    this.hud.setTurbo(this.active ? this.active.turbo : this.walker.turbo, this.input.cruise, this.ride === 'bike' || this.ride === 'car')
+    const wheels = this.ride !== 'foot' && this.ride !== 'heli' && !aboard
+    this.hud.setContext(flying || this.ride === 'heli' ? 'Up' : this.active instanceof Car ? 'Drift' : this.ride === 'bike' ? 'Hop' : wheels || aboard ? null : 'Jump')
+    this.hud.setTurbo(this.active ? this.active.turbo : this.walker.turbo, this.input.cruise, this.ride === 'bike' || (this.ride === 'car' && !aboard))
     this.hud.setPedals(wheels ? 'Go' : null, wheels ? 'Brake' : flying || this.ride === 'heli' ? 'Down' : null)
     const prompt = portal.prompt
       ? portal.prompt
@@ -1606,6 +1715,12 @@ export class Game {
       ? touch || this.fun?.panel.speaking
         ? ''
         : `Press E: ${todo}`
+      : aboard?.bus
+      ? this.busNote(aboard, aboard.bus, touch)
+      : bus
+      ? `${touch ? 'The' : 'Press E to ride the'} 6 to ${this.busBound(bus)}`
+      : stop && line
+      ? this.stopNote(stop, line)
       : near
       ? touch
         ? ''
@@ -1804,7 +1919,7 @@ export class Game {
     this.discover.setYear(spec.year)
     this.world.setEra(spec.year)
     this.fun?.setLive(id === 'today')
-    if (this.active && this.garage.isLoan(this.active)) this.dismount()
+    if (this.active && (this.garage.isLoan(this.active) || this.active instanceof BusSeat)) this.dismount()
     this.garage.clear()
     this.traffic.setYear(spec.year)
     this.litter.setYear(spec.year)

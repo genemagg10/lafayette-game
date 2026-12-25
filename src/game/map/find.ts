@@ -35,7 +35,7 @@ export class Finder {
   fill(spots: Spot[]): void {
     this.entries = spots.map((spot) => {
       const all = plain(spot.name)
-      return { spot, all, words: all.split(' ') }
+      return { spot, all, words: `${all} ${spot.also ?? ''}`.split(' ') }
     })
   }
 

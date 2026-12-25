@@ -108,7 +108,10 @@ export class Picture {
   private csm: CSMShadowNode | null = null
   /** Everything the current post chain holds on the GPU. */
   private chain: { dispose: () => void }[] = []
-  /** Where the town is drawn, before the post chain. */
+  /**
+   * Where the town is drawn, before the post chain. It stays for the life of the renderer: with a
+   * new one per chain, whatever was being compiled for the old one came to nothing.
+   */
   private canvasPass: PassNode | null = null
   /** When the device was lost, in the last few minutes. */
   private losses: number[] = []
@@ -332,6 +335,8 @@ export class Picture {
     this.clearShadows()
     for (const part of this.chain) part.dispose()
     this.chain = []
+    this.canvasPass?.dispose()
+    this.canvasPass = null
     try {
       this.env?.dispose()
     } catch (err) {
@@ -516,9 +521,8 @@ export class Picture {
   private compose(): void {
     const asNode = (value: unknown) => value as never
     const old = this.chain
-    const scenePass = pass(this.scene, this.camera)
-    this.chain = [scenePass]
-    this.canvasPass = scenePass
+    const scenePass = (this.canvasPass ??= pass(this.scene, this.camera))
+    this.chain = []
     const color = scenePass.getTextureNode('output')
     let picture: unknown = color.rgb
 

@@ -25,9 +25,11 @@ const HOOD = 1.05
 /** Seconds of turbo until it is flat out. */
 const BUILD = 2.6
 
-abstract class Vehicle {
+export abstract class Vehicle {
   readonly group = new THREE.Group()
   readonly seat = new THREE.Object3D()
+  /** Where you stand after getting out: metres to the right of its middle, and ahead. */
+  readonly out = { side: 1.9, ahead: 0 }
   /** Where the first-person view sits, or null for the rider's own eyes. */
   eye: THREE.Vector3 | null = null
   x = 0
@@ -526,6 +528,7 @@ export class Car extends Vehicle {
     this.radius = model.radius
     this.long = model.long
     this.wide = model.wide
+    this.out.side = model.wide / 2 + 0.97
     this.seat.position.set(...model.seat)
     // Just ahead of the windshield, so the hood fills the foot of the view.
     const at = model.body.getAttribute('position')

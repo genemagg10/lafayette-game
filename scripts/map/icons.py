@@ -15,7 +15,7 @@ HERE = Path(__file__).resolve().parent
 LUCIDE = Path(sys.argv[1])
 OUT = HERE.parents[1] / "src/game/map/icons.ts"
 ALSO = """train-front library clapperboard sailboat binoculars tree-pine droplets scroll-text house map-pin star car bird
-helicopter footprints bike palette fish-symbol flag cross signpost trophy tree-deciduous milestone""".split()
+helicopter footprints bike bus-front palette fish-symbol flag cross signpost trophy tree-deciduous milestone""".split()
 # Not in Lucide.
 OWN = {
     "star-of-david": "M12 2.5 20.2 16.8H3.8ZM12 21.5 3.8 7.2h16.4Z",

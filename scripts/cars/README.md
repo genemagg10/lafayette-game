@@ -19,4 +19,4 @@ A car file holds `body`, `glass` and `wheel` for the nearest few, `mid` (5,200 t
 - **Another car:** add an entry to `KINDS` in `kinds.py`, then its name to `CAR_KINDS`, `MIX` and `FEEL` in the game. They are nobody's real make, and should stay that way.
 - **Another surface:** a line in `look.py`, at the end, for the order counts.
 - **The helicopter and wagon** are in `craft.py`. The game sets the helicopter's skids down at 0.24 m.
-- The bus is 12.1 m long and 2.56 m wide, with its doors on the right. It has no route yet, so nothing in town draws it.
+- The bus is 12.1 m long and 2.56 m wide, with its doors on the right. The game shows one of the two places on its front sign and lights it inside after dark, both by the fourth value of `paint` (`src/game/carpaint.ts`).

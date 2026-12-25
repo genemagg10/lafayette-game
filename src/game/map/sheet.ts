@@ -12,7 +12,7 @@ import { aim, locate, project, type Chart, type View, type Way } from './chart.t
 import { INKS, KINDS, badge } from './colors.ts'
 import type { Finder } from './find.ts'
 import { minutes, turnArrow } from './guide.ts'
-import { PIN, arrow, line, mark, pin } from './marks.ts'
+import { PIN, arrow, board, line, mark, pin } from './marks.ts'
 import type { Scene } from './mini.ts'
 import type { Hit, Names } from './names.ts'
 import type { Spot } from './spots.ts'
@@ -30,6 +30,10 @@ export interface SheetHost {
   stop(): void
   /** What is left of the trip under way. */
   trip(): { goal: Spot; left: number; seconds: number } | null
+  /** When the next bus gets to a stop. */
+  due(stop: Spot): string
+  /** The way the bus goes, flat x, z pairs. */
+  busWay(): number[]
   /** How the player gets about now. */
   riding(): Going
   activities(): FunMark[]
@@ -555,6 +559,7 @@ export class Sheet {
     aim(g, view)
     const plan = this.plan
     if (!plan && this.strip.length) this.band(pt)
+    if (!plan && this.chosen?.icon === 'bus-front') this.loop(pt)
     const way = plan && plan.by !== 'fly' ? plan.ways[plan.by] : null
     if (way) {
       const split = way.at.findIndex((v) => v >= way.park - 0.01)
@@ -572,6 +577,7 @@ export class Sheet {
       return [px / this.ratio, py / this.ratio]
     }
     for (const { icon: glyph, x, z } of scene.rides) if (Math.hypot(x - scene.x, z - scene.z) * this.at.k > 16) mark(g, { kind: 'go', icon: glyph }, ...at(x, z), 20)
+    if (this.at.k > 0.25) for (const bus of scene.buses) board(g, ...at(bus.x, bus.z), 18)
     const [x, y] = at(scene.x, scene.z)
     arrow(g, x, y, scene.heading, 30)
     const spot = plan?.spot ?? (this.strip.length ? null : this.chosen)
@@ -588,6 +594,20 @@ export class Sheet {
     g.strokeStyle = INKS.walked
     g.globalAlpha = 0.26
     g.lineWidth = strip[0].road.w + 9 * pt
+    g.stroke()
+    g.globalAlpha = 1
+  }
+
+  /** Where the bus goes, once somebody asks about a stop. */
+  private loop(pt: number): void {
+    const { g } = this
+    const way = this.host.busWay()
+    g.beginPath()
+    for (let i = 0; i < way.length; i += 2) g.lineTo(way[i], way[i + 1])
+    g.lineJoin = g.lineCap = 'round'
+    g.strokeStyle = INKS.bus
+    g.globalAlpha = 0.75
+    g.lineWidth = 4 * pt
     g.stroke()
     g.globalAlpha = 1
   }
@@ -714,7 +734,7 @@ export class Sheet {
   /** A place, and what to do about it. */
   private place(spot: Spot): void {
     const dist = far(this.away(spot))
-    const inside: HTMLElement[] = [this.head(spot, spot.name, `${KINDS[spot.kind].word} · ${dist} away`, () => this.choose(null))]
+    const inside: HTMLElement[] = [this.head(spot, spot.name, `${spot.word ?? KINDS[spot.kind].word} · ${dist} away`, () => this.choose(null))]
     if (spot.kind === 'do') {
       const item = this.host.activities().find((one) => `do ${one.id}` === spot.key)
       if (item) {
@@ -723,6 +743,7 @@ export class Sheet {
         inside.push(make('p', 'map-line', item.pitch), row)
       }
     } else if (spot.kind === 'find') inside.push(make('p', 'map-line', spot.done ? (spot.line ?? '') : 'You haven’t been here yet. Go and see what it is.'))
+    else if (spot.icon === 'bus-front') inside.push(make('p', 'map-line', this.host.due(spot)))
     else if (spot.key.startsWith('street ')) {
       const share = this.host.streets().find((one) => `street ${one.name}` === spot.key)?.share ?? 0
       inside.push(bar(share, share >= 1 ? 'You have walked all of it' : `${percent(share)} walked`))
@@ -811,7 +832,7 @@ export class Sheet {
     if (query) {
       const { x, z } = this.host.scene()
       const found = this.finder.find(query, x, z)
-      rows.push(...found.map((spot) => this.row(spot, KINDS[spot.kind].word)))
+      rows.push(...found.map((spot) => this.row(spot, spot.word ?? KINDS[spot.kind].word)))
       if (!found.length) rows.push(make('p', 'map-none', 'Nothing by that name. Try a street, a shop or a house number.'))
     } else if (tab === 'do') {
       const items = this.host.activities()

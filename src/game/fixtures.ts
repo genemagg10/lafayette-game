@@ -1,11 +1,12 @@
 import * as THREE from 'three'
+import { BUSES_SINCE, type BusFile } from './buses.ts'
 import type { Heightfield } from './height.ts'
 import { Instances } from './instances.ts'
 import { Parts, rgb } from './parts.ts'
 import { UI_FONT } from './pieces.ts'
 import { shorten } from './streetname.ts'
 import { TANKS, type Tank } from './tanks.ts'
-import type { ShoreFile } from './shore.ts'
+import type { Deck, ShoreFile } from './shore.ts'
 import type { WiresFile } from './wires.ts'
 import type { Work } from './slices.ts'
 
@@ -13,8 +14,9 @@ import type { Work } from './slices.ts'
 export interface FixturesFile extends WiresFile {
   /** x and z of each. */
   hydrants: number[]
-  /** x, z, the way the sign faces the road in degrees, 1 for a shelter or 2 for a bench, and the name. */
+  /** x, z, the way the sign faces the road in degrees, 1 for a shelter or 2 for a bench, 4 more for a slab to wait on, and the name. */
   stops: [x: number, z: number, face: number, kind: number, name: string][]
+  bus: BusFile
   shore: ShoreFile
 }
 
@@ -182,7 +184,11 @@ const KIOSK = { x: -1266, z: 343 }
 /** Hydrants, bus stops, water tanks and huts. */
 export class Fixtures {
   readonly root = new THREE.Group()
-  private readonly posts: { x: number; z: number; y: number; r: number }[] = []
+  /** Slabs to wait on at stops that have no sidewalk. */
+  readonly slabs: Deck[] = []
+  /** The signs, shelters and benches of the bus, which came late. */
+  readonly stops = new THREE.Group()
+  private readonly posts: { x: number; z: number; y: number; r: number; bus: boolean }[] = []
   private readonly file: FixturesFile
   private readonly height: Heightfield
   private readonly street: Street
@@ -196,21 +202,33 @@ export class Fixtures {
     this.height = height
     this.street = street
     this.root.name = 'fixtures'
+    this.root.add(this.stops)
     for (let i = 0; i < file.hydrants.length; i += 2) this.stand(file.hydrants[i], file.hydrants[i + 1], 0.17)
-    for (const [x, z] of file.stops) this.stand(x, z, 0.06)
+    for (const [x, z] of file.stops) this.stand(x, z, 0.06, true)
   }
 
-  private stand(x: number, z: number, r: number): void {
-    this.posts.push({ x, z, y: this.height.sample(x, z), r })
+  private stand(x: number, z: number, r: number, bus = false): void {
+    this.posts.push({ x, z, y: this.height.sample(x, z), r, bus })
   }
 
   *around(x: number, z: number, reach: number): Iterable<{ x: number; z: number; y: number; r: number }> {
     const far = reach + 0.2
-    for (const post of this.posts) if (Math.abs(post.x - x) < far && Math.abs(post.z - z) < far) yield post
+    for (const post of this.posts) if (Math.abs(post.x - x) < far && Math.abs(post.z - z) < far && (this.stops.visible || !post.bus)) yield post
   }
 
-  /** `solid` hears about everything too wide to be a post: an outline and the height of its top. */
-  *build(solid: (poly: number[], top: number) => void): Work {
+  /** A strip of concrete along the curb. */
+  private slab(parts: Parts, x: number, z: number, turn: number): void {
+    const [long, deep, up] = [9.4, 1.9, 0.13]
+    const [ax, az] = [(Math.cos(turn) * long) / 2, (Math.sin(turn) * long) / 2]
+    const [from, to] = [this.height.sample(x - ax, z - az), this.height.sample(x + ax, z + az)]
+    const y = (from + to) / 2 + up
+    const place = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0, -turn, Math.atan2(to - from, long), 'YXZ')).setPosition(x, y, z)
+    parts.add(new THREE.BoxGeometry(long, 0.4, deep).translate(0, -0.2, 0), 0xb4afa3, place)
+    this.slabs.push({ x, z, w: deep, d: long, y, turn: turn + Math.PI / 2, rise: to - from })
+  }
+
+  /** `solid` hears about everything too wide to be a post: an outline, the height of its top, and the year it came. */
+  *build(solid: (poly: number[], top: number, since?: number) => void): Work {
     const { file, height } = this
     const paint = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, vertexColors: true })
     this.hydrants = new Instances(hydrant(), paint, 80)
@@ -229,19 +247,20 @@ export class Fixtures {
     yield
     // One piece for each part of town, so that what is out of sight costs nothing.
     const cells = new Map<string, Parts>()
-    const at = (x: number, z: number) => {
+    const at = (x: number, z: number, all = cells) => {
       const key = `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`
-      const made = cells.get(key) ?? new Parts()
-      cells.set(key, made)
+      const made = all.get(key) ?? new Parts()
+      all.set(key, made)
       return made
     }
+    const stops = new Map<string, Parts>()
     const glass: THREE.BufferGeometry[] = []
     const sheet: { pos: number[]; nor: number[]; uv: number[]; index: number[] } = { pos: [], nor: [], uv: [], index: [] }
     for (const [i, [x, z, degrees, kind]] of file.stops.entries()) {
       const y = height.sample(x, z)
       const turn = (degrees * Math.PI) / 180
       const place = new THREE.Matrix4().makeRotationY(-turn).setPosition(x, y, z)
-      const parts = at(x, z)
+      const parts = at(x, z, stops)
       parts.add(new THREE.BoxGeometry(0.05, 2.95, 0.05).translate(0, 1.4, 0), 0x7f8583, place)
       // The blade stands across the road, so whoever comes along it can read it.
       const [u, v] = [(i % cols) / cols, 1 - Math.floor(i / cols) / rows]
@@ -256,14 +275,15 @@ export class Fixtures {
         sheet.index.push(first, first + 1, first + 2, first, first + 2, first + 3)
       }
       const [ox, oz] = [Math.cos(turn), Math.sin(turn)]
-      if (kind === 1) {
-        // Along the pavement from the sign, its back to the shops.
-        const spot = new THREE.Matrix4().makeRotationY(-turn).setPosition(x + ox * 3.1 - Math.sin(turn) * 0.7, y, z + oz * 3.1 + Math.cos(turn) * 0.7)
+      if (kind & 4) this.slab(at(x, z), x - ox * 3.2 - Math.sin(turn) * 0.42, z - oz * 3.2 + Math.cos(turn) * 0.42, turn)
+      if (kind & 1) {
+        // Behind the sign as the bus comes, its back to the shops. The front door opens at the sign.
+        const spot = new THREE.Matrix4().makeRotationY(-turn).setPosition(x - ox * 3.1 - Math.sin(turn) * 0.7, y, z - oz * 3.1 + Math.cos(turn) * 0.7)
         shelter(parts, glass, spot)
         for (const [ax, az, bx, bz] of [[-1.9, 1.42, 1.9, 1.5], [-1.9, 0, -1.8, 1.5], [1.8, 0, 1.9, 1.5]]) {
-          solid([[ax, az], [bx, az], [bx, bz], [ax, bz]].flatMap(([p, q]) => { const c = new THREE.Vector3(p, 0, q).applyMatrix4(spot); return [c.x, c.z] }), y + 2.5)
+          solid([[ax, az], [bx, az], [bx, bz], [ax, bz]].flatMap(([p, q]) => { const c = new THREE.Vector3(p, 0, q).applyMatrix4(spot); return [c.x, c.z] }), y + 2.5, BUSES_SINCE)
         }
-      } else if (kind === 2) bench(parts, new THREE.Matrix4().makeRotationY(-turn).setPosition(x + ox * 1.7, y, z + oz * 1.7))
+      } else if (kind & 2) bench(parts, new THREE.Matrix4().makeRotationY(-turn).setPosition(x - ox * 1.7, y, z - oz * 1.7))
       if (i % 6 === 5) yield
     }
     for (const spot of TANKS) {
@@ -287,11 +307,13 @@ export class Fixtures {
     block(KIOSK.x, KIOSK.z, 0.2, 2.2, 2.6, y + 3)
     yield
     const matte = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.75, vertexColors: true })
-    for (const parts of cells.values()) {
-      const still = new THREE.Mesh(parts.geometry(), matte)
-      still.name = 'fixtures'
-      still.castShadow = still.receiveShadow = true
-      this.root.add(still)
+    for (const [all, group] of [[cells, this.root], [stops, this.stops]] as const) {
+      for (const parts of all.values()) {
+        const still = new THREE.Mesh(parts.geometry(), matte)
+        still.name = 'fixtures'
+        still.castShadow = still.receiveShadow = true
+        group.add(still)
+      }
     }
     const faces = new THREE.BufferGeometry()
     faces.setAttribute('position', new THREE.Float32BufferAttribute(sheet.pos, 3))
@@ -300,13 +322,13 @@ export class Fixtures {
     faces.setIndex(sheet.index)
     const signs = new THREE.Mesh(faces, new THREE.MeshStandardMaterial({ map, roughness: 0.55 }))
     signs.name = 'bus-stops'
-    this.root.add(signs)
+    this.stops.add(signs)
     if (glass.length) {
       const all = new Parts()
       for (const pane of glass) all.add(pane, 0xffffff)
       const panes = new THREE.Mesh(all.geometry(), new THREE.MeshStandardMaterial({ color: 0x9fb4b8, roughness: 0.08, transparent: true, opacity: 0.22, depthWrite: false }))
       panes.name = 'bus-shelters'
-      this.root.add(panes)
+      this.stops.add(panes)
     }
   }
 

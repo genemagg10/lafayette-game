@@ -24,6 +24,8 @@ export interface Motion {
   eye?: THREE.Vector3
   /** How much the nose points up, per metre ahead. */
   rise?: number
+  /** From bumper to bumper, for a ride the camera has to stand back from. */
+  long?: number
 }
 
 const STILL: Motion = { course: 0, turbo: 0, airborne: false }
@@ -154,11 +156,14 @@ export class ChaseCamera {
     // Speed shows in the wider view. Backing off as well soon leaves a flying kid too small to see.
     const aloft = kind === 'fly' || kind === 'heli'
     const pull = 1 + this.elastic * (aloft ? 0.12 : 0.28)
-    const dist = this.dist * (rig.dist / 7) * pull * (cine ? 1.45 : 1)
+    // A bus is no car: from farther back, over its roof.
+    const more = Math.max(0, (motion.long ?? 0) - 5.4)
+    const tall = rig.look + more * 0.16
+    const dist = (this.dist * (rig.dist / 7) + more * 0.85) * pull * (cine ? 1.45 : 1)
     const dx = -Math.sin(this.yaw) * Math.cos(this.pitch) * dist
     // Orbit the shoulders, not the feet. Aiming at the shoulders from an arm that
     // hung off the feet tipped the view at the sky whenever a wall pulled it in.
-    const dy = rig.look + Math.sin(this.pitch) * dist + (cine ? 0.6 : 0)
+    const dy = tall + Math.sin(this.pitch) * dist + (cine ? 0.6 : 0)
     const dz = Math.cos(this.yaw) * Math.cos(this.pitch) * dist
     let tx = target.x + dx
     let ty = target.y + dy
@@ -172,7 +177,7 @@ export class ChaseCamera {
         const t = Math.max(0.12, clip - 0.04)
         tx = target.x + dx * t
         tz = target.z + dz * t
-        ty = target.y + rig.look + (dy - rig.look) * t
+        ty = target.y + tall + (dy - tall) * t
       }
     }
     // A memory is off the map, where the terrain answers with its lowest point, high above the room.
@@ -211,7 +216,7 @@ export class ChaseCamera {
       const { x, y, z } = camera.position
       const up = this.rise * Math.cos(this.yaw - heading) * 4 - Math.sin(this.pitch - 0.17) * 3
       camera.lookAt(x + Math.sin(this.yaw) * 4, y + up, z - Math.cos(this.yaw) * 4)
-    } else camera.lookAt(target.x, target.y + rig.look, target.z)
+    } else camera.lookAt(target.x, target.y + tall, target.z)
     const widen = this.elastic * (aloft ? 18 : 16)
     this.widen *= Math.exp(-2.6 * dt)
     const fov = Math.min(104, cine ? 42 : first ? 74 + widen * 0.6 + this.widen : rig.fov + widen + this.widen)

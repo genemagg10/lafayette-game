@@ -64,6 +64,28 @@ export function dot(g: CanvasRenderingContext2D, { kind, done }: Spot, x: number
   g.stroke()
 }
 
+/** A bus on its way: a green board with the number of its route. */
+export function board(g: CanvasRenderingContext2D, x: number, y: number, size: number): void {
+  const [w, h] = [size * 1.18, size * 0.86]
+  const plate = (grow: number) => {
+    g.beginPath()
+    g.roundRect(x - w / 2 - grow, y - h / 2 - grow, w + grow * 2, h + grow * 2, h * 0.32 + grow)
+  }
+  plate(2.4)
+  g.fillStyle = 'rgba(18, 35, 29, 0.3)'
+  g.fill()
+  plate(1.6)
+  g.fillStyle = '#ffffff'
+  g.fill()
+  plate(0)
+  g.fillStyle = INKS.bus
+  g.fill()
+  g.fillStyle = '#ffffff'
+  g.textAlign = 'center'
+  g.font = `800 ${Math.round(size * 0.78)}px ${UI_FONT}`
+  g.fillText('6', x, y + size * 0.275)
+}
+
 /** The green spade of a California state route. */
 export function shield(g: CanvasRenderingContext2D, x: number, y: number, size: number): void {
   const spade = (s: number) => {

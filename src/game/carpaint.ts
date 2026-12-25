@@ -1,6 +1,6 @@
 import { EnvironmentNode, MeshPhysicalNodeMaterial, type NodeBuilder } from 'three/webgpu'
 import type { Texture } from 'three'
-import { attribute, dot, float, Fn, fwidth, mix, normalView, pmremTexture, positionView, positionViewDirection, sin, smoothstep, step, uniform, vec3 } from 'three/tsl'
+import { attribute, dot, float, Fn, fwidth, mix, normalView, pmremTexture, positionGeometry, positionLocal, positionView, positionViewDirection, sin, smoothstep, step, uniform, varying, vec3 } from 'three/tsl'
 
 type V3 = ReturnType<typeof vec3>
 type V1 = ReturnType<typeof float>
@@ -31,6 +31,9 @@ const street = Fn(([sky]: [V3], builder: NodeBuilder) => {
   const road = vec3(0.4, 0.39, 0.37).mul(bright)
   return mix(mix(walls, light, above), road, below)
 })
+
+/** The light inside a bus. */
+const LIT = vec3(1, 0.92, 0.78)
 
 const probes = new WeakMap<Texture, object>()
 
@@ -64,6 +67,9 @@ function dress(glass: boolean): MeshPhysicalNodeMaterial {
     mat.opacityNode = tint.a.add(tint.a.oneMinus().mul(graze.pow(4).mul(0.9).add(0.04))) as never
     mat.roughnessNode = float(0.08) as never
     mat.metalnessNode = float(0) as never
+    // The side windows of a bus after dark, with the lights on behind them.
+    const side = varying(step(1.1, positionGeometry.x.abs()).mul(smoothstep(-4.9, -4.2, positionGeometry.z)))
+    mat.emissiveNode = LIT.mul(side).mul(step(1.5, paint.w)).mul(carLamps).mul(0.2) as never
     mat.depthWrite = false
     return mat
   }
@@ -77,14 +83,28 @@ function dress(glass: boolean): MeshPhysicalNodeMaterial {
   mat.roughnessNode = surf.x as never
   mat.metalnessNode = surf.y as never
   mat.aoNode = surf.w as never
-  const driven = step(-0.5, paint.w)
+  // A bus adds 2 to its brake light, or 4 on the way to the second place on its sign.
+  const bus = step(1.5, paint.w)
+  const second = step(3.5, paint.w)
+  const brake = paint.w.sub(bus.add(second).mul(2))
+  const driven = step(-0.5, brake)
   const lamps = carLamps.mul(driven)
+  const first = step(0.79, surf.z).mul(step(surf.z, 0.815))
+  const other = step(0.815, surf.z).mul(step(surf.z, 0.85))
+  mat.positionNode = positionLocal.mul(first.mul(second).add(other.mul(second.oneMinus())).mul(bus).oneMinus()) as never
+  // After dark the lights are on inside, but not over the driver. From down the street that is the color of its windows.
+  const at = positionGeometry
+  const behind = smoothstep(-4.9, -4.2, at.z)
+  const cabin = varying(step(at.x.abs(), 1.12).mul(step(0.5, at.y)).mul(step(at.y, 2.88)).mul(step(at.z, 5.8)).mul(behind))
+  const pane = step(surf.x, 0.08).mul(step(0.25, tint.a)).mul(step(tint.a, 0.75)).mul(varying(behind))
+  const aboard = LIT.mul(own.mul(cabin).mul(1.6).add(pane.mul(0.24))).mul(bus).mul(lamps)
   const front = surf.z.sub(0.5).max(0).mul(2)
   const back = float(0.5).sub(surf.z).max(0).mul(2)
   // The thin strips burn by day too, as they do on anything recent.
   const strip = step(0.5, front).mul(step(front, 0.7)).mul(driven)
   mat.emissiveNode = vec3(1, 0.95, 0.86).mul(front.mul(lamps).mul(3.4).add(strip.mul(0.9)))
-    .add(vec3(1, 0.025, 0.015).mul(back).mul(lamps.mul(0.6).add(paint.w.max(0).mul(step(0.75, back).mul(1.9).add(0.5))))) as never
+    .add(vec3(1, 0.025, 0.015).mul(back).mul(lamps.mul(0.6).add(brake.max(0).mul(step(0.75, back).mul(1.9).add(0.5)))))
+    .add(aboard) as never
   return mat
 }
 
@@ -93,7 +113,7 @@ let panes: MeshPhysicalNodeMaterial | null = null
 
 /**
  * Every solid part of every car. Colour and finish are per vertex; `paint` is per car, with the
- * brake light in its fourth value, or -1 when all its lamps are off.
+ * brake light in its fourth value, or -1 when all its lamps are off. A bus has 2 or 4 on top of that.
  */
 export function carMaterial(): MeshPhysicalNodeMaterial {
   body ??= dress(false)

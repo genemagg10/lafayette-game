@@ -5,6 +5,7 @@ import type { AudioBus } from './audio.ts'
 import type { ChaseCamera } from './camera.ts'
 import { Fx } from './fx.ts'
 import type { Input } from './input.ts'
+import { BusSeat } from './passenger.ts'
 import { Bike, Car, Helicopter, Wagon } from './vehicles.ts'
 import type { World } from './world.ts'
 
@@ -34,7 +35,7 @@ export class Feel {
     this.feats = feats
   }
 
-  update(dt: number, ride: Bike | Car | Wagon | Helicopter | null, walker: Walker, input: Input): void {
+  update(dt: number, ride: Bike | Car | Wagon | Helicopter | BusSeat | null, walker: Walker, input: Input): void {
     this.emit += dt
     const beat = this.emit > 1 / 32
     if (beat) this.emit = 0
@@ -46,7 +47,7 @@ export class Feel {
     } else if (turbo < 0.05) this.lit = false
 
     if (ride) {
-      if (ride.landed && !(ride instanceof Helicopter)) this.touchdown(ride)
+      if (ride.landed && !(ride instanceof Helicopter || ride instanceof BusSeat)) this.touchdown(ride)
       if (ride.landed && ride instanceof Helicopter) {
         this.audio.land(ride.landed.hit * 1.5)
         this.cam.kick(ride.landed.hit)
@@ -56,6 +57,7 @@ export class Feel {
     if (ride instanceof Car) this.car(ride, input, beat)
     else if (ride instanceof Bike) this.bike(dt, ride, input, beat)
     else if (ride instanceof Helicopter) this.wash(ride, beat)
+    else if (ride instanceof BusSeat) this.bus(ride)
     else if (ride && beat && Math.abs(ride.speed) > 4) this.dust(ride, 1, 0.8)
     if (!(ride instanceof Car)) for (const id of ['fl', 'fr', 'rl', 'rr']) this.fx.lift(id)
     if (!(ride instanceof Bike)) this.fx.lift('bike')
@@ -132,6 +134,13 @@ export class Feel {
       this.cam.punch(6 + car.payout * 5)
       this.feats.tell('drift', car.payout)
     }
+  }
+
+  /** The hum of the floor, and the engine at the back. */
+  private bus(seat: BusSeat): void {
+    const pace = seat.speed
+    this.audio.engine(0.55, 0.05 + ((pace % 5.5) / 5.5) * 0.3 * Math.min(1, pace / 2), pace > 0.2 && (seat.bus?.brake ?? 1) < 0.5 ? 0.45 : 0)
+    this.audio.tires(0, true, pace * 0.8)
   }
 
   private bike(dt: number, bike: Bike, input: Input, beat: boolean): void {

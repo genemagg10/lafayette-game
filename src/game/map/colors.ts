@@ -47,6 +47,7 @@ export const INKS = {
   walked: '#00694b',
   route: '#2380c3',
   routeCasing: '#ffffff',
+  bus: '#0b7d4e',
   halo: 'rgba(255, 255, 255, 0.94)',
   name: '#46524c',
   mainName: '#2e3a34',

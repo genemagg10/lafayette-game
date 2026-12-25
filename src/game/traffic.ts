@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { Road } from './types.ts'
 import type { World } from './world.ts'
+import { BUSES_SINCE, Buses, type Bus, type BusFile, type Call } from './buses.ts'
 import { carLook, Fleet, type CarState } from './cars.ts'
 import { Flow, type Hurdle } from './flow.ts'
 import { GroundPatches } from './shade.ts'
@@ -146,24 +147,31 @@ class Ring {
   }
 }
 
-interface Driver extends CarState {
+/** Anything with a driver who looks where they are going. */
+interface Rolling extends CarState {
+  v: number
+  wait: number
+  /** Seconds until the driver looks for a stop sign again. */
+  look: number
+  /** The stop sign ahead, and the last one it stopped for. */
+  sign?: Halt | null
+  halted?: Halt | null
+}
+
+interface Driver extends Rolling {
+  /** Seconds it has not moved. */
+  still?: number
   route: Route | null
   d: number
   dir: 1 | -1
   lane: number
   offset: number
-  v: number
   pace: number
-  wait: number
-  look: number
-  /** The stop sign ahead, and the last one it stopped for. */
-  sign?: Halt | null
-  halted?: Halt | null
   /** A borrowed car on its way back. */
   homeward?: boolean
 }
 
-type Halt = ReturnType<World['halts']>[number]
+export type Halt = ReturnType<World['halts']>[number]
 
 /** Something moving that may run into cars. */
 export interface Mover {
@@ -211,6 +219,10 @@ interface Walker {
   hop: number
   person: Person
   route: Route | null
+  /** The bus stop they are waiting at. */
+  stop: Call | null
+  /** Seconds they have been out of sight, on the bus. */
+  gone: number
   d: number
   dir: 1 | -1
   side: number
@@ -269,6 +281,13 @@ export class Traffic {
   /** Spaces whose cars are out on loan. */
   private readonly empty: { x: number; z: number }[] = []
   private readonly flow: Flow | null
+  /** Route 6, once its line is known. */
+  private line: Buses | null = null
+  /** Called when a bus near here opens its doors, or shuts them and pulls out. */
+  onDoors: ((bus: Bus, open: boolean, distance: number) => void) | null = null
+  private time = 0
+  /** Seconds somebody on foot has stood at a bus stop. */
+  private stood = 0
 
   constructor(scene: THREE.Scene, roads: Road[], world: World, lake: { x: number; z: number }, camera: THREE.Camera, base: string) {
     this.world = world
@@ -295,7 +314,7 @@ export class Traffic {
           person.root.scale.setScalar(0.96 + hash01(i * 5) * 0.08)
           person.root.visible = false
           scene.add(person.root)
-          this.walkers.push({ person, route: null, d: 0, dir: 1, side: 1, offset: 0, up: 0, hop: 0, x: 0, y: 0, z: 0, heading: 0, v: 0, pace: 1.15 + hash01(i * 11) * 0.4, phase: i * 1.3 })
+          this.walkers.push({ person, route: null, stop: null, gone: 0, d: 0, dir: 1, side: 1, offset: 0, up: 0, hop: 0, x: 0, y: 0, z: 0, heading: 0, v: 0, pace: 1.15 + hash01(i * 11) * 0.4, phase: i * 1.3 })
         })
         .catch((err) => console.warn('person unavailable', model, err))
     })
@@ -307,6 +326,22 @@ export class Traffic {
     this.quota = tier === 'high' ? { cars: 22, people: 12 } : tier === 'medium' ? { cars: 15, people: 8 } : { cars: 9, people: 5 }
     this.fleet.setQuality(tier)
     this.flow?.setQuality(tier)
+  }
+
+  /** The buses of today. None in years that had none. */
+  get buses(): Buses | null {
+    return this.year >= BUSES_SINCE ? this.line : null
+  }
+
+  runBuses(file: BusFile, stops: ConstructorParameters<typeof Buses>[1]): void {
+    const line = new Buses(file, stops, this.world)
+    const far = (bus: Bus) => Math.hypot(bus.x - this.eye.x, bus.z - this.eye.z)
+    line.onOpen = (bus, call) => {
+      this.onDoors?.(bus, true, far(bus))
+      this.letOff(bus, call)
+    }
+    line.onLeave = (bus) => this.onDoors?.(bus, false, far(bus))
+    this.line = line
   }
 
   setYear(year: number): void {
@@ -331,13 +366,14 @@ export class Traffic {
     const test = (car: CarState) => {
       const ox = x + out.dx - car.x
       const oz = z + out.dz - car.z
-      if (ox * ox + oz * oz > 30 || Math.abs(y - car.y) > 1.35) return false
+      if (Math.abs(y - car.y) > 1.35) return false
       const sin = Math.sin(car.heading)
       const cos = Math.cos(car.heading)
       const along = ox * sin - oz * cos
       const across = ox * cos + oz * sin
-      const halfL = 2.3 + radius
-      const halfW = 0.92 + radius
+      const [long, wide] = this.fleet.half(car.kind)
+      const halfL = long + radius
+      const halfW = wide + radius
       if (Math.abs(along) > halfL || Math.abs(across) > halfW) return false
       const outL = halfL - Math.abs(along)
       const outW = halfW - Math.abs(across)
@@ -360,12 +396,13 @@ export class Traffic {
       const slide = this.slides.get(car)
       const into = -((mover.vx + out.dvx - (slide?.vx ?? 0)) * nx + (mover.vz + out.dvz - (slide?.vz ?? 0)) * nz)
       if (into <= 0.3) return true
-      const share = mover.mass / (mover.mass + CAR_MASS)
+      const heavy = car.kind === 'bus'
+      const share = mover.mass / (mover.mass + (heavy ? 9 : CAR_MASS))
       out.dvx += nx * into * 1.25 * (1 - share)
       out.dvz += nz * into * 1.25 * (1 - share)
       out.force = Math.max(out.force, into)
-      // Too light a touch to shift a parked car.
-      if (into * share < 1.2) return true
+      // Too light a touch to shift a parked car. Nothing shifts a bus.
+      if (heavy || into * share < 1.2) return true
       const push = into * 1.25 * share
       this.knock(car, -nx * push, -nz * push, clamp((oz * nx - ox * nz) * 0.6, -1, 1) * push * 0.2, Math.min(2.2, push * 0.13))
       return true
@@ -398,7 +435,7 @@ export class Traffic {
   quake(x: number, z: number, reach: number, power: number): void {
     for (const car of [...this.standing(x, z, reach), ...this.moving(x, z, reach)]) {
       const d = Math.hypot(car.x - x, car.z - z)
-      if (d > reach) continue
+      if (d > reach || car.kind === 'bus') continue
       const k = 1 - d / reach
       this.knock(car, ((car.x - x) / (d || 1)) * k * power * 0.3, ((car.z - z) / (d || 1)) * k * power * 0.3, 0, power * (0.35 + k * 0.65))
     }
@@ -445,12 +482,13 @@ export class Traffic {
     let best: CarState | null = null
     let near = reach
     const test = (car: CarState) => {
-      if (Math.abs(car.x - x) > 7 || Math.abs(car.z - z) > 7 || Math.abs(car.y - y) > 2) return
+      if (Math.abs(car.x - x) > 9 || Math.abs(car.z - z) > 9 || Math.abs(car.y - y) > 2) return
       const sin = Math.sin(car.heading)
       const cos = Math.cos(car.heading)
       const along = Math.abs((x - car.x) * sin - (z - car.z) * cos)
       const across = Math.abs((x - car.x) * cos + (z - car.z) * sin)
-      const d = Math.hypot(Math.max(0, along - 2.3), Math.max(0, across - 0.92))
+      const [long, wide] = this.fleet.half(car.kind)
+      const d = Math.hypot(Math.max(0, along - long), Math.max(0, across - wide))
       if (d >= near) return
       near = d
       best = car
@@ -470,6 +508,12 @@ export class Traffic {
     }
     if (this.flow?.has(car)) {
       this.flow.release(car)
+      return { home: null, driven: true }
+    }
+    const bus = this.buses?.all.find((it) => it === car)
+    if (bus && this.line) {
+      // The next one along is a good way off.
+      this.line.put(bus, (bus.at + this.line.length / 2) % this.line.length)
       return { home: null, driven: true }
     }
     const driver = this.drivers.find((it) => it === car)
@@ -531,6 +575,8 @@ export class Traffic {
   /** Every car with somebody at the wheel, within about `reach` of a spot. */
   private *moving(x: number, z: number, reach: number): Iterable<CarState & { v: number; wait: number }> {
     for (const car of this.drivers) if (car.route && Math.abs(car.x - x) < reach && Math.abs(car.z - z) < reach) yield car
+    // A bus reaches some way from its middle.
+    for (const bus of this.buses?.all ?? []) if (!bus.ridden && Math.abs(bus.x - x) < reach + 5 && Math.abs(bus.z - z) < reach + 5) yield bus
     if (this.flow) yield* this.flow.near(x, z, reach)
   }
 
@@ -543,8 +589,10 @@ export class Traffic {
   update(dt: number, time: number, px: number, pz: number, py: number, onFoot: boolean, player: Mover): void {
     this.eye.x = px
     this.eye.z = pz
+    this.time = time
     this.sendHome(dt, px, pz)
     this.updateCars(dt, time, px, pz, py, onFoot)
+    this.updateBuses(dt, px, pz, py, onFoot, player)
     this.updateFlow(dt, px, pz, py, player)
     this.slideCars(dt)
     this.updatePeople(dt, px, pz, py, player)
@@ -572,6 +620,7 @@ export class Traffic {
 
   private *everyCar(): Iterable<CarState> {
     for (const car of this.drivers) if (car.route) yield car
+    if (this.buses) yield* this.buses.all
     if (this.flow) yield* this.flow
     const { x, z } = this.camera.position
     yield* this.standing(x, z, this.fleet.range)
@@ -650,6 +699,7 @@ export class Traffic {
   }
 
   private updateCars(dt: number, time: number, px: number, pz: number, py: number, onFoot: boolean): void {
+    const rushed = this.buses?.all.find((bus) => bus.ridden && bus.hurry > 0.2)
     this.drivers.forEach((car, index) => {
       const extra = car.homeward === true
       if (index >= this.quota.cars && !extra) {
@@ -660,6 +710,12 @@ export class Traffic {
       if (extra && (!car.route || range > 190)) {
         car.route = null
         return
+      }
+      // A knot that won't come undone does so while nobody is looking.
+      car.still = car.v < 0.1 ? (car.still ?? 0) + dt : 0
+      if (car.still > 35 && !extra && this.unseen(car.x, car.z)) {
+        car.route = null
+        car.still = 0
       }
       if (!car.route || range > 270) {
         if (!this.place(car, px, pz, car.route ? 130 : 45)) car.route = null
@@ -681,6 +737,8 @@ export class Traffic {
         car.sign = this.signAhead(car, fx, fz)
       }
       let limit = route.speed * car.pace * (this.year < 1970 ? 0.8 : 1)
+      // Nobody dawdles in front of a bus in a hurry.
+      if (rushed && range < 70 && Math.sin(rushed.heading) * (car.x - rushed.x) - Math.cos(rushed.heading) * (car.z - rushed.z) > 0) limit *= 1 + rushed.hurry * 0.7
       // Slow for the bend ahead.
       const far = sample(route, car.d + car.dir * (10 + car.v))
       limit *= 1 - 0.68 * Math.min(1, Math.abs(wrapAngle(headingFromForward(far.dx * car.dir, far.dz * car.dir) - car.heading)) / 1.2)
@@ -726,6 +784,72 @@ export class Traffic {
     })
   }
 
+  private updateBuses(dt: number, px: number, pz: number, py: number, onFoot: boolean, player: Mover): void {
+    const { buses } = this
+    if (!buses) return
+    const stop = onFoot && Math.hypot(player.vx, player.vz) < 1 ? buses.stopAt(px, pz, 6) : null
+    // It pulls up right beside somebody who waits at the curb.
+    const room = stop ? 0.2 : onFoot ? 0.7 : 1
+    for (const bus of buses.all) {
+      if (bus.ridden) continue
+      this.driveBus(bus, dt, { x: px, y: py, z: pz, r: room })
+      if (buses.done(bus) && this.unseen(bus.x, bus.z)) buses.again(bus)
+    }
+    this.stood = stop ? this.stood + dt : 0
+    if (stop && this.stood > 2) buses.hail(stop, (x, z) => this.unseen(x, z))
+  }
+
+  /** Take one bus a moment further. `player` is whoever might stand in its way. */
+  driveBus(bus: Bus, dt: number, player: { x: number; y: number; z: number; r: number } | null): void {
+    const { buses } = this
+    if (!buses) return
+    const near = Math.hypot(bus.x - this.eye.x, bus.z - this.eye.z) < 280
+    let clear = 99
+    if (near) {
+      const fx = Math.sin(bus.heading)
+      const fz = -Math.cos(bus.heading)
+      bus.look -= dt
+      if (bus.look <= 0) {
+        bus.look = 0.4
+        bus.sign = this.signAhead(bus, fx, fz)
+      }
+      const nose = this.fleet.half(bus.kind)[0] - 2.3
+      clear = Math.min(buses.clear(bus, this.inTheWay(bus, fx, fz, player)), this.redAhead(bus, fx, fz, this.time, nose) - 7.3 - nose)
+    }
+    buses.step(bus, dt, clear, near)
+  }
+
+  /** Everything a bus must not run into, with the room each wants. */
+  private *inTheWay(bus: Bus, fx: number, fz: number, player: { x: number; y: number; z: number; r: number } | null): Iterable<{ x: number; z: number; r: number }> {
+    for (const car of this.moving(bus.x, bus.z, 46)) {
+      if (car === bus || Math.abs(car.y - bus.y) > 3) continue
+      const cx = Math.sin(car.heading)
+      const cz = -Math.cos(car.heading)
+      // Oncoming cars are in their own lane, and one alongside is not ahead.
+      if (cx * fx + cz * fz < -0.5 || (car.x - bus.x) * fx + (car.z - bus.z) * fz < 1) continue
+      const [long] = this.fleet.half(car.kind)
+      const end = long - 0.9
+      yield { x: car.x - cx * end, z: car.z - cz * end, r: 0.95 }
+      yield { x: car.x + cx * end, z: car.z + cz * end, r: 0.95 }
+    }
+    for (const { car, driver } of this.strays) if (!driver && Math.abs(car.y - bus.y) < 3) yield { x: car.x, z: car.z, r: 1.2 }
+    for (const walker of this.walkers) if (walker.route && Math.abs(walker.y - bus.y) < 3) yield { x: walker.x, z: walker.z, r: 0.6 }
+    if (player && Math.abs(player.y - bus.y) < 3) yield player
+  }
+
+  /** Whether the player would miss something coming or going there. */
+  private unseen(x: number, z: number): boolean {
+    const { position } = this.camera
+    const dx = x - position.x
+    const dz = z - position.z
+    const d = Math.hypot(dx, dz)
+    if (d > 320 || d < 40) return d > 320
+    this.camera.getWorldDirection(this.gaze)
+    return (dx * this.gaze.x + dz * this.gaze.z) / (d * (Math.hypot(this.gaze.x, this.gaze.z) || 1)) < 0.25
+  }
+
+  private readonly gaze = new THREE.Vector3()
+
   /** Metres to whatever is in the way: another car, or you. */
   private clearAhead(car: Driver, fx: number, fz: number, px: number, pz: number, py: number, onFoot: boolean): number {
     let clear = 60
@@ -741,6 +865,12 @@ export class Traffic {
       if (Math.sin(other.heading) * fx - Math.cos(other.heading) * fz < -0.3) continue
       check(other.x, other.z, 1.75, 1.5)
     }
+    for (const bus of this.buses?.all ?? []) {
+      if (Math.sin(bus.heading) * fx - Math.cos(bus.heading) * fz < -0.3 || Math.abs(bus.y - car.y) > 3) continue
+      check(bus.x, bus.z, 2.15, 5.3)
+      // One that is turning across the road is in the way with its tail as well.
+      check(bus.x - Math.sin(bus.heading) * 4, bus.z + Math.cos(bus.heading) * 4, 2.15, 1.6)
+    }
     if (Math.abs(py - car.y) < 3) {
       const before = clear
       check(px, pz, onFoot ? 1.9 : 2, onFoot ? -0.5 : 1.5)
@@ -750,17 +880,17 @@ export class Traffic {
     return clear
   }
 
-  /** Metres to a line this car has to stop at. */
-  private redAhead(car: Driver, fx: number, fz: number, time: number): number {
+  /** Metres to a line this car has to stop at. `nose` is how much farther its bumper is from its middle than a car's. */
+  private redAhead(car: Rolling, fx: number, fz: number, time: number, nose = 0): number {
     let clear = 80
     for (const light of this.world.signals()) {
       if (light.dx * fx + light.dz * fz < 0.7) continue
       const ahead = (light.x - car.x) * fx + (light.z - car.z) * fz
       // Once over the line, clear the junction.
-      if (ahead < 1.2 || ahead > 46 || Math.abs((light.x - car.x) * -fz + (light.z - car.z) * fx) > 7) continue
+      if (ahead < 1.2 + nose || ahead > 46 + nose || Math.abs((light.x - car.x) * -fz + (light.z - car.z) * fx) > 7) continue
       const now = lightAt(light, time)
       // Too close to pull up for a yellow.
-      if (now === 'go' || (now === 'slow' && ahead < 4 + car.v * 1.2)) continue
+      if (now === 'go' || (now === 'slow' && ahead < 4 + nose * 2 + car.v * (nose ? 2 : 1.2))) continue
       clear = Math.min(clear, ahead + 5)
     }
     // Stop signs stand to the right of the lane, level with the line.
@@ -769,7 +899,7 @@ export class Traffic {
       if (ahead < -1 || ahead > 60) car.sign = null
       else {
         clear = Math.min(clear, ahead + 5)
-        if (car.v < 0.4 && ahead < 5) {
+        if (car.v < 0.4 && ahead < 5 + nose * 1.5) {
           car.halted = car.sign
           car.wait = 0.7 + hash01(this.seed++ * 7) * 0.9
         }
@@ -779,7 +909,7 @@ export class Traffic {
   }
 
   /** The next stop sign this car will come to. */
-  private signAhead(car: Driver, fx: number, fz: number): Halt | null {
+  private signAhead(car: Rolling, fx: number, fz: number): Halt | null {
     let best: Halt | null = null
     let least = 45
     for (const sign of this.world.halts()) {
@@ -798,12 +928,26 @@ export class Traffic {
     this.walkers.forEach((walker, index) => {
       const { person } = walker
       if (index >= this.quota.people) {
-        walker.route = null
+        walker.route = walker.stop = null
         person.root.visible = false
         return
       }
       const range = Math.hypot(walker.x - px, walker.z - pz)
+      if (walker.stop) {
+        // Nobody waits for the bus while a car comes up the sidewalk.
+        const rushed = speed > 5 && range < 16 && Math.abs(py - walker.y) < 2
+        if (range < 135 && this.buses && !(rushed && this.stroll(walker, walker.x, walker.z))) {
+          this.wait(walker, walker.stop!, dt)
+          return
+        }
+        walker.stop = null
+      }
+      if (walker.gone > 0) {
+        walker.gone -= dt
+        return
+      }
       if (!walker.route || range > 125) {
+        if (this.queue(walker, px, pz)) return
         const town = this.walking.around(px, pz, walker.route ? 60 : 9, 110)
         const choices = town.length ? town : this.paths.around(px, pz, 30, 110)
         // Out on the trails you meet a couple of people, not a crowd.
@@ -872,15 +1016,108 @@ export class Traffic {
       walker.y = damp(walker.y, lift, 14, dt)
       const run = clamp((walker.v - 2) / 2, 0, 1)
       walker.phase += (dt * Math.PI * walker.v) / (0.76 + run * 0.6)
-      person.root.visible = true
-      person.root.position.set(walker.x, walker.y + walker.up, walker.z)
-      person.root.rotation.y = -walker.heading
-      this.shade.put(walker.x, walker.y, walker.z, walker.heading, 0.62, 0.62, 0.5)
-      person.neutral()
+      this.show(walker)
       if (walker.v > 0.12) person.stride(walker.phase, clamp(walker.v / 1.1, 0, 1), run)
       else person.idle(walker.phase + walker.pace * 9)
       if (near && pace < 1) person.bone.head.rotation.y = clamp(-wrapAngle(headingFromForward(px - walker.x, pz - walker.z) - walker.heading), -1, 1) * 0.8
     })
+  }
+
+  /** Have somebody wait for the bus instead of strolling about. */
+  private queue(walker: Walker, px: number, pz: number): boolean {
+    const { buses } = this
+    if (!buses || hash01(this.seed++ * 37) > 0.4) return false
+    for (const call of buses.calls) {
+      const d = Math.hypot(call.x - px, call.z - pz)
+      if (d < 16 || d > 118) continue
+      const others = this.walkers.filter((other) => other.stop === call).length
+      if (others > 1) continue
+      // In a row back from the sign, a step from the curb.
+      const along = 0.75 + others * 1.15
+      walker.x = call.x - Math.cos(call.face) * along - Math.sin(call.face) * 0.3
+      walker.z = call.z - Math.sin(call.face) * along + Math.cos(call.face) * 0.3
+      walker.y = this.world.surface(walker.x, walker.z, null)
+      walker.heading = call.face - 0.35 + others * 0.3
+      walker.stop = call
+      walker.route = null
+      walker.v = walker.up = walker.hop = 0
+      return true
+    }
+    return false
+  }
+
+  /** Stand at a stop until the bus is there, then get on. */
+  private wait(walker: Walker, call: Call, dt: number): void {
+    const { person } = walker
+    const { buses } = this
+    const bus = buses?.all.find((it) => it.open > 0.7 && buses.calls[it.next] === call)
+    let face = call.face - 0.35
+    let pace = 0
+    if (bus && buses) {
+      const door = buses.door(bus, 0.25)
+      const [dx, dz] = [door.x - walker.x, door.z - walker.z]
+      if (Math.hypot(dx, dz) < 0.35) {
+        walker.stop = null
+        walker.gone = 6
+        person.root.visible = false
+        return
+      }
+      face = headingFromForward(dx, dz)
+      pace = walker.pace
+    }
+    walker.heading += wrapAngle(face - walker.heading) * Math.min(1, dt * 6)
+    walker.v = damp(walker.v, pace, 6, dt)
+    walker.x += Math.sin(walker.heading) * walker.v * dt
+    walker.z -= Math.cos(walker.heading) * walker.v * dt
+    walker.y = damp(walker.y, this.world.surface(walker.x, walker.z, walker.y), 14, dt)
+    walker.phase += dt * (walker.v > 0.12 ? (Math.PI * walker.v) / 0.76 : 1)
+    this.show(walker)
+    if (walker.v > 0.12) person.stride(walker.phase, clamp(walker.v / 1.1, 0, 1), 0)
+    else {
+      person.idle(walker.phase + walker.pace * 9)
+      // A look up the street now and then.
+      person.bone.head.rotation.y = Math.max(0, Math.sin(walker.phase * 0.4 + walker.pace * 5)) * 0.9
+    }
+  }
+
+  /** Somebody steps off a bus and walks away. */
+  private letOff(bus: Bus, call: Call): void {
+    const { buses } = this
+    if (!buses || hash01(this.seed++ * 41) > 0.6 || Math.hypot(call.x - this.eye.x, call.z - this.eye.z) > 110) return
+    const walker = this.walkers.find((it, i) => i < this.quota.people && !it.stop && (!it.route || this.unseen(it.x, it.z)))
+    if (!walker || !this.stroll(walker, call.x, call.z)) return
+    const door = buses.door(bus, 0.2)
+    walker.gone = 0
+    walker.x = door.x
+    walker.z = door.z
+    walker.y = this.world.surface(door.x, door.z, bus.y)
+    walker.heading = bus.heading + Math.PI / 2
+    walker.v = 0.8
+  }
+
+  /** Send somebody along the sidewalk that runs past a spot. */
+  private stroll(walker: Walker, x: number, z: number): boolean {
+    const far = (at: Stop) => Math.hypot(at.x - x, at.z - z)
+    const road = this.driving.around(x, z, 0, 34).sort((a, b) => far(a) - far(b))[0]
+    if (!road) return false
+    const p = sample(road.route, road.d)
+    walker.stop = null
+    walker.route = road.route
+    walker.d = road.d
+    walker.dir = hash01(this.seed++ * 7) > 0.5 ? 1 : -1
+    walker.side = (x - p.x) * -p.dz + (z - p.z) * p.dx > 0 ? 1 : -1
+    walker.offset = this.curb(walker)
+    return true
+  }
+
+  /** Put somebody's model where they are, standing straight. */
+  private show(walker: Walker): void {
+    const { person } = walker
+    person.root.visible = true
+    person.root.position.set(walker.x, walker.y + walker.up, walker.z)
+    person.root.rotation.y = -walker.heading
+    this.shade.put(walker.x, walker.y, walker.z, walker.heading, 0.62, 0.62, 0.5)
+    person.neutral()
   }
 
   /** Middle of the sidewalk, measured right of the route line. */

@@ -5,7 +5,7 @@ import { WaterMesh } from 'three/addons/objects/WaterMesh.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Blockers, MeshBuilder, drapePath, pointInPoly, tint } from './geom.ts'
 import { Heightfield, F_BUILDING, F_WATER } from './height.ts'
-import { badgeTexture, facadeMaterial, foliageMaterial, glassMaterial, waterMaterial, pavingMaterial, hillDry, pillTexture, poiAccent, roadMaterial, roadPaintMaterial, flatworkMaterial, streetMaterial, streetNameTexture, structureMaterial, townLeafMaterial, type Textures } from './materials.ts'
+import { facadeMaterial, foliageMaterial, glassMaterial, waterMaterial, pavingMaterial, hillDry, roadMaterial, roadPaintMaterial, flatworkMaterial, streetMaterial, streetNameTexture, structureMaterial, townLeafMaterial, type Textures } from './materials.ts'
 import { dressTown } from './dress.ts'
 import { dressFacade, runsOf, type Front } from './facades.ts'
 import { SignBoard } from './signs.ts'
@@ -15,6 +15,7 @@ import { dressDistricts } from './districts.ts'
 import { raiseHall, type HallRow, type Roads } from './halls.ts'
 import { Bart } from './bart.ts'
 import { spanVisible } from './eras.ts'
+import { BUSES_SINCE } from './buses.ts'
 import { Fixtures, type FixturesFile } from './fixtures.ts'
 import { Freeway, type FreewayFile } from './freeway.ts'
 import { dressFifties } from './period.ts'
@@ -80,9 +81,6 @@ interface Seg {
   cls: string
 }
 
-/** A name without its case, marks and legal tail, so that two spellings of it meet. */
-const plain = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 11)
-
 /** A dozen thin stalks leaning out of one root. */
 function reedClump(): THREE.BufferGeometry {
   const stalks: THREE.BufferGeometry[] = []
@@ -132,9 +130,6 @@ export class World {
   private readonly fails = new Map<string, number>()
   private readonly retryAt = new Map<string, number>()
   private readonly ready: { key: string; tile: VectorTile }[] = []
-  private readonly labels: THREE.Sprite[] = []
-  /** Place names draw over everything, so they have to go while somebody stands in front of the camera. */
-  labelled = true
   private readonly streetNames: THREE.Mesh[] = []
   /** Shared by every painted name, including the dark stroke baked into the texture. */
   private readonly streetFade = uniform(0)
@@ -170,8 +165,6 @@ export class World {
   /** Downtown, as measured. */
   private readonly blocks: Shops
   private readonly halls: HallRow[]
-  /** Names that hang on a building outside downtown, and need no label floating over them. */
-  private readonly signed: Set<string>
   /** Metres around the camera where houses have their doors, trim and planting. */
   private yardReach = 220
   private readonly reedGeo = reedClump()
@@ -280,7 +273,6 @@ export class World {
     this.reedMat = foliageMaterial(0x6a8f45, 0.9, 0.85)
     this.blocks = new Shops(shops)
     this.halls = halls
-    this.signed = new Set(halls.flatMap((row) => row.signs ?? []).map(plain))
     this.homes = new Homes(homes.filter(([x, z]) => !onTank(x, z)), height, (x, z, max) => this.nearestRoad(x, z, max), (x, z) => this.pavement.asphalt(x, z) !== null, (x, z) => this.onTrail(x, z), this.finished)
 
   }
@@ -359,9 +351,11 @@ export class World {
     for (const pole of wires.poles) this.poles.push({ x: pole.x, z: pole.z, r: 0.85 })
     yield
     const fixtures = new Fixtures(file, this.height, (x, z, max) => this.nearestRoad(x, z, max))
-    yield* fixtures.build((poly, top) => this.blockers.add('fixtures', poly, top))
+    yield* fixtures.build((poly, top, since) => this.blockers.add('fixtures', poly, top, since))
+    this.tagSpan(fixtures.stops, BUSES_SINCE, null)
     this.finished.push(fixtures.root)
     this.fixtures = fixtures
+    this.decks.push(...fixtures.slabs)
     yield
     const shore = new THREE.Group()
     shore.name = 'shore'
@@ -1127,38 +1121,6 @@ export class World {
       const [ix, iz] = key.split(',').map(Number)
       if (Math.abs(ix - cx) > radius + 1 || Math.abs(iz - cz) > radius + 1) this.unloadTile(key, group)
     }
-    const camX = camera.position.x
-    const camZ = camera.position.z
-    const ranked = this.labels.map((sprite) => ({
-      sprite,
-      dist: Math.hypot(sprite.position.x - camX, sprite.position.z - camZ),
-      kind: sprite.userData.label as string,
-    }))
-    ranked.sort((a, b) => a.dist - b.dist)
-    // From the street a name is for what is close by. From the air it is how you find your way.
-    const aloft = THREE.MathUtils.smoothstep(camera.position.y - this.height.sample(camX, camZ), 20, 70)
-    const shown = { poi: 0, street: 0, pin: 0, place: 0 }
-    const cap = { poi: 12, street: 7, pin: 16, place: 4 }
-    for (const item of ranked) {
-      const kind = item.kind === 'poi' || item.kind === 'street' || item.kind === 'pin' || item.kind === 'place' ? item.kind : 'poi'
-      const far = kind === 'place' ? 280 + aloft * 1600 : kind === 'street' ? 520 : kind === 'pin' ? 280 : 260
-      const near = kind === 'place' ? 28 : kind === 'pin' ? 18 : 8
-      let visible = this.labelled && item.dist > near && item.dist < far
-      if (visible && shown[kind] >= cap[kind]) visible = false
-      if (visible) shown[kind] += 1
-      item.sprite.visible = visible
-      // Far names grow, so they stay large enough to read.
-      if (visible && kind === 'place' && !item.sprite.userData.base) {
-        const k = THREE.MathUtils.clamp(item.dist / 330, 0.45, 5)
-        item.sprite.scale.set(42 * k, 9.2 * k, 1)
-      }
-      const base = item.sprite.userData.base as number | undefined
-      if (base && visible) {
-        const pop = item.kind === 'place' || item.sprite.userData.landmark ? THREE.MathUtils.smoothstep(item.dist, 90, 22) : THREE.MathUtils.smoothstep(item.dist, 40, 18)
-        const s = base * (1 + pop * 0.22)
-        item.sprite.scale.set(s, s, 1)
-      }
-    }
     this.posts?.tick(time)
   }
 
@@ -1203,11 +1165,6 @@ export class World {
 
   private unloadTile(key: string, group: THREE.Group): void {
     this.dropEraBits(group)
-    const drop = new Set<THREE.Object3D>()
-    group.traverse((obj) => {
-      if (obj.userData.label) drop.add(obj)
-    })
-    if (drop.size) this.labels.splice(0, this.labels.length, ...this.labels.filter((sprite) => !drop.has(sprite)))
     this.blockers.clear(key)
     this.parkedCars.delete(key)
     this.laid.delete(key)
@@ -1227,9 +1184,9 @@ export class World {
     group.traverse((obj) => {
       const mesh = obj as THREE.Mesh
       if (mesh.userData.unique) mesh.geometry?.dispose()
-      if (mesh.userData.label && mesh.material) {
+      if (mesh.userData.label === 'sign') {
         const mat = mesh.material as THREE.MeshStandardMaterial
-        if (mesh.userData.label === 'sign') mat.map?.dispose()
+        mat.map?.dispose()
         mat.dispose()
       }
     })
@@ -1485,15 +1442,13 @@ export class World {
     plantBushes(group, bushes, this.bushMat)
     plantClumps(group, clumps, this.bushMat)
     yield
-    this.addLabels(group, data, rich, signs, fronts)
+    this.addSigns(data, signs, fronts)
     this.addTenants(group, signs, fronts)
     yield
     const board = lettering.mesh()
     if (board) group.add(board)
     yield
     if (data.reed?.length) this.addReeds(group, data.reed)
-    yield
-    if (data.parking?.length) this.addParking(group, data.parking)
     this.built.set(key, group)
     this.finished.push(group)
   }
@@ -1728,41 +1683,17 @@ export class World {
     }
   }
 
-  private addLabels(group: THREE.Group, data: VectorTile, rich: boolean, signs: SignBoard, fronts: Front[]): void {
+  /** What the shops downtown are called, on their fronts. Elsewhere halls.json has the lettering. */
+  private addSigns(data: VectorTile, signs: SignBoard, fronts: Front[]): void {
     const seen = new Set<string>()
-    const pois = (data.poi ?? []).filter((raw) => Array.isArray(raw) && raw.length >= 4)
-    const ranked = pois
-      .map((raw) => ({ n: String(raw[0]), k: String(raw[1]), x: Number(raw[2]), z: Number(raw[3]) }))
-      .filter((p) => p.n.length > 1 && !/^\d+$/.test(p.n.trim()))
-      .sort((a, b) => (a.k === 'place' ? -1 : 0) - (b.k === 'place' ? -1 : 0))
-    for (const poi of ranked) {
-      const id = poi.n.toLowerCase()
-      if (seen.has(id)) continue
-      seen.add(id)
-      const station = this.bartAt()
-      const nearStation = Math.hypot(poi.x - station.x, poi.z - station.z) < 75
-      if (inDowntown(poi.x, poi.z)) {
-        // These have their own lettering.
-        if (/park theater|lafayette library|community hall|^postino$|^sideboard$/i.test(poi.n)) continue
-        signs.add(poi.n, poi.x, poi.z, fronts, this.height.sample(poi.x, poi.z), this.nearestRoad(poi.x, poi.z))
-        continue
-      }
-      if (poi.k === 'place') {
-        const label = this.addLabel(group, poi.n, poi.x, poi.z, 'place')
-        if (nearStation) this.tagSpan(label, 1973, null)
-        else if (/crosses/i.test(poi.n)) this.tagSpan(label, CROSSES_YEAR, null)
-        continue
-      }
-      if (!rich || this.signed.has(plain(poi.n))) continue
-      if (seen.size > 36) continue
-      const accent = poiAccent(poi.k)
-      const landmark = /station|park|civic|worship|townhall|library/.test(poi.k) || poi.n.length > 18
-      const label = this.addLabel(group, poi.n, poi.x, poi.z, 'poi', accent)
-      const pin = this.addPin(group, poi.x, poi.z, accent, landmark)
-      if (nearStation) {
-        this.tagSpan(label, 1973, null)
-        this.tagSpan(pin, 1973, null)
-      }
+    for (const raw of data.poi ?? []) {
+      if (!Array.isArray(raw) || raw.length < 4) continue
+      const [name, x, z] = [String(raw[0]), Number(raw[2]), Number(raw[3])]
+      if (name.length < 2 || /^\d+$/.test(name.trim()) || seen.has(name.toLowerCase()) || !inDowntown(x, z)) continue
+      seen.add(name.toLowerCase())
+      // These have their own lettering.
+      if (/park theater|lafayette library|community hall|^postino$|^sideboard$/i.test(name)) continue
+      signs.add(name, x, z, fronts, this.height.sample(x, z), this.nearestRoad(x, z))
     }
   }
 
@@ -1774,46 +1705,6 @@ export class World {
       if (Math.abs(x - cx) > half || Math.abs(z - cz) > half) continue
       signs.add(name, x, z, fronts, this.height.sample(x, z), this.nearestRoad(x, z))
     }
-  }
-
-  private addLabel(group: THREE.Group, text: string, x: number, z: number, kind: 'street' | 'poi' | 'place', accent = ''): THREE.Sprite {
-    const mat = new THREE.SpriteMaterial({ map: pillTexture(text, accent), transparent: true, depthWrite: false })
-    const sprite = new THREE.Sprite(mat)
-    const lift = kind === 'place' ? 36 : kind === 'poi' ? 18 : 13
-    sprite.position.set(x, this.height.sample(x, z) + lift, z)
-    const w = kind === 'place' ? 42 : Math.min(40, 12 + text.length * 0.95)
-    sprite.scale.set(w, kind === 'place' ? 9.2 : 5.4, 1)
-    sprite.center.set(0.5, 0)
-    sprite.renderOrder = 20
-    mat.depthTest = false
-    sprite.userData.label = kind
-    group.add(sprite)
-    this.labels.push(sprite)
-    return sprite
-  }
-
-  /** A small blade sign on the street side, readable looking along the boulevard. */
-
-  private addPin(group: THREE.Group, x: number, z: number, accent: string, landmark = false): THREE.Sprite {
-    const mat = new THREE.SpriteMaterial({
-      map: badgeTexture(accent, landmark),
-      transparent: true,
-      depthWrite: false,
-      depthTest: true,
-      toneMapped: false,
-    })
-    const sprite = new THREE.Sprite(mat)
-    const size = landmark ? 2.15 : 1.2
-    sprite.position.set(x, this.height.sample(x, z) + (landmark ? 3.1 : 2.3), z)
-    sprite.scale.set(size, size, 1)
-    sprite.center.set(0.5, 0)
-    sprite.renderOrder = 18
-    sprite.userData.label = landmark ? 'place' : 'pin'
-    sprite.userData.base = size
-    sprite.userData.landmark = landmark
-    group.add(sprite)
-    this.labels.push(sprite)
-    return sprite
   }
 
   private roofOf(poly: number[], height: number): number {
@@ -2073,18 +1964,5 @@ export class World {
       mesh.setMatrixAt(i, dummy.matrix)
     }
     group.add(mesh)
-  }
-
-  /** A pin over each of the bigger lots. */
-  private addParking(group: THREE.Group, lots: number[][]): void {
-    for (const lot of lots.filter((shape) => shape.length >= 6).slice(0, 4)) {
-      const n = lot.length / 2
-      let [sx, sz] = [0, 0]
-      for (let i = 0; i < n; i++) {
-        sx += lot[i * 2] / n
-        sz += lot[i * 2 + 1] / n
-      }
-      this.addPin(group, sx, sz, poiAccent('parking'))
-    }
   }
 }
