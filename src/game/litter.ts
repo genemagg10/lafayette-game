@@ -47,6 +47,7 @@ export class Litter {
   private readonly frame = new THREE.Object3D()
   private readonly twist = new THREE.Quaternion()
   private readonly world: World
+  private year = 2026
   onHit: (kind: Thing, power: number, x: number, y: number, z: number) => void = () => {}
 
   constructor(scene: THREE.Scene, world: World) {
@@ -63,6 +64,14 @@ export class Litter {
       return mesh
     }
     this.batches = { cone: make(cone()), bin: make(cart()), box: make(carton()) }
+  }
+
+  /** Set the curbs out again for another year. */
+  setYear(year: number): void {
+    if (year === this.year) return
+    this.year = year
+    this.items.length = 0
+    this.cells.clear()
   }
 
   /** `y` is where the feet or the wheels are. */
@@ -175,7 +184,9 @@ export class Litter {
     const out = road.w * 0.55 + 0.6
     const downtown = Math.hypot(px - 500, pz + 430) < 480
     const pick = hash01(seed + 3)
-    const kind: Thing = downtown ? (pick < 0.55 ? 'cone' : pick < 0.8 ? 'box' : 'bin') : pick < 0.82 ? 'bin' : pick < 0.93 ? 'box' : 'cone'
+    const usual: Thing = downtown ? (pick < 0.55 ? 'cone' : pick < 0.8 ? 'box' : 'bin') : pick < 0.82 ? 'bin' : pick < 0.93 ? 'box' : 'cone'
+    // Wheeled carts came decades after 1955.
+    const kind = usual === 'bin' && this.year < 1980 ? 'box' : usual
     const count = kind === 'cone' ? 3 : kind === 'bin' ? 2 + Math.round(hash01(seed + 4)) : 2
     const gap = kind === 'cone' ? 1.6 : kind === 'bin' ? 0.86 : 0.7
     for (let n = 0; n < count; n++) {

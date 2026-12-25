@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { World } from './world.ts'
 import { singleCar, type CarKind, type CarModel } from './cars.ts'
 import { clamp, damp, forwardFromHeading, headingFromForward, Spring } from './math.ts'
+import { Pony } from './ponies.ts'
 
 export interface VehicleInput {
   throttle: number
@@ -19,12 +20,16 @@ export const NO_HANDS: VehicleInput = { throttle: 0, steer: 0, handbrake: false,
 const GRAVITY = 13
 /** Physics runs in steps no longer than this, so a phone at 30 frames handles like a Mac at 120. */
 const STEP = 1 / 60
+/** How far ahead of a car's middle the first-person view sits. */
+const HOOD = 1.05
 /** Seconds of turbo until it is flat out. */
 const BUILD = 2.6
 
 abstract class Vehicle {
   readonly group = new THREE.Group()
   readonly seat = new THREE.Object3D()
+  /** Where the first-person view sits, or null for the rider's own eyes. */
+  eye: THREE.Vector3 | null = null
   x = 0
   y = 0
   z = 0
@@ -511,6 +516,11 @@ export class Car extends Vehicle {
     this.paint = parts.paint
     this.body.add(parts.body)
     this.radius = model.radius
+    // Just ahead of the windshield, so the hood fills the foot of the view.
+    const at = model.body.getAttribute('position')
+    let top = 0
+    for (let i = 0; i < at.count; i++) if (Math.abs(at.getX(i)) < 0.75 && Math.abs(at.getZ(i) + HOOD) < 0.2) top = Math.max(top, at.getY(i))
+    this.eye = new THREE.Vector3(0, top + 0.18, -HOOD)
     for (const z of [model.front, model.rear]) {
       for (const side of [1, -1]) {
         const steer = new THREE.Group()
@@ -736,6 +746,7 @@ export class Helicopter extends Vehicle {
     this.body.add(this.seat)
     this.mass = 1.6
     this.seat.position.set(-0.28, 0.95, -0.15)
+    this.eye = new THREE.Vector3(0, 1.2, -1.55)
   }
 
   protected move(dt: number, input: VehicleInput, world: World): void {
@@ -819,21 +830,21 @@ export class Helicopter extends Vehicle {
   }
 }
 
-/** [Placeholder] A team and a wagon. The model is not a sourced 1860s or 1950s vehicle. */
+/** [Placeholder] A pair of ponies and a wagon. The model is not a sourced 1860s or 1950s vehicle. */
 export class Wagon extends Vehicle {
   readonly kind = 'car' as const
   readonly name = 'wagon'
   readonly eraRide = 'wagon' as const
   private spin = 0
   private readonly bed = new THREE.Group()
-  private horses: THREE.Object3D
+  private readonly team = [new Pony(0x7a4a2c, 0x1d1613), new Pony(0xa87a4a, 0xe3d3b0)]
+  private stride = 0
   private wheels: THREE.Object3D[] = []
 
   constructor() {
     super()
     const wood = new THREE.MeshStandardMaterial({ color: 0x8a5a32, roughness: 0.82 })
     const dark = new THREE.MeshStandardMaterial({ color: 0x2a241c, roughness: 0.7 })
-    const hide = new THREE.MeshStandardMaterial({ color: 0x6b4630, roughness: 0.75 })
     const bed = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.42, 2.4), wood)
     bed.position.set(0, 0.72, 0.35)
     bed.castShadow = true
@@ -843,19 +854,15 @@ export class Wagon extends Vehicle {
     this.bed.rotation.order = 'YXZ'
     this.bed.add(bed, seat, this.seat)
     this.group.add(this.bed)
-    this.horses = new THREE.Group()
-    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 0.85, 3, 6), hide)
-    body.rotation.z = Math.PI / 2
-    body.position.set(-0.32, 0.95, -1.85)
-    const body2 = body.clone()
-    body2.position.x = 0.32
-    const neck = new THREE.Mesh(new THREE.CapsuleGeometry(0.12, 0.4, 2, 5), hide)
-    neck.position.set(-0.32, 1.25, -2.45)
-    neck.rotation.x = 0.7
-    const neck2 = neck.clone()
-    neck2.position.x = 0.32
-    this.horses.add(body, body2, neck, neck2)
-    this.group.add(this.horses)
+    this.team.forEach((pony, i) => {
+      pony.group.position.set(i ? 0.37 : -0.37, 0, -1.02)
+      this.group.add(pony.group)
+    })
+    const pole = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 1.6), wood)
+    pole.position.set(0, 0.68, -1.55)
+    const yoke = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.055, 0.055), wood)
+    yoke.position.set(0, 0.74, -2.32)
+    this.group.add(pole, yoke)
     const addWheel = (x: number, z: number) => {
       const spin = new THREE.Group()
       const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.1, 10), dark)
@@ -887,9 +894,11 @@ export class Wagon extends Vehicle {
     this.vx = Math.sin(this.heading) * fwd
     this.vz = -Math.cos(this.heading) * fwd
     this.speed = fwd
-    this.travel(dt, world, 1.05, [1.2, -0.8], 0.15)
+    this.travel(dt, world, 1.05, [2, 0.6, -0.8], 0.15)
     this.follow(dt, world, 1.1)
     this.spin -= (this.speed * dt) / 0.42
+    // Longer strides rather than ever quicker ones.
+    this.stride += (fwd * dt) / (1.3 + pace * 0.19)
     // Wooden wheels find every stone.
     this.heave.v += Math.sin(this.spin * 3.1) * pace * 0.05 * dt * 60 * 0.12
     this.heave.step(dt, 0)
@@ -901,7 +910,7 @@ export class Wagon extends Vehicle {
     for (const wheel of this.wheels) wheel.rotation.x = this.spin
     this.bed.position.y = clamp(this.heave.x, -0.12, 0.12)
     this.bed.rotation.set(this.nod.x, 0, this.sway.x)
-    this.horses.position.y = Math.abs(Math.sin(this.spin * 1.2)) * Math.min(0.16, Math.abs(this.speed) * 0.014)
-    this.horses.rotation.x = Math.sin(this.spin * 1.2) * Math.min(0.07, Math.abs(this.speed) * 0.006)
+    // Not quite in step with each other.
+    this.team.forEach((pony, i) => pony.step(this.stride + i * 0.09, Math.abs(this.speed)))
   }
 }

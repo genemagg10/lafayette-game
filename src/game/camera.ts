@@ -20,6 +20,10 @@ export interface Motion {
   course: number
   turbo: number
   airborne: boolean
+  /** Where the first-person view looks out from. */
+  eye?: THREE.Vector3
+  /** How much the nose points up, per metre ahead. */
+  rise?: number
 }
 
 const STILL: Motion = { course: 0, turbo: 0, airborne: false }
@@ -43,6 +47,10 @@ export class ChaseCamera {
   subject: { x: number; y: number; z: number } | null = null
   private readonly pos = new THREE.Vector3()
   private ready = false
+  /** From the player to the eyes, first person: metres to the right, up and ahead. */
+  private readonly perch = new THREE.Vector3()
+  private perched = false
+  private rise = 0
 
   setDrone(on: boolean): void {
     this.drone = on
@@ -127,24 +135,18 @@ export class ChaseCamera {
 
     const rig = RIG[kind]
     const cine = this.mode === 'cine'
+    const first = this.mode === 'first'
     const pull = 1 + this.elastic * 0.5
-    const dist = (this.mode === 'first' ? 0.15 : this.dist * (rig.dist / 7) * pull) * (cine ? 1.45 : 1)
-    const lookY = this.mode === 'first' ? (kind === 'foot' || kind === 'fly' ? 1.5 : 1.25) : rig.look
-    const pitch = this.mode === 'first' ? this.pitch * 0.65 : this.pitch
-    let dx = -Math.sin(this.yaw) * Math.cos(pitch) * dist
+    const dist = this.dist * (rig.dist / 7) * pull * (cine ? 1.45 : 1)
+    const dx = -Math.sin(this.yaw) * Math.cos(this.pitch) * dist
     // Orbit the shoulders, not the feet. Aiming at the shoulders from an arm that
     // hung off the feet tipped the view at the sky whenever a wall pulled it in.
-    let dy = rig.look + Math.sin(pitch) * dist + (cine ? 0.6 : 0)
-    let dz = Math.cos(this.yaw) * Math.cos(pitch) * dist
-    if (this.mode === 'first') {
-      dx = Math.sin(this.yaw) * 0.35
-      dy = lookY
-      dz = -Math.cos(this.yaw) * 0.35
-    }
+    const dy = rig.look + Math.sin(this.pitch) * dist + (cine ? 0.6 : 0)
+    const dz = Math.cos(this.yaw) * Math.cos(this.pitch) * dist
     let tx = target.x + dx
     let ty = target.y + dy
     let tz = target.z + dz
-    if (this.mode !== 'first') {
+    if (!first) {
       const clip = Math.min(
         world.blockers.clipCamera(target.x, target.z, tx, tz, target.y + 1.3, ty),
         world.clipTrees(target.x, target.z, tx, tz),
@@ -166,10 +168,14 @@ export class ChaseCamera {
       this.pos.set(tx, ty, tz)
       this.ready = true
     }
-    this.pos.x = damp(this.pos.x, tx, lambda, dt)
-    // A jump lifts the ride out of the frame before the lens goes after it.
-    this.pos.y = damp(this.pos.y, ty, motion.airborne && kind !== 'heli' ? 4 : lambda, dt)
-    this.pos.z = damp(this.pos.z, tz, lambda, dt)
+    if (first) this.look(dt, target, heading, motion)
+    else {
+      this.perched = false
+      this.pos.x = damp(this.pos.x, tx, lambda, dt)
+      // A jump lifts the ride out of the frame before the lens goes after it.
+      this.pos.y = damp(this.pos.y, ty, motion.airborne && kind !== 'heli' ? 4 : lambda, dt)
+      this.pos.z = damp(this.pos.z, tz, lambda, dt)
+    }
     const parked = world.escapeRig(this.pos.x, this.pos.y, this.pos.z)
     this.pos.set(parked.x, parked.y, parked.z)
     camera.position.copy(this.pos)
@@ -184,16 +190,33 @@ export class ChaseCamera {
     }
     const tip = kind === 'fly' ? Math.sin(roll) * 0.62 : 0
     camera.up.set(Math.sin(tip), Math.cos(tip), 0)
-    const lookX = target.x + (this.mode === 'first' ? Math.sin(this.yaw) * 4 : 0)
-    const lookZ = target.z + (this.mode === 'first' ? -Math.cos(this.yaw) * 4 : 0)
-    const lookPitch = this.mode === 'first' ? -Math.sin(this.pitch - 0.17) * 3 : 0
-    camera.lookAt(lookX, target.y + lookY + lookPitch, lookZ)
+    if (first) {
+      const { x, y, z } = camera.position
+      const up = this.rise * Math.cos(this.yaw - heading) * 4 - Math.sin(this.pitch - 0.17) * 3
+      camera.lookAt(x + Math.sin(this.yaw) * 4, y + up, z - Math.cos(this.yaw) * 4)
+    } else camera.lookAt(target.x, target.y + rig.look, target.z)
     const widen = this.elastic * (kind === 'fly' || kind === 'heli' ? 22 : 16)
     this.widen *= Math.exp(-2.6 * dt)
-    const fov = Math.min(104, cine ? 42 : this.mode === 'first' ? 74 + this.widen : rig.fov + widen + this.widen)
+    const fov = Math.min(104, cine ? 42 : first ? 74 + widen * 0.6 + this.widen : rig.fov + widen + this.widen)
     camera.fov = damp(camera.fov, fov, kind === 'fly' ? 8 : 6, dt)
     camera.updateProjectionMatrix()
-    this.subject = this.mode === 'first' ? null : target
+    this.subject = first ? null : target
+  }
+
+  /** First person. The eyes go exactly where the player goes, and only the bobbing of the head is smoothed. */
+  private look(dt: number, target: { x: number; y: number; z: number }, heading: number, motion: Motion): void {
+    const s = Math.sin(heading)
+    const c = Math.cos(heading)
+    const ex = (motion.eye?.x ?? target.x) - target.x
+    const ez = (motion.eye?.z ?? target.z) - target.z
+    const ey = motion.eye ? motion.eye.y - target.y : 1.5
+    const { perch, perched } = this
+    const settle = (from: number, to: number, rate: number) => (perched ? damp(from, to, rate, dt) : to)
+    const rate = calm.matches ? 4 : 14
+    perch.set(settle(perch.x, ex * c + ez * s, rate), settle(perch.y, ey, rate), settle(perch.z, ex * s - ez * c, rate))
+    this.rise = settle(this.rise, motion.rise ?? 0, 7)
+    this.perched = true
+    this.pos.set(target.x + perch.x * c + perch.z * s, target.y + perch.y, target.z + perch.x * s - perch.z * c)
   }
 
   /** High oblique, about 50° down, the way the Maps overview sits over a block. */
