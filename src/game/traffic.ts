@@ -169,16 +169,16 @@ interface Walker {
 }
 
 const LOOKS: { model: string; look: Look }[] = [
-  { model: 'ana', look: { skin: 0xdba784, hair: 0x15100d, shirt: 0x7c2f3a, pants: 0x2f3a4c, shoes: 0xe7e3da } },
-  { model: 'ben', look: { skin: 0xd9a183, hair: 0x3b2a1c, shirt: 0x5f7482, pants: 0x3d4a5e, shoes: 0x3a332c } },
-  { model: 'cole', look: { skin: 0x6b4430, hair: 0x100d0c, shirt: 0xb9b3a4, pants: 0x4b4436, shoes: 0xd9d6cf } },
-  { model: 'dee', look: { skin: 0xdcab90, hair: 0xb4aea4, shirt: 0x47645c, pants: 0xb4a98f, shoes: 0x6a5a4c } },
-  { model: 'eli', look: { skin: 0xd8a488, hair: 0xa8a39a, shirt: 0x34506b, pants: 0x9c8f73, shoes: 0xe1ddd3 } },
-  { model: 'ana', look: { skin: 0x8d5b3e, hair: 0x14100e, shirt: 0xc9a24b, pants: 0x24272d, shoes: 0x24272d } },
-  { model: 'ben', look: { skin: 0xb98362, hair: 0x18120e, shirt: 0xd8d4c8, pants: 0x26303f, shoes: 0xe1ddd3 } },
-  { model: 'cole', look: { skin: 0xc98f6f, hair: 0x2a1d14, shirt: 0x3a4a38, pants: 0x6e6450, shoes: 0x3a332c } },
-  { model: 'dee', look: { skin: 0xa87151, hair: 0x2b211c, shirt: 0x8a4a5c, pants: 0x3a3f48, shoes: 0xd9d4ca } },
-  { model: 'eli', look: { skin: 0x7a4f38, hair: 0x6f6a64, shirt: 0xa8432f, pants: 0x59606a, shoes: 0x2f2b27 } },
+  { model: 'ana', look: { hair: 0x1c1512, shirt: 0x7c2f3a, pants: 0x33445c } },
+  { model: 'ben', look: { hair: 0x4a3524, shirt: 0x6b8290, pants: 0x3d4a5e } },
+  { model: 'cole', look: { hair: 0x100d0c, shirt: 0xc3bcab, pants: 0x4b4436 } },
+  { model: 'dee', look: { hair: 0xb8b0a6, shirt: 0x47645c, pants: 0xb4a98f } },
+  { model: 'eli', look: { hair: 0xa8a39a, shirt: 0x34506b, pants: 0x9c8f73 } },
+  { model: 'ana', look: { skin: 0xa06a4a, hair: 0x14100e, shirt: 0xc9a24b, pants: 0x2a2d34 } },
+  { model: 'ben', look: { skin: 0xbd8765, hair: 0x18120e, shirt: 0xd8d4c8, pants: 0x26303f } },
+  { model: 'cole', look: { skin: 0x7d5138, hair: 0x100d0c, shirt: 0x3f5a48, pants: 0x6e6450 } },
+  { model: 'dee', look: { skin: 0xb27c5c, hair: 0x33261f, shirt: 0x8a4a5c, pants: 0x3a3f48 } },
+  { model: 'eli', look: { skin: 0x99684c, hair: 0x4e4843, shirt: 0xa24c38, pants: 0x59606a } },
 ]
 
 /**
