@@ -104,10 +104,12 @@ export function createSky() {
     const facing = sunDot.mul(0.5).add(0.5)
 
     // Air is thickest at the horizon, so the blue pales on a curve rather than in bands.
-    const air = pow(float(1).sub(k), float(4.2))
+    // Straight up, rounding can carry k past 1, and a power of a negative number is not a number.
+    const low = max(float(1).sub(k), float(0))
+    const air = pow(low, float(4.2))
     const noon = mix(vec3(0.085, 0.215, 0.56), vec3(0.6, 0.76, 0.93), air)
     const lowSun = mix(vec3(0.62, 0.42, 0.4), vec3(1.15, 0.52, 0.2), pow(facing, float(3)))
-    const dusk = mix(vec3(0.13, 0.22, 0.47), lowSun, pow(float(1).sub(k), float(5.5)))
+    const dusk = mix(vec3(0.13, 0.22, 0.47), lowSun, pow(low, float(5.5)))
     const night = mix(vec3(0.006, 0.01, 0.028), vec3(0.045, 0.055, 0.095), air)
     const col = mix(noon, dusk, golden).toVar()
     col.assign(mix(night, col, day))
