@@ -22,7 +22,7 @@ export interface PaintFile {
 }
 
 const WHITE = 0
-const YELLOW = 1
+export const YELLOW = 1
 const PAVER = 2
 
 /** Stripes either side of the middle, both dashed the same way. */
@@ -58,10 +58,11 @@ export const STYLES: Style[] = [
   { inner: 0, outer: 6, tint: WHITE, period: 146, dash: 37 },
   { inner: 0, outer: 8, tint: YELLOW },
 ]
-const CROSSING = 6
-const LADDER = 7
+export const CROSSING = 6
+export const LADDER = 7
+export const BRICKS = 8
 /** Width of the lines along a crossing. */
-const RAIL = 30
+export const RAIL = 30
 const STALL: Style = { inner: 0, outer: 5, tint: WHITE }
 
 /** Paint is laid this far above the asphalt. */
@@ -263,11 +264,18 @@ const poly = (points: number[]): Draw => (g) => {
   g.fill()
 }
 
-/** Arrows and signs in a cell 128 wide and 256 tall, pointing up. */
+/** Outlines in a cell 128 wide and 256 tall, pointing up. */
+export const ARROWS: Partial<Record<(typeof SYMBOLS)[number], number[]>> = {
+  LEFT: [92, 250, 92, 118, 88, 96, 74, 82, 58, 80, 58, 116, 6, 66, 58, 14, 58, 52, 84, 54, 104, 66, 116, 88, 118, 118, 118, 250],
+  RIGHT: [36, 250, 36, 118, 40, 96, 54, 82, 70, 80, 70, 116, 122, 66, 70, 14, 70, 52, 44, 54, 24, 66, 12, 88, 10, 118, 10, 250],
+  AHEAD_ARROW: [50, 250, 50, 104, 18, 104, 64, 6, 110, 104, 78, 104, 78, 250],
+}
+
+/** Arrows and signs in the same cell. */
 const SHAPES: Partial<Record<(typeof SYMBOLS)[number], Draw>> = {
-  LEFT: poly([92, 250, 92, 118, 88, 96, 74, 82, 58, 80, 58, 116, 6, 66, 58, 14, 58, 52, 84, 54, 104, 66, 116, 88, 118, 118, 118, 250]),
-  RIGHT: poly([36, 250, 36, 118, 40, 96, 54, 82, 70, 80, 70, 116, 122, 66, 70, 14, 70, 52, 44, 54, 24, 66, 12, 88, 10, 118, 10, 250]),
-  AHEAD_ARROW: poly([50, 250, 50, 104, 18, 104, 64, 6, 110, 104, 78, 104, 78, 250]),
+  LEFT: poly(ARROWS.LEFT!),
+  RIGHT: poly(ARROWS.RIGHT!),
+  AHEAD_ARROW: poly(ARROWS.AHEAD_ARROW!),
   BIKE: (g) => {
     g.lineWidth = 7
     for (const x of [30, 98]) {

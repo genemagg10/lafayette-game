@@ -1,6 +1,8 @@
 import * as THREE from 'three'
 import { makeBeam, type ActivityNote } from './beams.ts'
-import type { RoadGraph, Route } from './route.ts'
+import type { Who } from './fun/types.ts'
+import type { Route } from './route.ts'
+import { Lead, going, type Find } from './trip.ts'
 import type { World } from './world.ts'
 
 export interface Stop {
@@ -32,33 +34,30 @@ const HEAD_START = 25
 /** Seconds past the promised time before the order is given up. */
 const COLD = 240
 const REACH = 7.6
-const REROUTE = 28
 
 /**
  * Food runs between real Lafayette kitchens and real front doors. Pull up at a kitchen to take
- * the bag, follow the gold line, and an on-time bag tips more. A late one still pays.
+ * the bag, follow the blue line, and an on-time bag tips more. A late one still pays.
  */
 export class Deliveries {
-  route: Route | null = null
-  target: Stop | null = null
+  /** The way to the door while there is a bag on board. */
+  lead: Lead | null = null
+  private target: Stop | null = null
   private kitchen: Stop | null = null
-  private carrying = false
+  /** Seconds until the food is cold. */
   private left = 0
   private streak = 0
   private rest = 0
   private look = 0
   private spin = 0
-  private routedX = 0
-  private routedZ = 0
-  private remaining = 0
   private readonly kitchens: Stop[]
   private readonly doors: Stop[]
   private readonly marker: THREE.Group
   private readonly bag: THREE.Group
-  private readonly graph: RoadGraph
+  private readonly find: Find
 
-  constructor(scene: THREE.Scene, world: World, graph: RoadGraph, places: Place[]) {
-    this.graph = graph
+  constructor(scene: THREE.Scene, world: World, find: Find, places: Place[]) {
+    this.find = find
     const curb = (place: Place): Stop | null => {
       const at = curbside(world, place.x, place.z)
       return at && { name: place.k === 'station' && !/station/i.test(place.n) ? `${place.n} station` : place.n, ...at }
@@ -74,14 +73,8 @@ export class Deliveries {
     scene.add(this.marker)
   }
 
-  get active(): boolean {
-    return this.carrying
-  }
-
   label(): string {
-    if (!this.carrying || !this.target) return ''
-    const far = this.remaining >= 1000 ? `${(this.remaining / 1000).toFixed(1)} km` : `${Math.round(this.remaining / 10) * 10} m`
-    return `${this.target.name} · ${far} · ${this.left > 0 ? `${Math.ceil(this.left)}s` : 'late'}`
+    return this.target ? `Food for ${this.target.name} · ${this.left > 0 ? `${Math.ceil(this.left)} s` : 'late'}` : ''
   }
 
   /** The nearest place with food to carry. */
@@ -91,16 +84,15 @@ export class Deliveries {
 
   /** Put everything away, for the years before these kitchens opened. */
   clear(): void {
-    this.carrying = false
+    this.lead = null
     this.kitchen = null
     this.target = null
-    this.route = null
     this.marker.visible = false
   }
 
   /** While `quiet`, no kitchen offers anything. An order already on board carries on. */
-  update(dt: number, x: number, y: number, z: number, world: World, quiet = false): ActivityNote | null {
-    if (quiet && !this.carrying) {
+  update(dt: number, who: Who, world: World, quiet = false): ActivityNote | null {
+    if (quiet && !this.lead) {
       this.clear()
       this.look = 0
       return null
@@ -108,10 +100,11 @@ export class Deliveries {
     this.spin += dt
     this.bag.rotation.y = this.spin * 0.9
     this.bag.position.y = 2.1 + Math.sin(this.spin * 2) * 0.12
-    return this.carrying ? this.carry(dt, x, y, z, world) : this.wait(dt, x, y, z, world)
+    return this.lead ? this.carry(dt, who, world, this.lead) : this.wait(dt, who, world)
   }
 
-  private wait(dt: number, x: number, y: number, z: number, world: World): ActivityNote | null {
+  private wait(dt: number, who: Who, world: World): ActivityNote | null {
+    const { x, y, z } = who
     this.rest -= dt
     this.look -= dt
     if (this.rest > 0) return null
@@ -123,25 +116,24 @@ export class Deliveries {
     }
     const kitchen = this.kitchen
     if (!kitchen || !reached(world, x, y, z, kitchen)) return null
-    const trip = this.pickDoor(kitchen)
+    const trip = this.pickDoor(kitchen, who)
     if (!trip) {
       this.rest = 8
       return null
     }
-    this.carrying = true
-    this.target = trip.door
-    this.route = trip.route
-    this.remaining = trip.route.length
-    this.routedX = x
-    this.routedZ = z
-    this.left = trip.route.length / PACE + HEAD_START
-    this.stand(world, trip.door)
-    return { text: `${kitchen.name} has an order for ${trip.door.name}. Follow the gold line on the map.`, gems: 0 }
+    const { door, route } = trip
+    this.target = door
+    this.lead = new Lead({ key: `food ${door.name}`, kind: 'do', icon: 'utensils', rank: 1, ...door }, this.find, route)
+    this.left = route.length / PACE + HEAD_START
+    this.stand(world, door)
+    return { text: `${kitchen.name} has an order for ${door.name}. Follow the blue line.`, gems: 0 }
   }
 
-  private carry(dt: number, x: number, y: number, z: number, world: World): ActivityNote | null {
+  private carry(dt: number, who: Who, world: World, lead: Lead): ActivityNote | null {
+    const { x, y, z } = who
     const target = this.target!
     this.left -= dt
+    lead.update(dt, who)
     if (reached(world, x, y, z, target)) {
       const early = Math.ceil(this.left)
       this.streak = early > 0 ? this.streak + 1 : 0
@@ -155,34 +147,24 @@ export class Deliveries {
       this.finish()
       return { text: 'That order went cold. Any kitchen will have another.', gems: 0 }
     }
-    const moved = Math.hypot(x - this.routedX, z - this.routedZ)
-    if (moved > REROUTE) {
-      this.route = this.graph.find(x, z, target.x, target.z) ?? this.route
-      this.remaining = this.route?.length ?? Math.hypot(x - target.x, z - target.z)
-      this.routedX = x
-      this.routedZ = z
-    }
     return null
   }
 
   private finish(): void {
-    this.carrying = false
-    this.kitchen = null
-    this.target = null
-    this.route = null
-    this.marker.visible = false
+    this.clear()
     this.rest = 6
     this.look = 0
   }
 
-  private pickDoor(kitchen: Stop): { door: Stop; route: Route } | null {
+  private pickDoor(kitchen: Stop, who: Who): { door: Stop; route: Route } | null {
+    const by = going(who)
     const inReach = this.doors.filter((door) => {
       const d = Math.hypot(door.x - kitchen.x, door.z - kitchen.z)
       return d > TRIP_MIN && d < TRIP_MAX
     })
     while (inReach.length) {
       const [door] = inReach.splice(Math.floor(Math.random() * inReach.length), 1)
-      const route = this.graph.find(kitchen.x, kitchen.z, door.x, door.z)
+      const route = this.find(kitchen.x, kitchen.z, door.x, door.z, by === 'fly' ? 'foot' : by)
       const crow = Math.hypot(door.x - kitchen.x, door.z - kitchen.z)
       if (route && route.length < TRIP_MAX && route.length < crow * DETOUR) return { door, route }
     }

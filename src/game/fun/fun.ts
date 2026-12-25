@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 import type { KidId } from '../kids.ts'
-import type { Route } from '../route.ts'
-import { makeBeam } from '../beams.ts'
+import { minutes } from '../map/guide.ts'
+import type { Spot } from '../map/spots.ts'
+import { Trip, type Find } from '../trip.ts'
 import { Burst } from './burst.ts'
 import { COLORS, type Colors } from './colors.ts'
 import { Fishing } from './fishing.ts'
@@ -9,17 +10,18 @@ import { Kickabout } from './kick.ts'
 import { Panel, type Entry } from './panel.ts'
 import { Papers } from './papers.ts'
 import { Run } from './runs.ts'
-import { Trail } from './trail.ts'
 import { Book, type Hands, type Host, type Pastime, type Who } from './types.ts'
 
 export interface FunMark {
   id: string
   name: string
+  where: string
+  pitch: string
+  record: string
+  stars: number
   x: number
   z: number
-  kind: Pastime['kind'] | 'any'
-  /** All three stars. */
-  done: boolean
+  kind: Pastime['kind']
 }
 
 /** Something the game already runs by itself, listed with the rest. */
@@ -31,11 +33,6 @@ export interface Errand {
   spot(x: number, z: number): { x: number; z: number } | null
 }
 
-/** Close enough to say you have arrived. */
-const THERE = 16
-/** Off the line by this much, find a new way. */
-const STRAY = 45
-
 /** Everything there is to do in town: where it is, how to get there, and how well it went. */
 export class Fun {
   readonly panel = new Panel()
@@ -44,25 +41,19 @@ export class Fun {
   private readonly errands: Errand[]
   private readonly colors: Colors
   private readonly book = new Book('seen', { opened: false })
+  /** The way to whatever was picked, here or on the map. */
+  readonly trip: Trip
   private readonly burst: Burst
-  private readonly trail: Trail
-  private readonly beam: THREE.Group
-  private readonly find: (ax: number, az: number, bx: number, bz: number) => Route | null
-  private guide: { id: string; name: string; x: number; z: number } | null = null
-  /** Where the guide leads. */
-  private path: number[] | null = null
-  private left = 0
-  private sinceRoute = 0
+  /** What the activities put up around town. */
+  private readonly props = new THREE.Group()
   private live = true
   private who: Who | null = null
   private kid: KidId = 'milo'
   /** What the result on show would start again. */
   private again: Pastime | null = null
 
-  constructor(stage: THREE.Object3D, host: Omit<Host, 'burst' | 'shout' | 'meter' | 'result'>, find: Fun['find'], errands: Errand[], colors: Colors) {
+  constructor(stage: THREE.Object3D, host: Omit<Host, 'burst' | 'shout' | 'meter' | 'result'>, find: Find, errands: Errand[], colors: Colors) {
     this.burst = new Burst(stage)
-    this.trail = new Trail(stage)
-    this.find = find
     this.errands = errands
     this.colors = colors
     this.host = {
@@ -78,10 +69,14 @@ export class Fun {
     }
     const papers = Papers.on(this.host)
     this.pastimes = [...(papers ? [papers] : []), new Fishing(this.host), new Kickabout(this.host), ...Run.all(this.host)]
-    for (const item of this.pastimes) item.build(stage)
-    this.beam = makeBeam(0xffb52e, 9)
-    this.beam.visible = false
-    stage.add(this.beam)
+    for (const item of this.pastimes) item.build(this.props)
+    stage.add(this.props)
+    this.trip = new Trip(stage, this.host, find)
+    this.trip.onArrive = (goal) => {
+      this.host.audio.found()
+      // Where something can be done, the button that starts it says enough.
+      if (goal.kind !== 'do') this.host.toast(`Here you are: ${goal.name}.`)
+    }
     const { panel } = this
     panel.onOpen = () => {
       this.book.data.opened = true
@@ -90,7 +85,7 @@ export class Fun {
       this.refresh()
     }
     panel.onGuide = (id) => {
-      if (this.guide?.id === id) this.unguide()
+      if (this.heading(id)) this.trip.stop()
       else this.lead(id)
       panel.toggle(false)
     }
@@ -111,31 +106,32 @@ export class Fun {
   /** For the map. */
   marks(): FunMark[] {
     if (!this.live) return []
-    return this.pastimes.map(({ id, name, x, z, kind, stars }) => ({ id, name, x, z, kind, done: stars === 3 }))
+    return this.pastimes.map(({ id, name, where, pitch, record, x, z, kind, stars }) => ({ id, name, where, pitch, record, x, z, kind, stars }))
   }
 
-  /** The line to draw on the map. */
-  get route(): number[] | null {
-    return this.running?.way ?? this.path
-  }
-
-  private get running(): Pastime | undefined {
+  /** What is under way. */
+  get running(): Pastime | undefined {
     return this.pastimes.find((item) => item.busy)
+  }
+
+  /** Whether the trip goes to where this is done. */
+  private heading(id: string): boolean {
+    return this.trip.lead?.goal.key === `do ${id}`
   }
 
   /** Something is under way or being headed for, so nothing else should offer itself. */
   get busy(): boolean {
-    return this.guide !== null || this.running !== undefined
+    return this.trip.lead !== null || this.running !== undefined
   }
 
   /** 1955 has none of this yet. */
   setLive(on: boolean): void {
     if (on === this.live) return
     this.live = on
-    this.beam.parent!.visible = on
+    this.props.visible = on
+    this.trip.stop()
     if (on) return
     this.running?.stop()
-    this.unguide()
     this.panel.hideResult()
   }
 
@@ -169,7 +165,7 @@ export class Fun {
     const item = this.pastimes.find((one) => one.offer(who) !== null)
     if (!item) return false
     this.panel.hideResult()
-    if (this.guide?.id === item.id) this.unguide()
+    if (this.heading(item.id)) this.trip.stop()
     item.use(who)
     return true
   }
@@ -181,11 +177,9 @@ export class Fun {
   }
 
   label(): string {
-    if (!this.live) return ''
-    const { running, guide } = this
-    if (running) return running.label()
-    if (!guide) return ''
-    return `${guide.name} · ${this.left > 950 ? `${(this.left / 1000).toFixed(1)} km` : `${Math.round(this.left / 10) * 10} m`}`
+    const { lead } = this.trip
+    if (this.live && this.running) return this.running.label()
+    return lead?.progress ? `${lead.goal.name} · ${minutes(lead.seconds)}` : ''
   }
 
   update(dt: number, who: Who, hands: Hands, kid: KidId): void {
@@ -194,56 +188,22 @@ export class Fun {
     this.burst.update(dt)
     this.panel.update(dt)
     this.panel.score(this.pastimes.reduce((sum, item) => sum + item.stars, 0), this.pastimes.length * 3, !this.book.data.opened)
-    if (!this.live) return
-    for (const item of this.pastimes) item.update(dt, who, hands)
-    this.trail.update(dt, who, this.host)
-    if (this.guide) this.steer(dt, who)
+    this.trip.update(dt, who)
+    if (this.live) for (const item of this.pastimes) item.update(dt, who, hands)
   }
 
   private lead(id: string): void {
     const { who } = this
-    if (!who) return
     const item = this.pastimes.find((one) => one.id === id)
     const errand = this.errands.find((one) => one.id === id)
-    const spot = item ?? errand?.spot(who.x, who.z)
-    if (!spot) return
-    this.guide = { id, name: (item ?? errand)!.name, x: spot.x, z: spot.z }
-    this.beam.position.set(spot.x, this.host.world.surface(spot.x, spot.z, null), spot.z)
-    this.beam.visible = true
-    this.plot(who)
-    this.host.toast('Follow the gold line. There are gems along the way.')
+    const spot = item ?? (who && errand?.spot(who.x, who.z))
+    if (spot) this.go({ key: `do ${id}`, kind: 'do', icon: 'star', rank: 2, name: (item ?? errand)!.name, x: spot.x, z: spot.z })
   }
 
-  private plot(who: Who): void {
-    const { guide } = this
-    if (!guide) return
-    this.sinceRoute = 0
-    const far = Math.hypot(guide.x - who.x, guide.z - who.z)
-    const way = far > 60 ? this.find(who.x, who.z, guide.x, guide.z) : null
-    this.path = way?.points ?? [who.x, who.z, guide.x, guide.z]
-    this.trail.lay(this.path, this.host)
-  }
-
-  private steer(dt: number, who: Who): void {
-    const guide = this.guide!
-    this.sinceRoute += dt
-    this.beam.scale.y = 1 + Math.sin(performance.now() / 420) * 0.04
-    if (Math.hypot(guide.x - who.x, guide.z - who.z) < THERE) {
-      this.host.audio.found()
-      this.unguide()
-      return
-    }
-    const { off, left } = progress(this.path!, who.x, who.z)
-    this.left = left
-    // From the air there is no wrong turn.
-    if (off > STRAY && this.sinceRoute > 4 && who.agl < 12) this.plot(who)
-  }
-
-  private unguide(): void {
-    this.guide = null
-    this.path = null
-    this.beam.visible = false
-    this.trail.clear()
+  /** Lead the way to a place. */
+  go(goal: Spot): void {
+    this.trip.start(goal)
+    this.host.toast('Follow the blue line. There are gems along the way.')
   }
 
   private choose(id: string): void {
@@ -263,31 +223,10 @@ export class Fun {
     const far = (at: { x: number; z: number } | null) => (at && who ? Math.hypot(at.x - who.x, at.z - who.z) : 0)
     const entries: Entry[] = this.live
       ? [
-          ...this.pastimes.map((item) => ({ id: item.id, name: item.name, where: item.where, pitch: item.pitch, kind: item.kind, record: item.record, next: item.next, stars: item.stars, far: far(item), guided: this.guide?.id === item.id })),
-          ...this.errands.map((item) => ({ id: item.id, name: item.name, where: item.where, pitch: item.pitch, kind: 'any', record: '', next: '', stars: null, far: far(who && item.spot(who.x, who.z)), guided: this.guide?.id === item.id })),
+          ...this.pastimes.map((item) => ({ id: item.id, name: item.name, where: item.where, pitch: item.pitch, kind: item.kind, record: item.record, next: item.next, stars: item.stars, far: far(item), guided: this.heading(item.id) })),
+          ...this.errands.map((item) => ({ id: item.id, name: item.name, where: item.where, pitch: item.pitch, kind: 'any', record: '', next: '', stars: null, far: far(who && item.spot(who.x, who.z)), guided: this.heading(item.id) })),
         ]
       : []
     this.panel.fill(entries, this.host.rewards.gems, this.kid, this.colors, this.running?.name ?? null)
   }
-}
-
-/** How far off the line, and how much of it is left. */
-function progress(points: number[], x: number, z: number): { off: number; left: number } {
-  let off = Infinity
-  let left = 0
-  let behind = 0
-  for (let i = points.length - 2; i >= 2; i -= 2) {
-    const [ax, az, bx, bz] = points.slice(i - 2, i + 2)
-    const dx = bx - ax
-    const dz = bz - az
-    const len = Math.hypot(dx, dz)
-    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (len * len || 1)))
-    const d = Math.hypot(ax + dx * t - x, az + dz * t - z)
-    if (d < off) {
-      off = d
-      left = behind + len * (1 - t) + d
-    }
-    behind += len
-  }
-  return { off, left }
 }

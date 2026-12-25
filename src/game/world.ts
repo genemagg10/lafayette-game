@@ -316,6 +316,11 @@ export class World {
     this.later((stage) => dressFifties(this, stage))
   }
 
+  /** Get something done in quiet moments, a slice at a time. */
+  chore(work: Work): void {
+    this.chores.push(work)
+  }
+
   /** Build something in a quiet moment. It goes on show once its shaders are ready. */
   later(build: (stage: THREE.Group) => void): void {
     const { finished } = this

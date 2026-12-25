@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { forwardFromHeading } from '../math.ts'
+import { feet } from '../units.ts'
 import { Book, type Hands, type Host, type Pastime, type Who } from './types.ts'
 
 const R = 0.17
@@ -52,7 +53,7 @@ export class Kickabout implements Pastime {
 
   get record(): string {
     const { far, goals } = this.book.data
-    return goals ? `Longest ${Math.round(far)} m · ${goals} ${goals === 1 ? 'goal' : 'goals'}` : ''
+    return goals ? `Longest ${feet(far)} · ${goals} ${goals === 1 ? 'goal' : 'goals'}` : ''
   }
 
   get next(): string {
@@ -249,7 +250,7 @@ export class Kickabout implements Pastime {
       data.goals++
       data.far = Math.max(data.far, far)
       this.book.save()
-      host.shout(`Goal! ${Math.round(far)} m`, 'great')
+      host.shout(`Goal! ${feet(far)}`, 'great')
       host.audio.cheer()
       host.burst.confetti(this.ball.x, this.ball.y + 1.4, this.ball.z)
       const gems = 1 + Math.floor(far / 12) + (this.stars - had) * 10

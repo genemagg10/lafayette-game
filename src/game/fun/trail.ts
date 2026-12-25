@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Instances } from '../instances.ts'
+import type { Route } from '../route.ts'
 import type { Host, Who } from './types.ts'
 
 const MOST = 200
@@ -46,28 +47,48 @@ export class Trail {
     stage.add(this.mesh)
   }
 
-  /** String gems along flat x, z pairs. */
-  lay(points: number[], host: Host): void {
+  /** String gems along the street, in the lane that goes the same way. `y` is the height it starts from. */
+  lay({ points, side }: Route, y: number, host: Host): void {
     this.clear()
     let next = 26
     let inRun = 0
     let walked = 0
+    let high = y
     for (let i = 2; i < points.length && this.gems.length < MOST; i += 2) {
       const ax = points[i - 2]
       const az = points[i - 1]
       const dx = points[i] - ax
       const dz = points[i + 1] - az
       const len = Math.hypot(dx, dz)
+      const lane = side[i / 2] || 0
       while (next <= walked + len && this.gems.length < MOST) {
         const t = (next - walked) / (len || 1)
-        // Keep to the right of the line, where the traffic goes the same way.
-        const x = ax + dx * t - (dz / (len || 1)) * 1.8
-        const z = az + dz * t + (dx / (len || 1)) * 1.8
-        if (!host.world.isDeep(x, z)) this.gems.push({ x, y: host.world.surface(x, z, null) + 0.85, z, taken: false })
+        const x = ax + dx * t - (dz / (len || 1)) * lane
+        const z = az + dz * t + (dx / (len || 1)) * lane
+        // Going by the height before keeps a run on the same deck of a bridge.
+        high = host.world.surface(x, z, high)
+        if (!host.world.isDeep(x, z)) this.gems.push({ x, y: high + 0.85, z, taken: false })
         inRun++
         next += inRun % RUN === 0 ? GAP : STEP
       }
       walked += len
+    }
+  }
+
+  /** The same for somebody in the air: straight there, weaving a little, coming down at the end. */
+  sky(who: Who, goal: { x: number; z: number }, host: Host): void {
+    this.clear()
+    const [dx, dz] = [goal.x - who.x, goal.z - who.z]
+    const far = Math.hypot(dx, dz)
+    const end = host.world.surface(goal.x, goal.z, null) + 14
+    let inRun = 0
+    for (let next = 45; next < far - 12 && this.gems.length < MOST; next += ++inRun % RUN === 0 ? GAP * 2.2 : STEP * 1.9) {
+      const t = next / far
+      const weave = Math.sin(next / 46) * 7
+      const x = who.x + dx * t - (dz / far) * weave
+      const z = who.z + dz * t + (dx / far) * weave
+      const y = Math.max(who.y + (end - who.y) * t * t, host.world.surface(x, z, null) + 12) + Math.sin(next / 31) * 3
+      this.gems.push({ x, y, z, taken: false })
     }
   }
 
@@ -83,14 +104,15 @@ export class Trail {
     }
     if (!this.gems.length) return
     this.spin += dt
-    const reach = who.ride === 'car' ? 2.9 : who.ride === 'foot' ? 1.8 : 2.2
+    const air = who.flying || who.ride === 'heli'
+    const reach = air ? 4.2 : who.ride === 'car' ? 2.9 : who.ride === 'foot' ? 1.8 : 2.2
     let shown = 0
     for (let i = 0; i < this.gems.length; i++) {
       const gem = this.gems[i]
       if (gem.taken) continue
       const far = Math.hypot(gem.x - who.x, gem.z - who.z)
       if (far > FAR) continue
-      if (far < reach && Math.abs(gem.y - who.y) < 3) {
+      if (far < reach && Math.abs(gem.y - who.y) < (air ? 5 : 3)) {
         gem.taken = true
         this.chain++
         this.quiet = 0

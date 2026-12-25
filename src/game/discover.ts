@@ -13,8 +13,6 @@ import type { World } from './world.ts'
 
 const PLACES_KEY = 'lafayette-days-places'
 const VIEWS_KEY = 'lafayette-days-views'
-const ROAM_KEY = 'lafayette-days-roam'
-const CELL = 96
 
 export interface Spot {
   id: string
@@ -66,12 +64,6 @@ export class Discover {
   private readonly historyNotes = new Map<string, ThenNow>()
   private year = 2026
   private readonly ground: { sample: (x: number, z: number) => number; flag: (x: number, z: number) => number; inBounds: (x: number, z: number, margin?: number) => boolean }
-  private readonly seen: Uint8Array
-  private readonly cols: number
-  private readonly rows: number
-  private readonly originX: number
-  private readonly originZ: number
-  private roamDirty = false
 
   constructor(scene: THREE.Scene, world: World, meta: Meta) {
     const place = (id: string) => meta.places.find((p) => p.id === id)
@@ -172,11 +164,6 @@ export class Discover {
     ]
     this.ground = world.height
     this.addHiddenGems(meta.origin)
-    this.originX = world.height.originX
-    this.originZ = world.height.originZ
-    this.cols = Math.ceil(world.height.sizeX / CELL)
-    this.rows = Math.ceil(world.height.sizeZ / CELL)
-    this.seen = new Uint8Array(this.cols * this.rows)
     this.load()
     this.props(scene, world)
   }
@@ -376,15 +363,6 @@ export class Discover {
     }
     read(PLACES_KEY, this.placeFound)
     read(VIEWS_KEY, this.viewFound)
-    try {
-      const raw = localStorage.getItem(ROAM_KEY)
-      if (raw) {
-        const bin = atob(raw)
-        for (let i = 0; i < this.seen.length && i < bin.length; i++) this.seen[i] = bin[i] === '1' ? 1 : 0
-      }
-    } catch {
-      /* ignore */
-    }
   }
 
   private savePlaces(): void {
@@ -398,16 +376,6 @@ export class Discover {
   private saveViews(): void {
     try {
       localStorage.setItem(VIEWS_KEY, JSON.stringify([...this.viewFound]))
-    } catch {
-      /* ignore */
-    }
-  }
-
-  private saveRoam(): void {
-    let s = ''
-    for (let i = 0; i < this.seen.length; i++) s += this.seen[i] ? '1' : '0'
-    try {
-      localStorage.setItem(ROAM_KEY, btoa(s))
     } catch {
       /* ignore */
     }
@@ -449,8 +417,8 @@ export class Discover {
     return { found: this.viewFound.size, total: this.views.length }
   }
 
-  openPlaces(): { id: string; name: string; x: number; z: number; found: boolean }[] {
-    const out: { id: string; name: string; x: number; z: number; found: boolean }[] = []
+  openPlaces(): { id: string; name: string; x: number; z: number; found: boolean; line: string }[] {
+    const out: ReturnType<Discover['openPlaces']> = []
     const seen = new Set<string>()
     for (const spot of this.places) {
       if (!this.live(spot)) continue
@@ -463,23 +431,6 @@ export class Discover {
         x: spot.x,
         z: spot.z,
         found: this.placeFound.has(id),
-      })
-    }
-    return out
-  }
-
-  foundPlaces(): { name: string; x: number; z: number; line: string }[] {
-    const out: { name: string; x: number; z: number; line: string }[] = []
-    const seen = new Set<string>()
-    for (const spot of this.places) {
-      if (!this.live(spot)) continue
-      const id = spot.id === 'reservoir-rim' ? 'reservoir' : spot.id
-      if (!this.placeFound.has(id) || seen.has(id)) continue
-      seen.add(id)
-      out.push({
-        name: this.stories.get(id)?.name || spot.name,
-        x: spot.x,
-        z: spot.z,
         line: this.stories.get(id)?.history || spot.line,
       })
     }
@@ -567,38 +518,7 @@ export class Discover {
     return best
   }
 
-  revealed(x: number, z: number): boolean {
-    const i = this.index(x, z)
-    return i >= 0 && this.seen[i] === 1
-  }
-
-  private index(x: number, z: number): number {
-    const i = Math.floor((x - this.originX) / CELL)
-    const j = Math.floor((z - this.originZ) / CELL)
-    if (i < 0 || j < 0 || i >= this.cols || j >= this.rows) return -1
-    return j * this.cols + i
-  }
-
-  private stamp(x: number, z: number): void {
-    const i0 = Math.floor((x - this.originX) / CELL)
-    const j0 = Math.floor((z - this.originZ) / CELL)
-    for (let j = j0 - 1; j <= j0 + 1; j++) {
-      for (let i = i0 - 1; i <= i0 + 1; i++) {
-        if (i < 0 || j < 0 || i >= this.cols || j >= this.rows) continue
-        const idx = j * this.cols + i
-        if (this.seen[idx]) continue
-        this.seen[idx] = 1
-        this.roamDirty = true
-      }
-    }
-  }
-
   update(x: number, z: number): Arrive[] {
-    this.stamp(x, z)
-    if (this.roamDirty) {
-      this.roamDirty = false
-      this.saveRoam()
-    }
     const arrived: Arrive[] = []
     for (const spot of this.places) {
       if (!this.live(spot)) continue

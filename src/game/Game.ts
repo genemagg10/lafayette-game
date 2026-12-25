@@ -44,11 +44,17 @@ import { Activities } from './beams.ts'
 import { Deliveries } from './deliveries.ts'
 import type { PostsFile } from './posts.ts'
 import { layRoads, type RoadRow } from './roads.ts'
-import { RoadGraph } from './route.ts'
+import { Router } from './route.ts'
+import { Chevrons } from './chevrons.ts'
+import { TownMap } from './map/map.ts'
+import type { Spot } from './map/spots.ts'
+import { Tour } from './tour.ts'
+import { going, type Find, type Going, type Lead } from './trip.ts'
+import { feet, mph } from './units.ts'
 import { Colors } from './fun/colors.ts'
 import { Fun } from './fun/fun.ts'
 import type { Who } from './fun/types.ts'
-import { finish, frameDone, lendScheduler, rest } from './slices.ts'
+import { finish, frameDone, lendScheduler, rest, type Work } from './slices.ts'
 import { createTownClock } from './period.ts'
 import { START } from './start.ts'
 import { StreetAtlas } from './streets.ts'
@@ -115,8 +121,12 @@ export class Game {
   private settling: { ride: Mount; t: number } | null = null
   private rewards!: Rewards
   private activities!: Activities
+  private readonly tour = new Tour()
   private deliveries!: Deliveries
   private fun: Fun | null = null
+  private map: TownMap | null = null
+  private router: Router | null = null
+  private chevrons: Chevrons | null = null
   /** Read before the kids load, so they turn up in what they were wearing. */
   private readonly colors = new Colors()
   private meta!: Meta
@@ -190,6 +200,7 @@ export class Game {
       this.hud.setMuteLabel(this.audio.toggleMute())
     }
     this.hud.onTravel = (x, z, name) => this.travel(x, z, name)
+    this.hud.onMap = (open) => this.toggleMap(open)
     this.hud.onWeather = (id) => this.atmo?.setWeather(id)
     this.hud.onSeason = (pick) => {
       if (!this.atmo || !this.world || pick === this.atmo.season) return
@@ -238,10 +249,7 @@ export class Game {
     this.hud.onTravelKind = (kind) => this.input.pickTravel(kind)
     this.hud.onEra = (id) => this.beginEra(id)
     this.hud.onTrain = () => this.toyTrain()
-    this.hud.onTour = () => {
-      if (!this.activities) return
-      this.hud.setTour(this.activities.toggleTour())
-    }
+    this.hud.onTour = () => this.takeTour(!this.tour.on)
     this.hud.setKid(this.kidId)
     // The title is up before this code arrives. See the script in index.html.
     if (document.body.dataset.early) this.openPicker()
@@ -394,13 +402,8 @@ export class Game {
         this.feats.tell('smash')
       }
       this.rewards = new Rewards()
-      this.activities = new Activities(
-        this.scene,
-        this.world,
-        spotAt('plaza', 584, -428),
-      )
-      const graph = new RoadGraph(roads, (x, z, dx, dz, name) => this.world.sibling(x, z, dx, dz, name) > 0)
-      this.deliveries = new Deliveries(this.scene, this.world, graph, meta.pois)
+      this.activities = new Activities(this.world, spotAt('plaza', 584, -428))
+      this.deliveries = new Deliveries(this.scene, this.world, this.way, meta.pois)
       await rest()
       this.feats.on((feat) => {
         if (feat.kind === 'drift') {
@@ -419,10 +422,10 @@ export class Game {
         (x, z) => (this.world.height.flag(x, z) & (F_BUILDING | F_WATER)) !== 0,
       )
       this.streets = new StreetAtlas(roads)
-      this.hud.setMap(roads, water, height, this.streets)
-      this.hud.setStreetProgress(this.streets.share())
-      const atlas = this.streets
-      void atlas.recall(base).then(() => this.hud.setStreetProgress(atlas.share())).catch((err) => console.warn('older walks unavailable', err))
+      void this.streets.recall(base).catch((err) => console.warn('older walks unavailable', err))
+      await rest()
+      const edge = { x0: height.originX, z0: height.originZ, x1: height.originX + height.sizeX, z1: height.originZ + height.sizeZ }
+      this.map = this.openMap({ base, edge, roads, water, homes, shops, paved: tileset.paved, streets: this.streets, freeway: roadway, forest: this.world.forest })
       this.hud.setQualityLabel(this.quality)
       this.parkOnShore(this.heli)
       this.applyEra(loadEra(), false)
@@ -430,12 +433,14 @@ export class Game {
       this.input.allowLock = false
       this.focus.set(START.x, 160, START.z)
       this.furnish(height, water)
-      this.world.later((stage) => this.openFun(stage, roads, graph))
+      this.world.chore(this.weave(roads))
+      this.world.later((stage) => this.openFun(stage, roads))
       this.hud.building(0.65)
       // The flyover sees the next blocks too. Somebody already waiting to play does not need them yet.
       await this.world.preload(START.x, START.z, NEIGHBOURS, () => this.eager)
       await this.raiseCurtain()
       // Finer maps and models. The town is already playable, so nothing waits for them.
+      void this.map.load().catch((err) => console.warn('map details unavailable', err))
       void streamSurfaces(this.picture.renderer, base)
       if (this.quality !== 'low') void loadGround(this.picture.renderer, base, 'full')
       void loadWear(base)
@@ -471,7 +476,7 @@ export class Game {
   }
 
   /** Things to do around town. See fun/fun.ts. */
-  private openFun(stage: THREE.Object3D, roads: Road[], graph: RoadGraph): void {
+  private openFun(stage: THREE.Object3D, roads: Road[]): void {
     const { world, audio, rewards } = this
     const fun = new Fun(
       stage,
@@ -486,7 +491,7 @@ export class Game {
         lend: (kind, x, z, heading) => this.lend(kind, x, z, heading),
         toast: (text) => this.hud.toast(text),
       },
-      (ax, az, bx, bz) => graph.find(ax, az, bx, bz),
+      this.way,
       [
         {
           id: 'food',
@@ -498,9 +503,131 @@ export class Game {
       ],
       this.colors,
     )
-    fun.ready = () => this.mode === 'play' && !this.hud.mapOpen && !this.photo && !this.eraAnim && !this.portals?.inside
+    fun.ready = () => this.mode === 'play' && !this.mapped && !this.photo && !this.eraAnim && !this.portals?.inside
     fun.setLive(this.eraId === 'today')
     this.fun = fun
+    this.chevrons = new Chevrons(stage, world)
+  }
+
+  /** The streets and trails as one network. Until it is there, the way is a straight line. */
+  private *weave(roads: Road[]): Work {
+    this.router = yield* Router.weave(roads)
+  }
+
+  private readonly way: Find = (ax, az, bx, bz, by, heading) => this.router?.find(ax, az, bx, bz, by, ERA_BY_ID[this.eraId].year > 1957, heading) ?? null
+
+  private openMap(town: ConstructorParameters<typeof TownMap>[0]): TownMap {
+    return new TownMap(town, {
+      scene: () => {
+        const { x, z, heading } = this.position()
+        const inside = this.portals?.inside ? this.portals : null
+        const rides = [
+          { icon: 'bike', ride: this.bike },
+          { icon: 'car', ride: this.car.group.visible ? this.car : this.vintage },
+          { icon: 'helicopter', ride: this.heli },
+        ].filter(({ ride }) => ride.group.visible && ride !== this.active)
+        return {
+          x: inside?.holdX ?? x,
+          z: inside?.holdZ ?? z,
+          heading,
+          look: this.cam.mode === 'cine' ? heading : this.cam.yaw,
+          rides: rides.map(({ icon, ride }) => ({ icon, x: ride.x, z: ride.z })),
+          year: ERA_BY_ID[this.eraId].year,
+        }
+      },
+      reach: () => {
+        const { speed } = this.position()
+        const by = going(this.who())
+        return by === 'fly' ? 600 : by === 'car' ? 220 + Math.min(120, speed * 4) : by === 'bike' ? 165 : 120
+      },
+      lead: () => this.lead,
+      course: () => this.fun?.running?.way ?? null,
+      landmarks: () => this.discover.openPlaces(),
+      activities: () => this.fun?.marks() ?? [],
+      hall: () => this.discover.hall(),
+      riding: () => going(this.who()),
+      way: (spot, by) => {
+        const { x, z } = this.position()
+        return this.way(x, z, spot.x, spot.z, by)
+      },
+      go: (spot, by) => this.setOff(spot, by),
+      stop: () => {
+        this.takeTour(false)
+        this.fun?.trip.stop()
+      },
+      jump: (spot) => this.travel(spot.x, spot.z, spot.key.startsWith('street ') ? spot.key.slice(7) : spot.name),
+      onCorner: () => this.audio.corner(),
+    })
+  }
+
+  /** The big map covers the screen. */
+  private get mapped(): boolean {
+    return this.map?.sheet.open ?? false
+  }
+
+  private toggleMap(open = !this.mapped): void {
+    if (open && document.pointerLockElement) document.exitPointerLock()
+    this.map?.toggle(open)
+  }
+
+  /** What the player is being led to: a food run gives way to a place they picked themselves. */
+  private get lead(): Lead | null {
+    if (this.fun?.running || this.portals?.inside) return null
+    return this.fun?.trip.lead ?? this.deliveries?.lead ?? null
+  }
+
+  private takeTour(on: boolean): void {
+    if (on === this.tour.on) return
+    this.tour.toggle(on)
+    this.hud.setTour(on)
+    if (!on) this.fun?.trip.stop()
+  }
+
+  /** On a tour, lead on to the next landmark. */
+  private guide(dt: number): void {
+    if (!this.tour.on || !this.map || !this.fun) return
+    const { x, z } = this.position()
+    const next = this.tour.next(dt, this.lead !== null || this.fun.running !== undefined, this.map.spots, x, z)
+    if (next) this.fun.go(next)
+    else if (!this.tour.on) {
+      this.hud.setTour(false)
+      this.hud.toast('That was the whole tour.')
+    }
+  }
+
+  /** Set off for a place picked on the map. */
+  private setOff(spot: Spot, by: Going): void {
+    this.toggleMap(false)
+    if (this.portals?.inside || this.portals?.locked) this.portals.forceExit()
+    if (this.mode === 'pause') this.resume()
+    const called = by !== going(this.who())
+    if (called) this.chooseTravel(by === 'foot' ? 'walk' : by)
+    this.faceAlong(spot, by, called)
+    this.fun?.go(spot)
+  }
+
+  /** Look the way a trip starts. A ride that was only just called also stands in its lane, pointing there. */
+  private faceAlong(spot: Spot, by: Going, called: boolean): void {
+    const { x, z } = this.who()
+    const ride = this.active
+    if (ride && !called) return
+    const route = by === 'fly' ? null : this.way(x, z, spot.x, spot.z, by)
+    if (!route) {
+      this.cam.turnTo(Math.atan2(spot.x - x, z - spot.z))
+      return
+    }
+    const { points, at, side } = route
+    const near = Math.hypot(points[0] - x, points[1] - z) < 30
+    const k = near ? Math.max(1, at.findIndex((v) => v > 9)) : 0
+    const heading = Math.atan2(points[k * 2] - x, z - points[k * 2 + 1])
+    if (!ride) this.cam.turnTo(heading)
+    else if (near) {
+      const [dx, dz] = [points[k * 2] - points[0], points[k * 2 + 1] - points[1]]
+      const size = Math.hypot(dx, dz) || 1
+      const along = Math.atan2(dx, -dz)
+      ride.place(points[0] - (dz / size) * side[1], points[1] + (dx / size) * side[1], along, this.world)
+      this.cam.cut(along)
+    }
   }
 
   private lend(kind: 'bike' | 'car' | 'fly' | 'walk', x: number, z: number, heading: number): void {
@@ -734,10 +861,10 @@ export class Game {
     }
     if (this.input.photoEdge) this.togglePhoto()
     if (this.input.wheelEdge && this.mode === 'play' && !this.photo) this.hud.toggleWheel()
-    if (this.input.mapEdge && this.mode === 'play' && !this.photo) this.hud.toggleMap()
+    if (this.input.mapEdge && this.mode === 'play' && !this.photo) this.toggleMap()
     if (this.input.debugEdge && this.mode !== 'pause' && !this.photo) this.hud.toggleDebug()
     if (this.input.hudEdge && !this.photo) this.hud.setHudHidden(this.hudHidden())
-    const playing = this.mode === 'play' && !this.hud.mapOpen && !this.photo && !this.fun?.panel.open
+    const playing = this.mode === 'play' && !this.mapped && !this.photo && !this.fun?.panel.open
     if (this.mode === 'play' || this.mode === 'pause') this.tickEra(Math.min(0.35, raw))
     if (playing && this.input.travel) this.chooseTravel(this.input.travel)
     if (playing) this.simulate(dt)
@@ -805,7 +932,6 @@ export class Game {
       this.hud.setLetterbox(true)
     }
     this.hud.tickToast(dt, this.photo)
-    if (this.hud.mapOpen) this.hud.track(pos.x, pos.z)
     const flying = this.walker?.flying ?? false
     blurAmount.value = this.quality === 'low' ? 0 : Math.min(flying ? 0.085 : 0.05, pos.speed * (flying ? 0.0025 : 0.0018))
     const lines = document.getElementById('speedlines')
@@ -837,7 +963,10 @@ export class Game {
     this.picture.syncBloom(gradeGolden.value)
     this.world.orientStreetNames(this.camera)
     this.world.bart?.update(dt, this.camera.position)
-    this.picture.render()
+    this.chevrons?.update(dt, this.lead?.progress ?? null, pos.y)
+    if (this.mode === 'play' || this.mapped) this.map?.update(dt)
+    // Nothing of the town shows behind the big map.
+    if (!this.mapped) this.picture.render()
     this.input.endFrame()
     document.body.dataset.mode = this.mode
     document.body.dataset.backend = this.picture.webgpu ? 'webgpu' : 'webgl'
@@ -937,8 +1066,8 @@ export class Game {
       const here = this.position()
       const dusk = this.atmo.sunAlt < 0.22 && this.atmo.sunAlt > -0.12
       if (this.eraId !== 'today') this.deliveries.clear()
-      const run = this.eraId === 'today' ? this.deliveries.update(dt, here.x, here.y, here.z, this.world, this.fun?.busy) : null
-      const note = this.activities.update(dt, here.x, here.y, here.z, this.world, this.discover, dusk)
+      const run = this.eraId === 'today' ? this.deliveries.update(dt, this.who(), this.world, this.fun?.busy) : null
+      const note = this.activities.update(here.x, here.y, here.z, this.world, dusk)
       for (const item of [note, run]) {
         if (!item) continue
         if (item.gems > 0) this.rewards.grant(item.gems, item.text)
@@ -946,6 +1075,7 @@ export class Game {
       }
       this.rewards.step(here.x, here.z, this.discover.placeCount().found)
       const { input } = this
+      this.guide(dt)
       this.fun?.update(dt, this.who(), { use: input.useEdge, held: input.using, move: Math.min(1, Math.hypot(input.moveX, input.moveY)) }, this.kidId)
     }
     if (this.portals?.inside) this.portals.contain(this.walker.x, this.walker.z, (dx, dz) => this.walker.ease(dx, dz))
@@ -1270,7 +1400,7 @@ export class Game {
       this.exitPhoto()
       return
     }
-    if (this.mode !== 'play' || this.hud.mapOpen) return
+    if (this.mode !== 'play' || this.mapped) return
     const pos = this.position()
     const view = this.discover.viewHere(pos.x, pos.z)
     if (!view) return
@@ -1401,7 +1531,7 @@ export class Game {
     this.walker.heading = heading
     this.cam.cut(heading)
     this.meadow?.bump()
-    this.hud.toggleMap(false)
+    this.toggleMap(false)
     if (this.mode === 'title') this.play()
   }
 
@@ -1478,26 +1608,22 @@ export class Game {
     const crossing = this.portals?.inside === true || this.portals?.locked === true
     const hint = crossing ? (touch ? 'Walk to the door' : 'E at the door steps back') : this.hud.coachLine(touch)
     const speed = flying
-      ? `${Math.round(pos.speed * 3.6)} km/h · ${Math.round(pos.agl)} m up`
+      ? `${mph(pos.speed)} mph · ${feet(pos.agl)} up`
       : this.ride === 'heli'
-        ? `${Math.round(pos.speed * 3.6)} km/h · ${Math.round(pos.agl)} m up`
+        ? `${mph(pos.speed)} mph · ${feet(pos.agl)} up`
         : this.ride === 'foot'
           ? this.walker.swimming
             ? 'Swimming'
             : ''
-          : `${Math.round(pos.speed * 3.6)} km/h`
+          : `${mph(pos.speed)} mph`
     const places = this.discover.placeCount()
     const keeps = this.collect.keepsakes
     const viewHere = this.discover.viewHere(pos.x, pos.z)
     this.hud.setPhotoOffer(viewHere ? 'Keep this view' : null)
     if (this.streets && pos.agl < 25) {
-      const step = this.streets.walk(pos.x, pos.z, performance.now())
-      if (step.inked.length > 0) {
-        this.audio.scratch()
-        const nib = step.inked[step.inked.length - 1]
-        this.hud.noteInk(nib.ax, nib.az, nib.bx, nib.bz)
-      }
-      for (const name of step.done) this.hud.stamp(name)
+      const { fresh, done } = this.streets.walk(pos.x, pos.z)
+      if (fresh) this.audio.scratch()
+      for (const name of done) this.hud.stamp(name)
     }
     if (this.streets) {
       const share = this.streets.share()
@@ -1508,9 +1634,8 @@ export class Game {
         this.hud.stamp(`${mark * 5}%`)
         this.audio.thump()
       }
-      this.hud.setStreetProgress(share)
     }
-    this.hud.setRoam((x, z) => this.discover.revealed(x, z), this.discover.foundPlaces(), this.discover.hall(), this.discover.openPlaces())
+    this.map?.guide(pos.speed, this.cam.yaw)
     const weather = this.atmo.rain > 0.45 ? 'Rain' : this.atmo.fog > 0.45 ? 'Fog on the hills' : this.atmo.overcast > 0.45 ? 'Overcast' : 'Clear'
     const where = this.portals?.label || this.world.placeName(pos.x, pos.z)
     const place = this.eraId === 'today' || this.portals?.label ? where : `${where} · ${ERA_BY_ID[this.eraId].short}`
@@ -1523,15 +1648,9 @@ export class Game {
       hint,
       speed,
       fps: this.dev && this.hud.debugOpen ? `${Math.round(this.fps)} fps · ${this.picture.gpuLine}` : '',
-      x: pos.x,
-      z: pos.z,
-      heading: pos.heading,
       gems: this.rewards?.gemsLabel() ?? '0 gems',
-      distance: this.rewards?.distanceLabel() ?? '0 m',
-      activity: this.fun?.label() || this.deliveries?.label() || this.activities?.label() || '',
-      route: this.fun?.route ?? this.deliveries?.route?.points ?? null,
-      todo: this.portals?.inside ? [] : (this.fun?.marks() ?? []),
-      miniSpan: flying || this.ride === 'heli' ? 700 : 220,
+      distance: this.rewards?.distanceLabel() ?? '0 ft',
+      activity: this.fun?.label() || this.deliveries?.label() || '',
     })
   }
 
@@ -1762,8 +1881,8 @@ export class Game {
       return
     }
     if (this.mode === 'boot' || this.mode === 'title') return
-    if (this.hud.mapOpen) {
-      this.hud.toggleMap(false)
+    if (this.mapped) {
+      if (!this.map?.sheet.back()) this.toggleMap(false)
       return
     }
     if (this.hud.debugOpen) {
@@ -1782,6 +1901,7 @@ export class Game {
     if (document.pointerLockElement) document.exitPointerLock()
     this.walker.group.visible = false
     this.input.setTouchVisible(false)
+    this.hud.setTravelList(this.discover.openPlaces().filter((place) => place.found))
     this.hud.showCast('pause')
   }
 

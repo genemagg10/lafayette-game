@@ -11,7 +11,7 @@ import { unpack } from './unpack.ts'
  * each metre or so of its rim, what borders it there, and the paint on it (see paint.ts).
  */
 
-const SIDE = 512
+export const SIDE = 512
 /** The gutter lies this far below the top of the curb. */
 const CURB = 0.13
 /** A street rises towards its middle so rain runs off, this much a metre. */
@@ -218,6 +218,11 @@ interface Rim {
   cut: number
 }
 
+/** What a rim flag says: a curb, a seam between tiles, and the sidewalk behind it. */
+export function border(flag: number): { curb: boolean; seam: boolean; back: number; wide: number } {
+  return { curb: (flag & F_CURB) !== 0, seam: (flag & F_SEAM) !== 0, back: SET_BACK[(flag >> 2) & 7], wide: WIDTHS[flag >> 5] }
+}
+
 /** One closed ring, with points added where a driveway crosses it. */
 function rim(tile: Tile, start: number, n: number, edging: Edging): Rim[] {
   const { x, z, sunk, flags } = tile
@@ -226,7 +231,7 @@ function rim(tile: Tile, start: number, n: number, edging: Edging): Rim[] {
   const point = (k: number): Rim => {
     const i = start + k
     const f = flags[i]
-    return { x: x[i], z: z[i], nx: way[k * 2], nz: way[k * 2 + 1], sunk: sunk[i], curb: (f & F_CURB) !== 0, seam: (f & F_SEAM) !== 0, back: SET_BACK[(f >> 2) & 7], wide: WIDTHS[f >> 5], cut: 0 }
+    return { x: x[i], z: z[i], nx: way[k * 2], nz: way[k * 2 + 1], sunk: sunk[i], cut: 0, ...border(f) }
   }
   for (let k = 0; k < n; k++) {
     const a = point(k)
@@ -259,7 +264,7 @@ function blend(a: Rim, b: Rim, t: number): Rim {
 }
 
 /** For each point of a ring, the way out of the pavement, long enough to keep corners square. */
-function outward(x: Float32Array, z: Float32Array, start: number, n: number): Float32Array {
+export function outward(x: Float32Array, z: Float32Array, start: number, n: number): Float32Array {
   const out = new Float32Array(n * 2)
   for (let k = 0; k < n; k++) {
     const i = start + k
@@ -333,7 +338,8 @@ class Strips {
   }
 }
 
-function read(buffer: ArrayBuffer, x0: number, z0: number, height: Heightfield): Tile {
+/** What a tile's file holds, before any of it is laid on the ground. */
+export function open(buffer: ArrayBuffer, x0: number, z0: number) {
   const view = new DataView(buffer)
   const n = view.getUint16(4, true)
   const rims = view.getUint16(6, true)
@@ -372,17 +378,6 @@ function read(buffer: ArrayBuffer, x0: number, z0: number, height: Heightfield):
   const curb = take(n)
   const tone = take(n)
   const flags = take(rims)
-  const y = new Float32Array(n)
-  const sunk = new Float32Array(n)
-  const look = new Uint8Array(n * 4)
-  for (let k = 0; k < n; k++) {
-    sunk[k] = (curb[k] / 15) * CURB - CROWN * Math.min(CROWN_REACH, edge[k] / 20)
-    y[k] = height.sample(x[k], z[k]) - sunk[k]
-    look[k * 4] = tone[k]
-    look[k * 4 + 1] = edge[k]
-    look[k * 4 + 2] = curb[k] * 17
-    look[k * 4 + 3] = 255
-  }
   const index = new Uint16Array(faces * 3)
   const [first, second, third] = [steps(faces), steps(faces), steps(faces)]
   let a = 0
@@ -394,5 +389,22 @@ function read(buffer: ArrayBuffer, x0: number, z0: number, height: Heightfield):
     index[k * 3 + 2] = b + third(k)
   }
   const paint = JSON.parse(new TextDecoder().decode(bytes.subarray(at))) as PaintFile
+  return { x, z, rings, edge, curb, tone, flags, index, paint }
+}
+
+function read(buffer: ArrayBuffer, x0: number, z0: number, height: Heightfield): Tile {
+  const { x, z, rings, edge, curb, tone, flags, index, paint } = open(buffer, x0, z0)
+  const n = x.length
+  const y = new Float32Array(n)
+  const sunk = new Float32Array(n)
+  const look = new Uint8Array(n * 4)
+  for (let k = 0; k < n; k++) {
+    sunk[k] = (curb[k] / 15) * CURB - CROWN * Math.min(CROWN_REACH, edge[k] / 20)
+    y[k] = height.sample(x[k], z[k]) - sunk[k]
+    look[k * 4] = tone[k]
+    look[k * 4 + 1] = edge[k]
+    look[k * 4 + 2] = curb[k] * 17
+    look[k * 4 + 3] = 255
+  }
   return { x0, z0, x, y, z, sunk, look, index, rings, flags, asphalt: new Floor(x0, z0, SIDE, SIDE, x, y, z, index), walks: null, paint }
 }

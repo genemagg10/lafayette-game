@@ -50,6 +50,8 @@
       <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol>
       <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></symbol>
       <symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></symbol>
+      <symbol id="i-locate-fixed" viewBox="0 0 24 24"><path d="M2 12h3"/><path d="M19 12h3"/><path d="M12 2v3"/><path d="M12 19v3"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/></symbol>
       <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
       <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
       <symbol id="i-cloud-rain" viewBox="0 0 24 24"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M16 14v6"/><path d="M8 14v6"/><path d="M12 16v6"/></symbol>
@@ -129,6 +131,7 @@
 
     <div id="hud" hidden>
       <div class="hud-left">
+        <button id="turn" class="sign" type="button" hidden></button>
         <div id="place-card" class="sign">
           <p id="place">Downtown Lafayette</p>
           <p id="era-pill">Today</p>
@@ -149,14 +152,14 @@
         <div class="menu-facts numbers">
           <p><span id="clock">2:40 PM</span> · <span id="weather">Clear</span></p>
           <p id="found"></p>
-          <p><span id="distance">0 m</span> explored</p>
+          <p><span id="distance">0 ft</span> explored</p>
         </div>
       </div>
       <p id="who" hidden>Milo</p>
       <p id="prompt" class="notice"></p>
       <p id="hint" hidden></p>
       <div id="gem-stack">
-        <canvas id="mini" width="168" height="168"></canvas>
+        <canvas id="mini" role="button" aria-label="Open the map"></canvas>
         <p id="speed" class="numbers" hidden></p>
       </div>
       <p class="osm">© OpenStreetMap</p>
@@ -182,32 +185,22 @@
 
     <div id="map" hidden>
       <canvas id="mapc"></canvas>
-      <div id="map-zoom">
-        <button id="map-in" class="btn only-icon" type="button" aria-label="Zoom in">+</button>
-        <button id="map-out" class="btn only-icon" type="button" aria-label="Zoom out">−</button>
+      <section class="map-lead panel" aria-label="Map">
+        <label class="map-find">
+          <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
+          <input id="map-search" type="search" placeholder="Street, shop or address" aria-label="Search the map" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+        </label>
+        <div id="map-tabs"></div>
+        <div id="map-list" hidden></div>
+        <article id="map-card" hidden></article>
+      </section>
+      <button id="map-close" class="btn only-icon" type="button" aria-label="Back to town"><svg class="icon" aria-hidden="true"><use href="#i-x" /></svg></button>
+      <div class="map-tools">
+        <button id="map-here" class="btn only-icon" type="button" aria-label="Where you are"><svg class="icon" aria-hidden="true"><use href="#i-locate-fixed" /></svg></button>
+        <button id="map-in" class="btn only-icon" type="button" aria-label="Zoom in"><svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg></button>
+        <button id="map-out" class="btn only-icon" type="button" aria-label="Zoom out"><svg class="icon" aria-hidden="true"><use href="#i-minus" /></svg></button>
       </div>
-      <div class="map-side">
-        <p class="eyebrow">Street map</p>
-        <h2>Lafayette</h2>
-        <p id="map-progress">0% of streets walked</p>
-        <p id="map-note">The whole town is penciled in. Streets you walk ink themselves. Tap a street, or a place you’ve found, then Travel.</p>
-        <div class="journal-tabs" role="tablist">
-          <button id="tab-places" type="button" role="tab" aria-selected="true" class="btn on">Places</button>
-          <button id="tab-hall" class="btn" type="button" role="tab" aria-selected="false">Hall of Builders</button>
-        </div>
-        <div id="journal-places">
-          <h3>Places you’ve found</h3>
-          <ul id="found-list"></ul>
-        </div>
-        <div id="journal-hall" hidden>
-          <h3>Lafayette Hall of Builders</h3>
-          <p id="hall-note">The hall is quiet. Visit a landmark and the people who helped build it are entered here.</p>
-          <div id="hall-list"></div>
-        </div>
-        <button id="travel" class="btn primary" type="button" disabled>Travel</button>
-        <button id="map-close" class="btn" type="button">Back to town</button>
-        <p class="credit">© OpenStreetMap contributors, ODbL</p>
-      </div>
+      <p class="map-credit">© OpenStreetMap, Overture Maps, Contra Costa County</p>
     </div>
 
     <aside id="debug" hidden>

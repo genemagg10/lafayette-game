@@ -28,7 +28,7 @@ Open [http://127.0.0.1:4731/](http://127.0.0.1:4731/). The baked map is already 
 | H | Bike bell or car horn |
 | C | Chase, first-person, or cinematic camera |
 | V | At a viewpoint, keep the view. Press again to step back into the ramble. |
-| M | Street map. It fills in as you roam. Click a street you know, or a place you’ve found, then Travel. Pause lists the same places |
+| M | The map. Search for a street, a shop or an address, see what there is to do, and get directions on foot, by bike, by car or flying. `+`, `-` and the arrow keys move it, `/` starts a search |
 | F3 | Settings: time of day, weather, hills, picture, places |
 | Enter | Start from the title, or leave the pause menu |
 | Esc | Pause, swap between Milo and Juniper, and wind the town clock |
@@ -44,7 +44,7 @@ The bike runs free downhill and works uphill. Hold and let go of Space to hop, a
 
 Any parked car can be borrowed. The town gave Milo and Juniper the Key to the City, and it turns out to start every car in Lafayette. The neighbor waves you off, each kind of car drives its own way, and when you leave one it chirps twice and drives itself home.
 
-Kitchens around downtown have food to deliver. Walk, ride, or drive onto the turning paper bag outside one and it names a real address across town. A gold line on both maps shows the way along the streets, and an on-time bag earns more gems, with a little extra for a run of them. A late one still pays, and an order you wander away from goes to someone else.
+Kitchens around downtown have food to deliver. Walk, ride, or drive onto the turning paper bag outside one and it names a real address across town. A blue line shows the way along the streets, and an on-time bag earns more gems, with a little extra for a run of them. A late one still pays, and an order you wander away from goes to someone else.
 
 **Things to do** (the star at the top, or G) lists six games set in real places, how far away each one is, and your stars:
 
@@ -53,9 +53,9 @@ Kitchens around downtown have food to deliver. Walk, ride, or drive onto the tur
 - **Long Shot**, on the Stanley school field. A ball, a goal, and the longest shot you dare. A bike or a car can score too.
 - **Old Railway Sprint**, by bike on the Lafayette-Moraga Trail, **Happy Valley Sweep** by car, and **Rings over Downtown** in the air. Each is timed through gates, and your best run comes back as a ghost to race.
 
-*Show me the way* draws the route on the maps and strings gems along the streets, so the trip pays as well. Finishing anything earns at least one star, and nothing takes a star or a gem away. Gems buy new colors for Milo's cape and Juniper's scarf at the bottom of the list. Bests stay in this browser. The code is in `src/game/fun`; add a game by writing a `Pastime` (`types.ts`) and listing it in `fun.ts`. The gates, the prize ball, the paper stand and the pier's furniture are invented; the places are not. None of it exists in 1955.
+*Show me the way* gives directions and strings gems along the streets, so the trip pays as well. Finishing anything earns at least one star, and nothing takes a star or a gem away. Gems buy new colors for Milo's cape and Juniper's scarf at the bottom of the list. Bests stay in this browser. The code is in `src/game/fun`; add a game by writing a `Pastime` (`types.ts`) and listing it in `fun.ts`. The gates, the prize ball, the paper stand and the pier's furniture are invented; the places are not. None of it exists in 1955.
 
-Tour, on the right, is optional: it points at the next place and pays a couple of gems when you arrive. None of these can be failed. The corner map is a circle and pulls back while you’re in the air. Distance and gems sit at the top left, the place name at the top right.
+**Tour**, in the menu, leads turn by turn from one landmark to the nearest you haven't found yet. None of these can be failed. The corner map is a circle with the way ahead at the top. It pulls back as you speed up and while you’re in the air, and a tap opens the big one.
 
 Esc opens the town clock. Today is the town as it stands. 1955 is Mt. Diablo Boulevard before the freeway bypass: Highway 24 still runs along that street (the bypass comes about 1957–59 and is rebuilt about 1969–70), the Park Theater is the bright spot, and BART is not in the valley yet. A wagon and a cream coupe replace the modern car. The helicopter and on-foot flight stay in every year. The other years on the clock — the 1860s settlement, the orchard town with the electric railway (passengers 1913–41), and the 1970s — are listed from the history pack and locked, because those towns are not rebuilt to walk yet. A brass clock also stands on the downtown sidewalk; press E there. The year dissolves and the street rebuilds around you. Discovery cards in 1955 show the sourced year and what the same place is today. A line marked placeholder is an invented look. The orchard rows, wagon, and cream coupe are those stand-ins.
 
@@ -71,9 +71,11 @@ On a phone or iPad the stick appears wherever your left thumb lands, the right s
 
 This slice covers downtown Lafayette, Lafayette BART, the reservoir and its rim trail, the start of the Lafayette–Moraga Regional Trail, pieces of Happy Valley and Burton Valley, and the Hwy 24 corridor.
 
-Landmarks from the research file chime when you arrive, inside the playable heightfield. The card names the place, gives the sourced history, and lists who made it possible. A card marked **Approximate location** is a low-confidence, interpolated, or partial-segment geocode. Open the map and choose Hall of Builders: that page stays empty until you have visited a place, then enters the people and organizations behind it. Three viewpoints — the boulevard from the hill, the Res from the rim, and across the water — open a photo moment. The clock holds, the frame letterboxes, and a shutter keeps a card. Press V or tap Photo again and the day starts moving.
+Landmarks from the research file chime when you arrive, inside the playable heightfield. The card names the place, gives the sourced history, and lists who made it possible. A card marked **Approximate location** is a low-confidence, interpolated, or partial-segment geocode. Open the map and choose Builders: that page stays empty until you have visited a place, then enters the people and organizations behind it. Three viewpoints — the boulevard from the hill, the Res from the rim, and across the water — open a photo moment. The clock holds, the frame letterboxes, and a shutter keeps a card. Press V or tap Photo again and the day starts moving.
 
-Keepsakes are optional and remembered in this browser: six brass medallions on the reservoir rim, a red kite in an oak near the overlook, and a token on the library roof, the community hall roof, and the town hall roof. The big map draws a road only after you have walked it, and pins a place after you have found it. The corner mini-map stays local, so the next block is always visible.
+Keepsakes are optional and remembered in this browser: six brass medallions on the reservoir rim, a red kite in an oak near the overlook, and a token on the library roof, the community hall roof, and the town hall roof. The map draws the streets you have walked in green and keeps count, street by street. A landmark's badge is hollow until you have found it.
+
+**Directions** start from any place on the map, or from a tap anywhere on it. They follow the lanes of the real streets, mind the one-way ones, take the freeway where that is quicker, and park a car or lean a bike where the last stretch is a path. Each way of getting there shows how long it takes in the game. Under way a green sign names the next turn, blue arrows lie on the road ahead, and a wrong turn just finds another way.
 
 A glowing door stands at a landmark that has a splat capture. Walk up and the scan fades in against the mesh town, depth-tested so a wall in front of it still wins. Press E to step through. The street gives way to the photoreal capture, and the door behind you steps back out. The plaza door is a stand-in until a real Lafayette scan arrives: the lion there is not the fountain.
 
@@ -90,7 +92,7 @@ Streets, buildings, trees and hills are measured from public laser scans and aer
 - The reservoir’s surface sits at the height where the elevation data puts its shoreline (134.7 m), which is below the level in the map data.
 - Downtown’s landmarks stand on their map outlines: the Park Theater on Golden Gate Way, Plaza Park and the old row behind it (the Wayside Inn, the Geils Building, the Pioneer Store), Postino in the Garrett Building, the Clocktower building, La Fiesta Square, the library and community hall, and the Town Hall Theatre. Earlier builds put the theater and the plaza where a street-address lookup had guessed; both were moved after checking the outlines against photographs. Their size, height and roofs were then matched to the 2018 laser scan, which moved La Fiesta Square’s lookout tower to its Lafayette Circle corner and brought most of the others down by 1 to 5 m. Materials, colors, windows and signs were read from photographs by eye, and the films on the theater’s marquee and posters are made up. Shops inside La Fiesta Square and the Clocktower are the real tenants, but which door is whose is approximate.
 - The plan, height, roof shape and roof color of every house and downtown building are measured: 6,314 of 6,344 houses and all 147 downtown buildings, from the 2018 USGS laser scan and two aerial surveys ([how](scripts/roofs/README.md)). Neither sees walls. A house's siding, windows, doors, garage and porch are stand-ins, chosen to suit its plan, its roof and the years its neighborhood was built. 35 downtown buildings follow photographs of their real fronts, and the rest wear a finish picked to suit the street (`src/game/blocks.ts` says which). Buildings put up since 2018 are not measured. To set one yourself, edit `style.wall` and `style.awning` on a business in `public/data/businesses.json`. The hillside cross is a modest pale stone marker at the memorial’s surveyed coordinate. The three gas stations are the exception: a map draws a pump canopy as one more building, so `stations.ts` names them, and stands ordinary posts and pumps under the measured roof.
-- The big map hides streets you have not walked, and draws a water body once you have reached any of its shore. The mini-map does not use that fog: it always shows the streets around you.
+- The map is drawn by the game from its own measurements of the town: hills, woods, streets with their paint, roofs, trees and parked cars ([how](scripts/map/README.md)). It is not a copy of any other map. The 148 shops, schools and parks named on it were picked by hand from open data of December 2026, and shops come and go. House numbers are Contra Costa County's.
 - The trees are the town's own: 85,518 of them, each standing where the 2018 laser scan saw it, at its measured height and spread and in the color the aerial photographs show. The kind of tree is a guess from its shape. About 2,300 trunks were moved a step to the edge of a street or a wall, and anything planted since 2018 is missing.
 - The ground is colored from two aerial surveys with the trees, roofs, cars and shadows taken out, so a lawn, a dry hillside, a dirt lot or a school field is where it really is. One pixel covers 1.4 m, and the blades, soil and asphalt up close are textures.
 - Past the edge of the map the real hills go on for 52 km, seen but not walked: Mt. Diablo, Las Trampas, Briones and the bay. They are drawn from elevation data and aerial and satellite pictures, without trees or buildings.
@@ -108,6 +110,9 @@ Shapes and heights come from the USGS 3DEP laser scan of 2018, colors from USDA 
 | `public/assets/streets/{i}_{j}.lft` | One 512 m tile of pavement: asphalt, curbs, sidewalks, paint, stalls and parked cars |
 | `public/assets/streets/freeway.lft` | Highway 24 with its bridges and barriers, the BART tracks and the platform |
 | `public/data/roads.json` | The line, name, class and lanes of every street and trail, for traffic, routes and the map |
+| `public/assets/map/land.webp` | The hills, woods and lawns the map is drawn on |
+| `public/data/atlas.json` | Places on the map with their badges, and the outlines of parks, fields and school grounds |
+| `public/data/addresses.json` | House numbers by street, for the map's search |
 | `public/data/posts.json` | Signals, stop signs, street name signs, lamps, benches and planters |
 | `public/data/walked-{n}.lft` | Carries walked streets over from an older road list |
 | `public/data/chunks.json` | Source bake for buildings and parking. The game streams the packed tiles instead. |
@@ -203,7 +208,7 @@ Walls, roofs, and glass for the whole town stay in the scene. Doors, trim, drive
 
 ### Streets, ground, freeway and tracks
 
-[scripts/streets](scripts/streets/README.md) says where they come from, how they were measured and what each file holds. [scripts/forest](scripts/forest/README.md) does the same for the trees. A script that needs the streets or the ground reads them with `scripts/town.py`.
+[scripts/streets](scripts/streets/README.md) says where they come from, how they were measured and what each file holds. [scripts/forest](scripts/forest/README.md) does the same for the trees, and [scripts/map](scripts/map/README.md) for the map in the game. A script that needs the streets or the ground reads them with `scripts/town.py`.
 
 ### Rebuild the map
 

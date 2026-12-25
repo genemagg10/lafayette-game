@@ -2,6 +2,7 @@ import './fun.css'
 import { KIDS, type KidId } from '../kids.ts'
 import { COLORS, type Colors } from './colors.ts'
 import { icon } from '../pieces.ts'
+import { far } from '../units.ts'
 import type { Result, Tone } from './types.ts'
 
 export interface Entry {
@@ -28,7 +29,7 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, 
   return el
 }
 
-const stars = (n: number): HTMLElement => {
+export const stars = (n: number): HTMLElement => {
   const row = make('span', 'fun-stars')
   row.setAttribute('aria-label', `${n} of 3 stars`)
   row.setAttribute('role', 'img')
@@ -121,10 +122,9 @@ export class Panel {
       const top = make('div', 'fun-row')
       top.append(make('h3', '', item.name))
       if (item.stars !== null) top.append(stars(item.stars))
-      const far = item.far > 950 ? `${(item.far / 1000).toFixed(1)} km` : `${Math.round(item.far / 10) * 10} m`
       const [sign, how] = WAYS[item.kind]
       const where = make('p', 'fun-where')
-      where.append(icon(sign), make('span', '', `${how} · ${item.where} · ${far} away`))
+      where.append(icon(sign), make('span', '', `${how} · ${item.where} · ${far(item.far)} away`))
       row.append(top, where, make('p', 'fun-pitch', item.pitch))
       const foot = make('div', 'fun-row')
       const note = [item.record, item.next].filter(Boolean).join('. ').replace(/\.\. /g, '. ')

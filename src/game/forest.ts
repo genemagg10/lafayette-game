@@ -576,6 +576,15 @@ export class Forest {
     }
   }
 
+  /** Middle and radius of every crown in a box, for the map. */
+  crowns({ x0, z0, x1, z1 }: { x0: number; z0: number; x1: number; z1: number }, visit: (x: number, z: number, r: number) => void): void {
+    const { x, z, size } = this.trees
+    this.around((x0 + x1) / 2, (z0 + z1) / 2, Math.hypot(x1 - x0, z1 - z0) / 2 + 8, (i) => {
+      const r = size[i * 4] * 0.08
+      if (x[i] + r > x0 && x[i] - r < x1 && z[i] + r > z0 && z[i] - r < z1) visit(x[i], z[i], r)
+    })
+  }
+
   /** Trunks whose bark comes within `reach` of a point. */
   trunks(x: number, z: number, reach: number): Trunk[] {
     const out: Trunk[] = []
