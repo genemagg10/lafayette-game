@@ -1,0 +1,133 @@
+/*
+ * The shared look. Colors, type and the pieces every screen is made from.
+ * docs/interface.md says when to use which.
+ */
+
+/* Overpass is drawn from Highway Gothic, the lettering on the green signs over Highway 24. */
+@font-face {
+  font-family: Overpass;
+  src: url('/fonts/overpass.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  --font: Overpass, "Avenir Next", system-ui, sans-serif;
+
+  /* Surfaces and words */
+  --paper: #ffffff;
+  --mist: #edf2f0;
+  --mist-press: #dde6e2;
+  --line: #d3dcd8;
+  --ink: #12231d;
+  --ink-soft: #4b5d56;
+  /* Over the live town. Dark enough to read on bright sky and pale road alike. */
+  --glass: rgba(12, 26, 21, 0.76);
+  --glass-press: rgba(12, 26, 21, 0.92);
+  --on-glass: #ffffff;
+  --on-glass-soft: rgba(255, 255, 255, 0.78);
+
+  /* Meaning. One job each. */
+  --sign: #00694b; /* where you are, what is chosen */
+  --sign-press: #005239;
+  --poppy: #ff8a1f; /* the one thing to press next */
+  --poppy-press: #f07609;
+  --water: #2380c3; /* water, the way to go */
+  --gem: #ffc93c; /* rewards */
+  --stop: #d23b2c; /* brake, danger, warnings */
+
+  /* Sizes */
+  --text-xs: 0.8125rem;
+  --text-s: 0.9375rem;
+  --text-m: 1.0625rem;
+  --text-l: 1.375rem;
+  --text-xl: 2rem;
+  --r-s: 8px;
+  --r-m: 12px;
+  --r-l: 20px;
+  --tap: 44px;
+  --lift: 0 2px 4px rgba(8, 20, 16, 0.16), 0 12px 32px rgba(8, 20, 16, 0.22);
+  --ease: cubic-bezier(0.2, 0.9, 0.25, 1);
+
+  /* Clear of the notch, the home bar and the edge */
+  --edge-t: max(12px, env(safe-area-inset-top));
+  --edge-r: max(12px, env(safe-area-inset-right));
+  --edge-b: max(12px, env(safe-area-inset-bottom));
+  --edge-l: max(12px, env(safe-area-inset-left));
+}
+
+.icon {
+  width: 1.375em; height: 1.375em; flex: 0 0 auto; display: block;
+  fill: none; stroke: currentColor; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round;
+  pointer-events: none;
+}
+
+/* Buttons. Plain .btn sits on a panel, .glass sits on the town, .primary is the next step. */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem;
+  min-height: var(--tap); padding: 0.5rem 1rem; border: 0; border-radius: var(--r-m);
+  background: var(--mist); color: var(--ink);
+  font: 700 var(--text-m) / 1.15 var(--font); text-align: center; text-decoration: none;
+  cursor: pointer; transition: background-color 0.12s, transform 0.12s var(--ease);
+}
+.btn:hover { background: var(--mist-press); }
+.btn:active { transform: scale(0.97); }
+.btn:disabled { opacity: 0.45; cursor: default; transform: none; }
+.btn.primary { background: var(--poppy); color: var(--ink); }
+.btn.primary:hover { background: var(--poppy-press); }
+.btn.on, .btn[aria-pressed="true"], .btn[aria-selected="true"] { background: var(--sign); color: #fff; }
+.btn.on:hover, .btn[aria-pressed="true"]:hover, .btn[aria-selected="true"]:hover { background: var(--sign-press); }
+.btn.glass { background: var(--glass); color: var(--on-glass); }
+.btn.glass:hover { background: var(--glass-press); }
+.btn.big { min-height: 56px; padding: 0.75rem 1.75rem; font-size: 1.25rem; font-weight: 800; border-radius: 16px; }
+.btn.only-icon { width: var(--tap); padding: 0; }
+.btn.wide { width: 100%; }
+.btn.row { justify-content: flex-start; text-align: left; }
+
+/* A white sheet for reading and choosing. */
+.panel {
+  background: var(--paper); color: var(--ink); border-radius: var(--r-l); box-shadow: var(--lift);
+  padding: 1.25rem;
+}
+
+/* A dark strip over the town, for a few words or numbers. */
+.glass { background: var(--glass); color: var(--on-glass); border-radius: var(--r-m); }
+
+/* The freeway sign. Only for place names and directions. */
+.sign {
+  position: relative; background: var(--sign); color: #fff; border-radius: var(--r-m);
+  padding: 0.625rem 0.875rem; font-weight: 800; line-height: 1.1;
+  box-shadow: 0 2px 10px rgba(8, 20, 16, 0.28);
+}
+.sign::after {
+  content: ''; position: absolute; inset: 3px; border: 1.5px solid rgba(255, 255, 255, 0.92);
+  border-radius: calc(var(--r-m) - 3px); pointer-events: none;
+}
+
+/* A few words that arrive and leave: rewards, distance, what just happened. */
+.notice {
+  display: inline-flex; align-items: center; gap: 0.5rem; margin: 0;
+  background: var(--glass); color: var(--on-glass); border-radius: var(--r-m);
+  padding: 0.5rem 0.875rem; font: 700 var(--text-m) / 1.25 var(--font);
+}
+.notice .icon { color: var(--gem); }
+
+/* A keyboard key. */
+.key {
+  display: inline-grid; place-items: center; min-width: 1.75em; height: 1.75em; padding: 0 0.4em;
+  border-radius: 6px; background: #fff; color: var(--ink); box-shadow: 0 2px 0 rgba(0, 0, 0, 0.35);
+  font: 800 0.875em / 1 var(--font);
+}
+
+/* Choose one of a few. */
+.seg-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr)); gap: 0.5rem; }
+
+.heading { margin: 0; font: 800 var(--text-l) / 1.15 var(--font); letter-spacing: -0.01em; }
+.numbers { font-variant-numeric: tabular-nums; }
+
+:focus-visible { outline: 3px solid var(--poppy); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .btn { transition: none; }
+  .btn:active { transform: none; }
+}
