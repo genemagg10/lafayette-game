@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import type { World } from './world.ts'
 import { clamp, damp, dampAngle, forwardFromHeading, headingFromForward, rightFromHeading, wrapAngle } from './math.ts'
 import { KIDS, type Kid, type KidId, type KidRig } from './kids.ts'
+import { Manner, type Freedom } from './manner.ts'
 import type { Person } from './people.ts'
 import type { Pedals } from './vehicles.ts'
 import { sampleWind, windTime } from './wind.ts'
@@ -66,6 +67,8 @@ export class Walker {
   bank = 0
   /** Set for the frame a landing completes. */
   landFx: 'soft' | 'pound' | null = null
+  /** Seen through the kid's own eyes, so the head keeps still. */
+  watching = false
   /** 0 to 1. Builds while the run or the boost is held. */
   turbo = 0
   /** Set for the frame a jump comes down, to how fast. */
@@ -94,8 +97,14 @@ export class Walker {
   private gait = 0
   private runMix = 0
   private clock = 0
-  /** Angle up to the eyes as seen by the camera on the select screen. */
-  private gaze = 0
+  /** Glances, faces and fidgets. */
+  readonly manner: Manner
+  /** Where the camera is on the select screen, to look back at. */
+  private readonly viewer = new THREE.Vector3()
+  private nextGlance = 3 + Math.random() * 4
+  private waved = false
+  /** The other one has already turned to look at this wave. */
+  private greeted = false
   /** How far a wave has come up, and how long it has run. */
   private hello = 0
   private helloT = 0
@@ -106,6 +115,7 @@ export class Walker {
     this.group.rotation.order = 'YXZ'
     this.group.name = id
     this.rigs = rigs
+    this.manner = new Manner({ milo: rigs.milo.face, juniper: rigs.juniper.face })
     this.group.add(rigs.milo.body.root, rigs.juniper.body.root, rigs.milo.ring, rigs.juniper.ring)
     this.useRig(id)
   }
@@ -149,14 +159,11 @@ export class Walker {
     this.group.rotateY(Math.PI)
     this.group.scale.setScalar(scale)
     this.group.visible = true
-    // Where the eyes are, above or below the middle of the picture, so they can look back at you.
-    const eyes = new THREE.Vector3(0, 1.3, 0).multiplyScalar(scale).applyQuaternion(this.group.quaternion).add(this.group.position)
-    camera.worldToLocal(eyes)
-    this.gaze = Math.atan2(eyes.y, -eyes.z)
+    this.viewer.copy(camera.position)
   }
 
-  /** Idle sway, and a wave while the card is hovered or just after a pick. */
-  preview(dt: number, wave: boolean): void {
+  /** Idle sway, and a wave while the card is hovered or just after a pick. `friend` is the other one, `friendWaves` when it is their turn. */
+  preview(dt: number, wave: boolean, friend: Walker | null = null, friendWaves = false): void {
     this.phase += dt * (this.kid.wave === 'big' ? 2.1 : 1.55)
     this.clock += dt
     this.body.neutral()
@@ -164,8 +171,29 @@ export class Walker {
     this.hello = clamp(this.hello + (wave ? dt / 0.38 : -dt / 0.5), 0, 1)
     this.helloT = this.hello > 0 ? this.helloT + dt : 0
     if (this.hello > 0) this.body.wave(this.hello, this.helloT, this.kid.wave)
-    this.body.bone.head.rotation.x -= this.gaze * 0.8
     this.poseCape(0.06 + Math.sin(this.phase * 1.4) * 0.04)
+    this.mingle(dt, wave, friend, friendWaves)
+    this.manner.update(dt, this.kid.id, this.body, 'idle', !wave && this.hello === 0)
+  }
+
+  /** Mostly they look at you. They turn to each other when one of them waves, and now and then for no reason. */
+  private mingle(dt: number, wave: boolean, friend: Walker | null, friendWaves: boolean): void {
+    const { manner } = this
+    const you = { at: this.viewer, lift: 0 }
+    if (wave) {
+      if (!this.waved) manner.look(you, 2.4, 'glad')
+      this.nextGlance = 4 + Math.random() * 5
+    } else if (friend) {
+      this.nextGlance -= dt
+      const now = friendWaves && !friend.greeted
+      if (now || this.nextGlance <= 0) {
+        manner.look({ at: friend.group.position, lift: 1.25 * friend.group.scale.y }, now ? 1.5 : 1.1 + Math.random() * 0.8, 'warm')
+        this.nextGlance = 6 + Math.random() * 7
+      }
+      friend.greeted = friendWaves
+    }
+    this.waved = wave
+    if (manner.idle) manner.look(you, 2 + Math.random() * 3)
   }
 
   /** Slide inward at the map edge without stopping the walk. */
@@ -577,6 +605,13 @@ export class Walker {
     if (this.windup) this.gait = damp(this.gait, 0, 14, dt)
     else this.gait = damp(this.gait, this.onGround ? Math.min(1, this.speed / 1.6) : 0, 10, dt)
     this.pose()
+    const still = this.onGround && !this.windup && this.landT <= 0
+    const free: Freedom = this.sitting || this.flying || this.swimming || !still ? 'busy' : this.speed < 0.3 ? 'idle' : 'moving'
+    if (!this.sitting && this.manner.calm) {
+      if (this.launch > 0) this.manner.feel('glad', 0.7)
+      else if (this.turbo > 0.55) this.manner.feel('effort', 0.3)
+    }
+    this.manner.update(dt, this.kid.id, this.body, free, !this.watching)
   }
 
   private pose(): void {

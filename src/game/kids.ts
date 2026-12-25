@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { Face } from './face.ts'
 import { loadPerson, Person, type Template } from './people.ts'
 import { clothMaterial } from './wind.ts'
 import type { MeshStandardNodeMaterial } from 'three/webgpu'
@@ -94,6 +95,7 @@ export function saveKid(id: KidId): void {
 
 export interface KidRig {
   body: Person
+  face: Face
   cloth: THREE.Bone
   clothTip: THREE.Bone
   ring: THREE.Mesh
@@ -116,7 +118,7 @@ function buildKid(kid: Kid, template: Template): KidRig {
   ring.rotation.x = Math.PI / 2
   ring.position.y = 0.004
   ring.visible = false
-  return { body, cloth, clothTip, ring }
+  return { body, face: new Face(body.root), cloth, clothTip, ring }
 }
 
 const { smoothstep } = THREE.MathUtils
