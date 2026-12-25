@@ -1524,7 +1524,7 @@ export class Game {
       return
     }
     this.walker.swap(id)
-    this.waveUntil[id] = performance.now() + 900
+    this.waveUntil[id] = performance.now() + 1500
     if (changed) {
       this.audio.ensure()
       this.audio.blip('pick', KIDS[id].bright)
@@ -1536,7 +1536,7 @@ export class Game {
     if (id === this.hover) return
     this.hover = id
     if (!id) return
-    this.waveUntil[id] = performance.now() + 800
+    this.waveUntil[id] = performance.now() + 1500
     this.audio.ensure()
     this.audio.blip('hello', KIDS[id].bright)
   }

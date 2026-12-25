@@ -14,6 +14,14 @@ export interface FlightInput {
   boost: boolean
 }
 
+const { smoothstep } = THREE.MathUtils
+
+/** `raise` lifts the elbow, `open` is how far it points to the side rather than ahead, `beat` is in radians a second. */
+const WAVES = {
+  big: { side: 'r', raise: 1.12, open: 1.1, fold: 1.88, swing: 0.36, beat: 10.5 },
+  small: { side: 'l', raise: 0.8, open: 0.95, fold: 2.1, swing: 0.3, beat: 9 },
+} as const
+
 export class Walker {
   readonly group = new THREE.Group()
   kid: Kid
@@ -58,6 +66,9 @@ export class Walker {
   private clock = 0
   /** Angle up to the eyes as seen by the camera on the select screen. */
   private gaze = 0
+  /** How far a wave has come up, and how long it has run. */
+  private hello = 0
+  private helloT = 0
   private readonly rigs: Record<KidId, KidRig>
 
   constructor(rigs: Record<KidId, KidRig>, id: KidId = 'milo') {
@@ -114,27 +125,42 @@ export class Walker {
     this.gaze = Math.atan2(eyes.y, -eyes.z)
   }
 
-  /** Idle sway, and a wave while the card is hovered. */
+  /** Idle sway, and a wave while the card is hovered or just after a pick. */
   preview(dt: number, wave: boolean): void {
-    const tempo = this.kid.wave === 'big' ? 2.1 : 1.55
-    this.phase += dt * (wave ? tempo * 2.4 : tempo)
+    this.phase += dt * (this.kid.wave === 'big' ? 2.1 : 1.55)
     this.clock += dt
-    const b = this.body.bone
     this.body.neutral()
     this.body.idle(this.clock * 1.6)
-    if (wave) {
-      const big = this.kid.wave === 'big'
-      const side = big ? 'r' : 'l'
-      const out = big ? 1 : -1
-      const flap = Math.sin(this.phase * (big ? 2.6 : 2))
-      b[`upperarm_${side}`].rotation.set(0.35, 0, out * (big ? 2.1 : 1.25))
-      b[`lowerarm_${side}`].rotation.set(0.5, 0, out * (0.75 + flap * (big ? 0.42 : 0.28)))
-      b.spine_02.rotation.z = -out * 0.05
-      b.head.rotation.set(0, 0, out * (big ? 0.12 : 0.07))
-      this.body.hips(0, Math.abs(Math.sin(this.phase)) * 0.012 * this.kid.bounce)
-    }
-    b.head.rotation.x -= this.gaze * 0.8
-    this.poseCape(wave ? 0.28 : 0.06 + Math.sin(this.phase * 1.4) * 0.04)
+    this.hello = clamp(this.hello + (wave ? dt / 0.38 : -dt / 0.5), 0, 1)
+    this.helloT = this.hello > 0 ? this.helloT + dt : 0
+    if (this.hello > 0) this.greet()
+    this.body.bone.head.rotation.x -= this.gaze * 0.8
+    this.poseCape(0.06 + Math.sin(this.phase * 1.4) * 0.04)
+  }
+
+  /**
+   * A wave, `hello` of the way up from the idle pose already laid on. The upper arm comes up a little
+   * forward of the side, the elbow folds the forearm upright, and the upper arm rolls to swing it.
+   */
+  private greet(): void {
+    const b = this.body.bone
+    const { side, raise, open, fold, swing, beat } = WAVES[this.kid.wave]
+    const out = side === 'l' ? -1 : 1
+    const up = smoothstep(this.hello, 0, 1)
+    // The elbow starts first on the way up and finishes last on the way down.
+    const bent = smoothstep(this.hello, 0, 0.8)
+    const rock = Math.sin(this.helloT * beat) * up
+    const palm = Math.PI / 2 - open
+    const toward = (name: `${'upperarm' | 'lowerarm' | 'hand'}_${'l' | 'r'}`, share: number, pose: THREE.Quaternion) => b[name].quaternion.slerp(pose, share)
+    // Elbow and wrist only hinge and roll. All the sideways movement comes from the shoulder.
+    toward(`upperarm_${side}`, up, turned(raise, -out * open).multiply(turned(0, -out * rock * swing)))
+    toward(`lowerarm_${side}`, bent, turned(fold, -out * palm * 0.4))
+    // The hand trails the forearm a little.
+    toward(`hand_${side}`, up, turned(0, -out * palm * 0.6).multiply(turned(Math.sin(this.helloT * beat - 0.9) * up * swing * 0.45, 0)))
+    b[`clavicle_${side}`].rotation.z = out * raise * 0.09 * up
+    b.spine_02.rotation.z -= out * 0.04 * up
+    b.head.rotation.y *= 1 - up
+    b.head.rotation.z += out * 0.07 * up
   }
 
   /** Slide inward at the map edge without stopping the walk. */
@@ -584,7 +610,7 @@ export class Walker {
       b[`foot_${side}`].rotation.set(-leg.root - leg.joint, 0, 0)
 
       const upper = b[`upperarm_${side}`]
-      const shoulder = (upper.parent as THREE.Object3D).position.clone().add(upper.position).add(b.spine_02.position).add(b.spine_03.position)
+      const shoulder = b[`clavicle_${side}`].position.clone().add(upper.position).add(b.spine_02.position).add(b.spine_03.position)
       const up = shoulder.y * Math.cos(lean) - shoulder.z * Math.sin(lean) + b.spine_01.position.y
       const behind = shoulder.y * Math.sin(lean) + shoulder.z * Math.cos(lean) + b.spine_01.position.z
       const reach = bend(b[`lowerarm_${side}`].position, b[`hand_${side}`].position, grip.y + 0.03 - up, grip.z + 0.055 - behind, -1)
@@ -619,4 +645,9 @@ function bend(first: THREE.Vector3, second: THREE.Vector3, y: number, z: number,
   // Neither bone hangs quite straight at rest.
   const root = ahead({ y, z }) + way * corner(a, far, b) - ahead(first)
   return { root, joint: -way * (Math.PI - corner(a, b, far)) - ahead(second) + ahead(first) }
+}
+
+/** Lifted by `x`, then turned about the upright by `y`. */
+function turned(x: number, y: number): THREE.Quaternion {
+  return new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, 0, 'YXZ'))
 }
