@@ -1,4 +1,4 @@
-import { BufferAttribute, BufferGeometry, Mesh, type Group, type Material } from 'three/webgpu'
+import { BufferAttribute, BufferGeometry, CanvasTexture, Mesh, type Group, type Material } from 'three/webgpu'
 import type { Pavement } from './pavement.ts'
 import type { Work } from './slices.ts'
 
@@ -212,7 +212,7 @@ export function* layPaint(file: PaintFile, x0: number, z0: number, pavement: Pav
 /** Every word and arrow on one sheet, eight by two cells. White on clear. */
 export const SHEET = { columns: 8, rows: 2 }
 
-export function drawSymbols(font: string): HTMLCanvasElement {
+export function symbolSheet(font: string): CanvasTexture {
   const [w, h] = [128, 256]
   const canvas = document.createElement('canvas')
   canvas.width = w * SHEET.columns
@@ -241,7 +241,10 @@ export function drawSymbols(font: string): HTMLCanvasElement {
     }
     g.restore()
   })
-  return canvas
+  const sheet = new CanvasTexture(canvas)
+  // Words lie flat and are read from far down the road.
+  sheet.anisotropy = 8
+  return sheet
 }
 
 type Draw = (g: CanvasRenderingContext2D) => void

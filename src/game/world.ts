@@ -24,7 +24,7 @@ import { Shops, coverOf, raiseShop, type ShopRow } from './shops.ts'
 import { SKINS, makeSkins, type SkinName } from './kit.ts'
 import { landmarkAt, looseLandmarks } from './landmarks.ts'
 import { Pavement, type Edging, type PavingMaterials } from './pavement.ts'
-import { drawSymbols, layPaint } from './paint.ts'
+import { layPaint, symbolSheet } from './paint.ts'
 import { Lettering, neonMaterial, paverMaterial, seamMaterial, shingleMaterial, sidingMaterial, stoneMaterial, tileMaterial } from './skins.ts'
 import type { Site } from './site.ts'
 import { tileKey, tileOf, type TileSet, type VectorTile } from './tiles.ts'
@@ -159,7 +159,7 @@ export class World {
   readonly townGlassMat: MeshStandardNodeMaterial
   private readonly paverMat: MeshStandardNodeMaterial
   private readonly streetMats: PavingMaterials
-  private readonly paintMat = roadPaintMaterial(new THREE.CanvasTexture(drawSymbols(UI_FONT)))
+  private readonly paintMat = roadPaintMaterial(symbolSheet(UI_FONT))
   private readonly edging: Edging = { bricked: inPaved, drive: (x, z) => this.onDrive(x, z) }
   private readonly waterMat: MeshStandardNodeMaterial
   private eraBits: { obj: THREE.Object3D; startYear: number | null; endYear: number | null }[] = []
