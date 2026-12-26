@@ -1,10 +1,10 @@
 import { DepthTexture, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, Matrix4, NodeMaterial, QuadMesh, RenderTarget, type Node, type PerspectiveCamera, type Texture, type WebGPURenderer } from 'three/webgpu'
-import { Break, Fn, If, Loop, float, fract, mix, perspectiveDepthToViewZ, screenCoordinate, smoothstep, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Break, Fn, If, Loop, float, fract, int, mix, perspectiveDepthToViewZ, screenCoordinate, smoothstep, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 
+type Float = Node<'float'>
 type Vec3 = Node<'vec3'>
 
 const [WIDE, TALL] = [960, 540]
-const STEPS = 11
 
 /**
  * The last picture, kept while the streets are wet. A wet street looks for itself in it: the ray that leaves the
@@ -18,23 +18,37 @@ const lens = uniform(new Matrix4())
 /** 1 while there is a last picture to look into. */
 const kept = uniform(0)
 
+/** How often a ray stops to look, and one over one less. */
+const steps = uniform(11, 'int')
+const stride = uniform(1 / 10)
+
+/** Phones look less often. */
+export function lookOften(times: number): void {
+  steps.value = times
+  stride.value = 1 / (times - 1)
+}
+
 const near = uniform(0.1)
 const far = uniform(1000)
 
-/** What a ray off the street meets. `sky` is what it would see in the open. */
-export const mirrored = Fn(([sky, from, way]: [Vec3, Vec3, Vec3]) => {
+/**
+ * What a ray off the street or the water meets between `first` and `final` metres. `sky` is what it would
+ * see in the open, and `soft` how many times over the picture is halved, for a surface that is not smooth.
+ */
+export const mirrored = Fn(([sky, from, way, first, final, soft]: [Vec3, Vec3, Vec3, Float, Float, Float]) => {
   const up = way.y
   // Low rays run into trees and houses, whether or not they are in the picture.
   const open = smoothstep(-0.02, 0.42, up).mul(0.72).add(0.28)
   const out = sky.mul(open).toVar()
   If(kept.greaterThan(0.5).and(up.greaterThan(0)), () => {
     const jitter = fract(float(52.9829189).mul(fract(screenCoordinate.x.mul(0.06711056).add(screenCoordinate.y.mul(0.00583715)))))
-    const t = jitter.mul(0.3).add(0.28).toVar()
+    const t = jitter.add(1).mul(first).toVar()
+    const growth = final.div(first).pow(stride).toVar()
     const before = float(0).toVar()
     const hit = float(0).toVar()
     const at = vec2(0, 0).toVar()
     const clear = float(0).toVar()
-    Loop(STEPS, () => {
+    Loop({ start: int(0), end: steps, type: 'int' }, () => {
       const c = lens.mul(vec4(from.add(way.mul(t)), 1)).toVar()
       at.assign(c.xy.div(c.w).mul(vec2(0.5, -0.5)).add(0.5))
       const rim = at.min(at.oneMinus())
@@ -50,7 +64,7 @@ export const mirrored = Fn(([sky, from, way]: [Vec3, Vec3, Vec3]) => {
       })
       clear.assign(1)
       before.assign(t)
-      t.mulAssign(1.52)
+      t.mulAssign(growth)
     })
     If(hit.greaterThan(0.5), () => {
       const [low, high] = [before.toVar(), t.toVar()]
@@ -67,7 +81,7 @@ export const mirrored = Fn(([sky, from, way]: [Vec3, Vec3, Vec3]) => {
       })
       const rim = at.min(at.oneMinus())
       const sure = smoothstep(0, 0.07, rim.x.min(rim.y))
-      const seen = last.sample(at).level(float(1)).rgb.min(vec3(9))
+      const seen = last.sample(at).level(soft).rgb.min(vec3(9))
       out.assign(mix(out, seen, sure))
     }).ElseIf(clear.greaterThan(0.5), () => {
       // Nothing in the way for a hundred metres: that is the sky.

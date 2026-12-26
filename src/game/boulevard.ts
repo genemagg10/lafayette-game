@@ -48,6 +48,7 @@ export function garrett(site: Site): void {
   f.box('brick', l0, -6.3, -1.2, 3.9, -39, -33, brick, 'ut')
   f.gable('shingle', l0, -6.3, -39, -33, 3.9, 2.2, slate, { over: 0.4, trim: wood, wall: 'brick', wallColor: brick })
   porch(f, l1, -5.4, -20, end, wood, slate)
+  site.cover(f.plot(l1, -5.4, -20, end), f.y + 2.8)
   const g = f.at(l1, end, Math.PI / 2)
   for (let i = 0; i < 6; i++) g.window(1.2 + i * 3.6, 3.4 + i * 3.6, 0.7, 2.2, 0, 0.3 + i * 0.11, wood, pane)
   site.block(f.plot(l0, l1, -39, end), f.y + 4)
@@ -76,6 +77,7 @@ export function garrett(site: Site): void {
   const sail = hex(0xd9cfba)
   for (const [d0, d1] of [[-11, -6], [-19.6, -14.4]]) {
     f.hip('cloth', -5, -2.2, d0, d1, 2.35, 0.6, sail, { over: 0.1, trim: sail, eave: 0.12 })
+    site.cover(f.plot(-5.1, -2.1, d0, d1), f.y + 2.6)
     for (const s of [-4.9, -2.3]) for (const d of [d0 + 0.1, d1 - 0.1]) f.box('trim', s - 0.05, s + 0.05, 0, 2.35, d - 0.05, d + 0.05, wood, 'ut')
   }
   // Cafe tables in the yard under dark green umbrellas.
@@ -84,6 +86,7 @@ export function garrett(site: Site): void {
     f.round('trim', s, d, 0.72, 0.76, 0.42, 0.42, sail, 10)
     f.round('trim', s, d, 0.76, 2.4, 0.025, 0.025, wood, 5)
     f.round('cloth', s, d, 2.15, 2.6, 1.25, 0.03, hex(0x24443a), 8)
+    site.cover(f.plot(s - 1, s + 1, d - 1, d + 1), f.y + 2.3)
     for (const k of [-0.75, 0.75]) f.box('trim', s + k - 0.2, s + k + 0.2, 0.4, 0.46, d - 0.2, d + 0.2, wood)
   }
   write(site, f, mid - 1.3, mid + 1.3, 2.68, 3.3, end + 0.04, words('postino', { ink: '#f0e2c6', font: SERIF, size: 0.94 }), 0.9, 130)

@@ -24,6 +24,12 @@ export class Atmosphere {
   overcast = 0
   rain = 0
   wet = 0
+  /** How much of a lamp or a signal shows in a wet street: all of it at night, little in the sun, and nothing in the dry. */
+  sheen = 0
+  /** How strong a rainbow is. It shows for a minute when the sun comes out after rain. */
+  bow = 0
+  /** Drops still in the air, which outlast the shower a little. */
+  private drops = 0
   wind = 0.25
   sunAlt = 0.4
   night = 0
@@ -167,7 +173,8 @@ export class Atmosphere {
     if (!this.forced) {
       this.nextSwap -= dt
       if (this.nextSwap <= 0) {
-        const roll = Math.random()
+        // The sun likes to come out right after rain, when it can paint a rainbow.
+        const roll = this.weather === 'rain' ? Math.random() * 0.7 : Math.random()
         this.weather = roll < 0.46 ? 'clear' : roll < 0.7 ? 'fog' : roll < 0.88 ? 'overcast' : 'rain'
         this.nextSwap = 75 + Math.random() * 80
       }
@@ -185,6 +192,7 @@ export class Atmosphere {
     // A street is wet within seconds and takes a good minute to dry.
     const soaking = this.rain * 0.9 + this.fog * 0.06
     this.wet = damp(this.wet, soaking, soaking > this.wet ? 0.25 : 0.028, dt)
+    this.drops = damp(this.drops, this.rain, this.rain > this.drops ? 0.5 : 0.022, dt)
 
     const solar = sunForClock(this.minutes, this.season)
     const altitude = solar.altitude
@@ -221,7 +229,6 @@ export class Atmosphere {
     this.sky.uAlt.value = this.sunAlt
     this.sky.uOvercast.value = this.overcast
     this.sky.uDrift.value.set(this.clock * 0.00042, this.clock * 0.00019)
-    world.setSun(this.keyDir, moonUp > 0 ? moonUp * 0.3 : 1)
     this.scene.environmentIntensity = 0.36 + day * (0.25 + this.overcast * 0.23)
     gradeGolden.value = golden
     gradeNight.value = this.night
@@ -257,6 +264,8 @@ export class Atmosphere {
     world.lampMat.emissiveIntensity = this.lamps * 2.4
     world.light(this.lamps)
     this.air.copy(this.fogColor).multiplyScalar(1.5)
+    this.sheen = this.wet > 0.02 ? 1 - day * (1 - this.overcast) * 0.8 : 0
+    this.bow = this.drops * (1 - this.overcast) ** 1.5 * (1 - this.fog) * THREE.MathUtils.smoothstep(this.sunAlt, 0.03, 0.14)
     this.gust.copy(windDir.value).multiplyScalar(0.5 + this.wind * 2.6)
 
     this.puffs.forEach((puff, i) => {

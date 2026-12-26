@@ -24,11 +24,13 @@ interface Curtain {
   /** Metres across a streak. Far off, one streak stands for many drops. */
   wide: number
   long: number
+  /** Metres from the eye between which it fades in. */
+  from: [number, number]
   splashes: boolean
 }
 
-const NEAR: Curtain = { step: 0.7, across: 44, drops: 4, tall: 13, wide: 0.007, long: 1, splashes: true }
-const FAR: Curtain = { step: 2.3, across: 44, drops: 4, tall: 34, wide: 0.02, long: 2.6, splashes: false }
+const NEAR: Curtain = { step: 0.7, across: 44, drops: 4, tall: 13, wide: 0.007, long: 1, from: [0.35, 1.3], splashes: true }
+const FAR: Curtain = { step: 2.3, across: 44, drops: 4, tall: 34, wide: 0.02, long: 2.6, from: [4, 11], splashes: false }
 
 /** A vehicle that keeps the rain off whoever is in it. */
 export interface Ride {
@@ -91,7 +93,7 @@ export class Rain {
   }
 
   /** The first corner of a column's shape is a splash, the second a ring on the water, and the rest are streaks. */
-  private streaks({ step: every, across, tall, wide, long, splashes }: Curtain): MeshBasicNodeMaterial {
+  private streaks({ step: every, across, tall, wide, long, from: [gone, whole], splashes }: Curtain): MeshBasicNodeMaterial {
     const mat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide })
     mat.forceSinglePass = true
     mat.fog = false
@@ -127,7 +129,7 @@ export class Rain {
       const sideways = cross(trail, head).normalize()
       out.xyz.assign(head.add(trail.mul(end)).add(sideways.mul(half.mul(side))))
       const middle = smoothstep(0.5, 0.38, y.sub(base).div(tall).sub(0.5).abs())
-      out.w.assign(step(floor, y).mul(near).mul(middle).mul(smoothstep(0.35, 1.3, away)).mul(float(wide / 2).div(half).pow(0.6)).mul(step(s2, this.amount)))
+      out.w.assign(step(floor, y).mul(near).mul(middle).mul(smoothstep(gone, whole, away)).mul(float(wide / 2).div(half).pow(0.6)).mul(step(s2, this.amount)))
       return out
     })
     const kinds = splashes ? this.landing(placed(), { spot, lot, floor, near }) : { at: placed(), of: vec3(0) }

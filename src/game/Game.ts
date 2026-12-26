@@ -29,6 +29,7 @@ import { loadStorefronts } from './storefronts.ts'
 import { Hud } from './ui.ts'
 import { blurAmount, createTextures, eraFilm, gradeGolden, loadWear } from './materials.ts'
 import { castGlow } from './people.ts'
+import { lookOften } from './mirror.ts'
 import { Picture, prefersMobile, type Quality } from './pipeline.ts'
 import { Meadow } from './meadow.ts'
 import { Forest, loadForest } from './forest.ts'
@@ -64,6 +65,7 @@ import { Colors } from './fun/colors.ts'
 import type { FixturesFile } from './fixtures.ts'
 import { loadDoors } from './numbers.ts'
 import { Rain } from './rain.ts'
+import { Rainbow } from './rainbow.ts'
 import { Fun } from './fun/fun.ts'
 import type { Who } from './fun/types.ts'
 import { finish, frameDone, lendScheduler, rest, type Work } from './slices.ts'
@@ -112,6 +114,7 @@ export class Game {
   private world!: World
   private atmo!: Atmosphere
   private rain!: Rain
+  private rainbow!: Rainbow
   private walker!: Walker
   private bike!: Bike
   private car!: Car
@@ -174,7 +177,6 @@ export class Game {
   private sawPresent = 0
   private halted = false
   private sunBucket = ''
-  private waterNormals: THREE.Texture | null = null
   private edgeNote = false
   private photo = false
   private photoRate = 0
@@ -282,7 +284,6 @@ export class Game {
       const canvas = document.querySelector('#view') as HTMLCanvasElement
       const gpu = new URLSearchParams(window.location.search).get('gpu')
       const textures = createTextures()
-      this.waterNormals = textures.waterNormals
       this.atmo = new Atmosphere(this.scene, textures.soft)
       this.picture = new Picture(canvas, this.scene, this.camera, this.atmo.sun, this.quality, gpu)
       this.picture.onCanvas = (next) => this.input.retarget(next)
@@ -347,6 +348,7 @@ export class Game {
       const roads = layRoads(rows, height)
       this.world = new World(this.scene, meta, height, roads, tileset, homes, shops, halls, posts, textures, base)
       this.rain = new Rain(this.scene, this.world, prefersMobile() || this.quality === 'low')
+      this.rainbow = new Rainbow(this.scene)
       this.world.setQuality(this.quality)
       this.world.setStorefronts(storefronts)
       this.world.fetchAround(START.x, START.z, NEIGHBOURS)
@@ -919,6 +921,8 @@ export class Game {
     this.fauna?.setQuality(quality)
     this.world?.setQuality(quality)
     this.picture.setQuality(quality)
+    lookOften(quality === 'high' ? 11 : 8)
+    if (this.world) this.world.glints.most = quality === 'high' ? 14 : 8
     this.syncWater()
     this.resize()
     this.hud.setQualityLabel(quality)
@@ -926,9 +930,8 @@ export class Game {
 
   /** Reservoir reflections stay on desktop Vivid. Phones and Balanced skip the extra pass. */
   private syncWater(): void {
-    if (!this.waterNormals || !this.world) return
-    if (this.quality === 'high' && !prefersMobile()) this.world.useReflections(this.waterNormals, 0.45)
-    else this.world.clearReflections()
+    if (this.quality === 'high' && !prefersMobile()) this.world?.useReflections(0.45)
+    else this.world?.clearReflections()
   }
 
   private lightBucket(): string {
@@ -1035,7 +1038,7 @@ export class Game {
     const { lamplight } = this.world
     lamplight.update(this.camera.position, this.atmo.lamps)
     lamplight.begin(this.camera.position)
-    this.world.glisten(this.camera.position, this.camera.getWorldDirection(this.gaze), this.atmo.lamps, memory ? 0 : this.atmo.wet, this.atmo.time)
+    this.world.glisten(this.camera.position, this.camera.getWorldDirection(this.gaze), this.atmo.lamps, memory ? 0 : this.atmo.sheen, this.atmo.time)
     if (this.active instanceof Car) {
       headlamps(lamplight, this.active, this.active.long / 2)
       carGlints(this.world.glints, this.active, this.camera.position, this.active.long / 2, this.active.wide / 2, this.active.braking)
@@ -1114,10 +1117,11 @@ export class Game {
     this.picture.syncBloom(gradeGolden.value)
     this.world.orientStreetNames(this.camera)
     this.rain.update(dt, this.camera.position, memory ? 0 : this.atmo.rain, this.atmo.air, this.atmo.gust, this.active)
+    this.rainbow.update(this.camera.position, this.atmo.sunDir, memory ? 0 : this.atmo.bow)
     this.world.bart?.update(dt, this.camera.position)
     this.chevrons?.update(dt, this.lead?.progress ?? null, pos.y)
     if (this.mode === 'play' || this.mapped) this.map?.update(dt)
-    this.picture.wet = this.atmo.wet > 0.01 && !memory
+    this.picture.wet = (this.atmo.wet > 0.01 || this.world.lakeside) && !memory
     // Nothing of the town shows behind the big map.
     if (!this.mapped) this.picture.render()
     this.input.endFrame()

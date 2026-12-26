@@ -37,6 +37,8 @@ export class Glints {
   private readonly found: Spark[] = []
   private readonly eye = new Vector3()
   private readonly ahead = new Vector3()
+  /** How many to draw. Phones draw fewer. */
+  most = MOST
   /** 0 while there is no wet street or nothing is lit. */
   private power = 0
 
@@ -54,13 +56,13 @@ export class Glints {
     }
   }
 
-  /** Start a frame. `lit` is how far the street lamps are on, and `wet` how wet the street is. */
-  begin(eye: Vector3, ahead: Vector3, lit: number, wet: number): void {
+  /** Start a frame. `lit` is how far the street lamps are on, and `show` how much of any light shows, which is little in the sun. */
+  begin(eye: Vector3, ahead: Vector3, lit: number, show: number): void {
     this.found.length = 0
     this.eye.copy(eye)
     this.ahead.copy(ahead)
-    this.power = wet > 0.02 ? 1 : 0
-    if (!this.power || lit < 0.02) return
+    this.power = show
+    if (!show || lit < 0.02) return
     const [i0, j0] = [Math.floor((eye.x - REACH) / CELL), Math.floor((eye.z - REACH) / CELL)]
     const [i1, j1] = [Math.floor((eye.x + REACH) / CELL), Math.floor((eye.z + REACH) / CELL)]
     for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) for (const { x, y, z, r, g, b } of this.lamps.get(`${i},${j}`) ?? []) this.offer(x, y, z, r * lit, g * lit, b * lit)
@@ -69,21 +71,21 @@ export class Glints {
   /** A light of so much strength: what it gives right below it, times its height squared. */
   offer(x: number, y: number, z: number, r: number, g: number, b: number): void {
     if (!this.power) return
-    const { eye, ahead } = this
+    const { eye, ahead, power } = this
     const [dx, dy, dz] = [x - eye.x, y - eye.y, z - eye.z]
     const d2 = dx * dx + dy * dy + dz * dz
     if (d2 > REACH * REACH) return
     const facing = (dx * ahead.x + dy * ahead.y + dz * ahead.z) / Math.sqrt(d2 + 1)
-    const score = (Math.max(r, g, b) / (d2 + 260)) * Math.max(0, facing + 0.1)
-    if (score > 0.0004) this.found.push({ x, y, z, r, g, b, score })
+    const score = ((Math.max(r, g, b) * power) / (d2 + 260)) * Math.max(0, facing + 0.1)
+    if (score > 0.0004) this.found.push({ x, y, z, r: r * power, g: g * power, b: b * power, score })
   }
 
   send(): void {
-    const { found } = this
+    const { found, most } = this
     found.sort((a, b) => b.score - a.score)
-    const n = Math.min(MOST, found.length)
+    const n = Math.min(most, found.length)
     // The last ones fade in, so none pops up.
-    const cut = found[MOST]?.score ?? 0
+    const cut = found[most]?.score ?? 0
     for (let i = 0; i < n; i++) {
       const { x, y, z, r, g, b, score } = found[i]
       const k = Math.min(1, (score - cut) / (score * 0.35))

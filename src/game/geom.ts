@@ -200,7 +200,7 @@ export class Blockers {
   private cell = 42
   private grid = new Map<string, Block[]>()
   /** Roofs with nothing under them to walk into. */
-  private readonly lids: { key: string; poly: number[]; top: number; box: [number, number, number, number] }[] = []
+  private readonly lids: { key: string; poly: number[]; top: number; since: number; box: [number, number, number, number] }[] = []
   private year = 2026
   /** Round things to walk around: tree trunks, lamps and signals. */
   posts: ((x: number, z: number, reach: number) => Iterable<{ x: number; z: number; y: number; r: number }>) | null = null
@@ -255,9 +255,9 @@ export class Blockers {
   }
 
   /** A canopy or a porch: you walk under it, and the rain stops on it. */
-  cover(key: string, poly: number[], top: number): void {
+  cover(key: string, poly: number[], top: number, since = 0): void {
     const [xs, zs] = [0, 1].map((k) => poly.filter((_, i) => i % 2 === k))
-    this.lids.push({ key, poly, top, box: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)] })
+    this.lids.push({ key, poly, top, since, box: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)] })
   }
 
   clear(key: string): void {
@@ -319,7 +319,7 @@ export class Blockers {
   /** The highest roof over this point, with those you can walk under. */
   lidAt(x: number, z: number): number {
     let top = this.roofAt(x, z) ?? -Infinity
-    for (const { poly, top: y, box } of this.lids) if (y > top && x > box[0] && x < box[2] && z > box[1] && z < box[3] && pointInPoly(x, z, poly)) top = y
+    for (const { poly, top: y, since, box } of this.lids) if (y > top && this.year >= since && x > box[0] && x < box[2] && z > box[1] && z < box[3] && pointInPoly(x, z, poly)) top = y
     return top
   }
 

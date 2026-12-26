@@ -141,6 +141,8 @@ class Station {
   private readonly n: Line
   private readonly far: number[] = [0]
   private readonly wide: number
+  /** Metres along the platform, and up from it. */
+  private readonly canopy: { from: number; to: number; top: number }
 
   constructor(file: FreewayFile, height: Heightfield) {
     const { originX, originZ } = height
@@ -150,6 +152,7 @@ class Station {
     const { s, n, far } = this
     for (let k = 1; k < s.x.length; k++) far.push(far[k - 1] + Math.hypot(s.x[k] - s.x[k - 1], s.z[k] - s.z[k - 1]))
     this.wide = Math.hypot(s.x[0] - n.x[0], s.z[0] - n.z[0])
+    this.canopy = { from: platform.roof[0], to: platform.roof[1], top: platform.top }
     const flat = this.build(platform.roof, platform.top)
     const count = s.x.length
     const [x, y, z] = [new Float32Array(count * 2), new Float32Array(count * 2), new Float32Array(count * 2)]
@@ -212,6 +215,17 @@ class Station {
         }
         block([...at(foot, FLIGHT), ...at(top, FLIGHT), ...at(top, SHAFT), ...at(foot, SHAFT)], a[1] + 1)
       }
+    }
+  }
+
+  /** Where the canopy keeps the rain off. */
+  shelter(cover: (poly: number[], top: number) => void): void {
+    const { from, to, top } = this.canopy
+    const over = 0.45 / this.wide
+    for (let i = 0; i < 10; i++) {
+      const [a, b] = [i, i + 1].map((k) => from + ((to - from) * k) / 10)
+      const corners = [this.spot(a, -over, top), this.spot(b, -over, top), this.spot(b, 1 + over, top), this.spot(a, 1 + over, top)]
+      cover(corners.flatMap(([x, , z]) => [x, z]), corners[0][1] + 0.28)
     }
   }
 
@@ -610,9 +624,10 @@ export class Bart {
   }
 
   /** The hall under the tracks. Its ground stays when the rest of the station has not been built yet. */
-  concourse(block: (poly: number[], top: number) => void, decks: Deck[]): Concourse {
+  concourse(block: (poly: number[], top: number) => void, cover: (poly: number[], top: number) => void, decks: Deck[]): Concourse {
     this.station.climb(decks, block)
-    const made = buildConcourse(this.height, { stairs: this.station.feet(), shaft: SHAFT, block, decks })
+    this.station.shelter(cover)
+    const made = buildConcourse(this.height, { stairs: this.station.feet(), shaft: SHAFT, block, cover, decks })
     this.root.add(made.hall)
     return made
   }

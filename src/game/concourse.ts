@@ -132,6 +132,8 @@ export interface Fittings {
   /** Half the width of a stair with its walls. */
   shaft: number
   block(poly: number[], top: number): void
+  /** A roof to stand under. */
+  cover(poly: number[], top: number): void
   decks: Deck[]
 }
 
@@ -143,7 +145,7 @@ export interface Concourse {
   hall: THREE.Object3D
 }
 
-export function buildConcourse(height: Heightfield, { stairs, shaft, block, decks }: Fittings): Concourse {
+export function buildConcourse(height: Heightfield, { stairs, shaft, block, cover, decks }: Fittings): Concourse {
   const hall = new Hall()
   const lamps = new MeshBuilder()
   const panes = new Hall()
@@ -220,6 +222,8 @@ export function buildConcourse(height: Heightfield, { stairs, shaft, block, deck
     // A flat canopy, its edge in blue.
     hall.box(-DOOR.half - 0.5, DOOR.half + 0.5, Math.min(face, face + out * 2.6), Math.max(face, face + out * 2.6), DOOR.tall, DOOR.tall + 0.28, pale)
     hall.box(-DOOR.half - 0.52, DOOR.half + 0.52, Math.min(face + out * 2.6, face + out * 2.66), Math.max(face + out * 2.6, face + out * 2.66), DOOR.tall + 0.03, DOOR.tall + 0.25, blue)
+    const [near, far] = [DOOR.half + 0.5, face + out * 2.6]
+    cover([spot(-near, face), spot(near, face), spot(near, far), spot(-near, far)].flat(), floorAt(face) + DOOR.tall + 0.28)
     for (const side of [-1, 1]) {
       hall.box(side * (DOOR.half + 0.2) - 0.14, side * (DOOR.half + 0.2) + 0.14, Math.min(face + out * 2.35, face + out * 2.1), Math.max(face + out * 2.35, face + out * 2.1), -0.3, DOOR.tall, steel)
     }

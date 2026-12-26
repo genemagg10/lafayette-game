@@ -6,7 +6,6 @@ import {
   ClampToEdgeWrapping,
   DataTexture,
   DoubleSide,
-  LinearSRGBColorSpace,
   MeshStandardNodeMaterial,
   type Node,
   RepeatWrapping,
@@ -55,10 +54,10 @@ import { hash01 } from './math.ts'
 import { town } from './palette.ts'
 import { ROOM_H, ROOM_W } from './facades.ts'
 import { noiseTexture } from './sky.ts'
-import { canopySway, sunDirShade, swayFromHeight, swayFromTip, windStrength, windTime } from './wind.ts'
-import { raised, sunk } from './sink.ts'
+import { canopySway, sunDirShade, swayFromHeight, swayFromTip } from './wind.ts'
+import { raised } from './sink.ts'
 import { SHEET } from './paint.ts'
-import { WetMaterial, pelted, rainfall, soak, soaked, wetness } from './wet.ts'
+import { WetMaterial, dampened, soak, wetness } from './wet.ts'
 
 /** A 1×1 stand-in, so a surface is plain until its map lands. White for a colour map, or three plain numbers. */
 function blank(...data: number[]): DataTexture {
@@ -282,37 +281,7 @@ export function createTextures() {
   }, 128)
   soft.wrapS = ClampToEdgeWrapping
   soft.wrapT = ClampToEdgeWrapping
-  const waterNormals = canvasTex((g, s) => {
-    const img = g.createImageData(s, s)
-    const waves = Array.from({ length: 22 }, (_, i) => {
-      const angle = hash01(i * 7 + 1) * Math.PI * 2
-      const crests = 2 + hash01(i * 13 + 5) * 13
-      return [Math.round(Math.cos(angle) * crests) || 1, Math.round(Math.sin(angle) * crests), hash01(i * 3) * 6.3]
-    })
-    for (let y = 0; y < s; y++) {
-      for (let x = 0; x < s; x++) {
-        let sx = 0
-        let sy = 0
-        for (const [kx, ky, phase] of waves) {
-          // Slope of a crest that repeats a whole number of times across the tile.
-          const slope = Math.cos(((x * kx + y * ky) / s) * Math.PI * 2 + phase) / Math.hypot(kx, ky) ** 0.35
-          sx += (slope * kx) / Math.hypot(kx, ky)
-          sy += (slope * ky) / Math.hypot(kx, ky)
-        }
-        const i = (y * s + x) * 4
-        img.data[i] = 128 + sx * 21
-        img.data[i + 1] = 128 + sy * 21
-        img.data[i + 2] = 230
-        img.data[i + 3] = 255
-      }
-    }
-    g.putImageData(img, 0, 0)
-  }, 128)
-  waterNormals.generateMipmaps = true
-  waterNormals.colorSpace = LinearSRGBColorSpace
-  waterNormals.wrapS = RepeatWrapping
-  waterNormals.wrapT = RepeatWrapping
-  return { wall, store, windows: windowsEmissive, soft, waterNormals }
+  return { wall, store, windows: windowsEmissive, soft }
 }
 
 export type Textures = ReturnType<typeof createTextures>
@@ -524,7 +493,7 @@ export function houseRoofMaterial(): MeshStandardNodeMaterial {
   const rib = fract(along.div(0.42))
   const seams = smoothstep(0.93, 0.96, rib).mul(0.35).sub(smoothstep(0.02, 0.09, rib).oneMinus().mul(0.3)).mul(closeUp(90)).add(1)
   const look = shingle.mul(patchy).mul(finish(0)).add(tile.mul(patchy).mul(finish(1))).add(speck.mul(finish(2))).add(seams.mul(finish(3)))
-  material.colorNode = soaked(paintTint().mul(look) as Node<'vec3'>) as never
+  material.colorNode = dampened(paintTint().mul(look) as Node<'vec3'>) as never
   material.roughnessNode = float(0.95).sub(finish(3).mul(0.5)).sub(finish(1).mul(0.12)).mul(wetness.mul(0.4).oneMinus()) as never
   return material
 }
@@ -609,35 +578,6 @@ export function glassMaterial(world = false): MeshStandardNodeMaterial {
 }
 
 const ROOM_D = 4
-
-/**
- * Reservoir and ponds. Three layers of the same ripple slide over each other, and the
- * sky in the reflection probe does the rest, so it costs one draw on any device.
- */
-export function waterMaterial(ripples: Texture): MeshStandardNodeMaterial {
-  const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.07, metalness: 0, envMapIntensity: 1.35 })
-  const xz = vec2(positionWorld.x, positionWorld.z)
-  const map = texture(ripples)
-  const slope = (at: unknown) => {
-    const t = map.sample(at as never)
-    return vec2(t.r, t.g).mul(2).sub(1)
-  }
-  const reach = positionWorld.sub(cameraPosition).length()
-  // Far ripples are smaller than a pixel. Flatten them instead of letting them sparkle.
-  const calm = float(60).div(reach.add(60))
-  const near = slope(xz.mul(0.21).add(windTime.mul(vec2(0.021, 0.013)))).add(slope(xz.mul(0.13).yx.add(windTime.mul(vec2(-0.012, 0.017)))))
-  const swell = slope(xz.mul(0.019).add(windTime.mul(0.004)))
-  // Rain breaks up what the water mirrors, far off into a dull sheet and close by into rings.
-  const n = near.mul(calm).mul(0.16).add(swell.mul(0.05)).mul(windStrength.mul(0.9).add(0.55)).add(pelted(xz, reach).mul(0.4))
-  material.roughnessNode = mix(float(0.07), float(0.24), rainfall) as never
-  material.normalNode = cameraViewMatrix.transformDirection(vec3(n.x, 1, n.y).normalize()) as never
-  const down = positionWorld.sub(cameraPosition).normalize().y.negate().clamp(0, 1)
-  const gust = noiseAt(xz.mul(0.0031).add(windTime.mul(0.0008))).r
-  material.colorNode = mix(vec3(0.03, 0.085, 0.1), vec3(0.045, 0.125, 0.11), down.mul(0.6).add(gust.mul(0.4))) as never
-  // The bank gives way with distance, so the water has to give way as much, or it would climb.
-  material.vertexNode = sunk(vec3(0, 1, 0)) as never
-  return material
-}
 
 /** 24 m of road, repeating. Red: sealed cracks. Green: patches, paler above one half and fresher below. Blue: stains. */
 const wearMap = texture(blank(0, 128, 128))
@@ -850,7 +790,7 @@ export function pavingMaterial(map: SurfaceName, roughness: number, scale: numbe
   const wear = noiseAt(xz.mul(0.021)).r
   const patch = noiseAt(xz.mul(0.13)).g
   const color = materialColor.mul(grain(map, xz.mul(scale))).mul(wear.mul(0.5).add(patch.mul(0.24)).add(0.64)) as Node<'vec3'>
-  if (map === 'grass') material.colorNode = soaked(color, 0.2) as never
+  if (map === 'grass') material.colorNode = dampened(color, 0.2) as never
   else soak(material, { color, roughness: materialRoughness, drink: 0.4, film: 0.18, pools: 0.8 })
   return material
 }

@@ -40,7 +40,7 @@ export const pelted = Fn(([at, away]: [Vec2, Float]) => {
   return slope
 })
 
-interface Gathered {
+export interface Gathered {
   radiance: Vec3 & { assign: (light: unknown) => void }
   reflectedLight: { directSpecular: { addAssign: (light: unknown) => void } }
 }
@@ -58,7 +58,7 @@ class WetLight extends PhysicalLightingModel {
     const { radiance, reflectedLight } = (builder as unknown as { context: Gathered }).context
     If(wetness.greaterThan(0.004), () => {
       const toward = positionWorld.sub(cameraPosition).normalize().toVar()
-      radiance.assign(mirrored(radiance, positionWorld, toward.reflect(normalWorld)))
+      radiance.assign(mirrored(radiance, positionWorld, toward.reflect(normalWorld), float(0.28), float(18), float(1)))
       reflectedLight.directSpecular.addAssign(streaks(positionWorld, normalWorld, toward.negate(), roughness.clamp(0.05, 0.9)).mul(smoothstep(0, 0.4, wetness)))
     })
     super.indirectSpecular(builder)
@@ -118,5 +118,5 @@ export function soak(material: WetMaterial, { color, roughness, drink = 0.45, fi
 }
 
 /** Bare ground and roofs, which only turn darker. */
-export const soaked = (color: Vec3, drink = 0.3): Vec3 => color.mul(wetness.mul(drink).oneMinus()) as Vec3
+export const dampened = (color: Vec3, drink = 0.3): Vec3 => color.mul(wetness.mul(drink).oneMinus()) as Vec3
 
