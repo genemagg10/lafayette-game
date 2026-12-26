@@ -77,7 +77,7 @@ export class TownMap {
     if (town.freeway) this.chart.open(town.freeway)
     this.chart.trees = town.forest
     this.chart.walked = town.streets
-    this.names = new Names(this.chart.ways)
+    this.names = new Names(this.chart.ways, town.water.creeks)
     this.mini = new Mini(document.getElementById('mini') as HTMLCanvasElement, this.chart)
     this.sheet = new Sheet({ ...host, scene: () => this.scene(), streets: () => town.streets.list(), walked: () => town.streets.share(), trip: () => this.trip() }, this.chart, this.names, this.finder)
     this.sign.onNear = () => host.onCorner()
@@ -159,7 +159,7 @@ export class TownMap {
     const now = year > 2000
     this.spots = [...activities(fun), ...landmarks(found), ...stops(line), ...(now ? this.fixed : [])]
     this.sheet.spots = this.spots
-    this.finder.fill([...this.spots, ...this.names.streets])
+    this.finder.fill([...this.spots, ...this.names.streets, ...this.names.creeks])
     this.sheet.refresh()
     this.redraw()
   }

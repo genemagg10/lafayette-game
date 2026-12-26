@@ -6,6 +6,7 @@ import { INKS, type Kind } from './colors.ts'
 import { PIN, dot, mark, shield } from './marks.ts'
 import type { Box } from './plan.ts'
 import type { Spot } from './spots.ts'
+import type { WaterFile } from '../types.ts'
 
 /** Something on the map that can be tapped, in points from the corner of the canvas. */
 export interface Hit {
@@ -24,8 +25,14 @@ const TEXT = 13
 const LINE = 15
 const CELL = 4
 
-/** How the name of a street is written, and from which scale. */
+/** A creek, next to the ranks of streets. */
+const CREEK = -1
+/** A creek goes on after a pipe this long, in metres. */
+const PIPE = 45
+
+/** How the name of a street or a creek is written, and from which scale. */
 const STREETS: Record<number, { size: number; weight: number; color: string; from: number; apart: number }> = {
+  [CREEK]: { size: TEXT, weight: 600, color: INKS.waterName, from: 0.4, apart: 420 },
   [Rank.Trail]: { size: TEXT, weight: 600, color: '#7a4f28', from: 0.4, apart: 460 },
   [Rank.Lane]: { size: TEXT, weight: 600, color: INKS.name, from: 1.4, apart: 340 },
   [Rank.Street]: { size: TEXT, weight: 600, color: INKS.name, from: 0.5, apart: 340 },
@@ -49,7 +56,7 @@ interface Chain {
   name: string
   /** As it is written on the map. */
   text: string
-  rank: Rank
+  rank: number
   line: number[]
   /** Metres from the start to each point. */
   at: number[]
@@ -116,19 +123,24 @@ export class Names {
   doors: Doors[] = []
   /** Every street and trail with a name, at the middle of its longest piece. */
   readonly streets: Spot[]
+  /** The same for creeks. */
+  readonly creeks: Spot[]
   private readonly chains: Chain[]
   private readonly shields: Chain[]
   private readonly widths = new Map<string, number>()
 
-  constructor(ways: Way[]) {
-    this.chains = chain(ways.filter((way) => way.road.n && way.rank <= Rank.Main && STREETS[way.rank]))
-    this.shields = chain(ways.filter((way) => way.rank === Rank.Freeway)).slice(0, 1)
-    const longest = new Map<string, Chain>()
-    const size = (one: Chain) => one.at[one.at.length - 1]
-    for (const one of this.chains) if (size(one) > size(longest.get(one.name) ?? { ...one, at: [0] })) longest.set(one.name, one)
-    this.streets = [...longest.values()].map((one) => {
+  constructor(ways: Way[], creeks: WaterFile['creeks']) {
+    const streets = chain(ways.filter((way) => way.road.n && way.rank <= Rank.Main && STREETS[way.rank]).map(piece))
+    const brooks = chain(creeks.filter(({ n }) => n).map(({ n, p }) => ({ name: n, rank: CREEK, line: p.filter((_, k) => k % 4 < 2) })), PIPE)
+    this.chains = [...streets, ...brooks]
+    this.shields = chain(ways.filter((way) => way.rank === Rank.Freeway).map(piece)).slice(0, 1)
+    this.streets = longest(streets).map((one) => {
       const [x, z] = midway(one)
       return { key: `street ${one.name}`, kind: one.rank === Rank.Trail ? 'out' : 'street', icon: one.rank === Rank.Trail ? 'footprints' : 'signpost', rank: 3, name: one.text, x, z }
+    })
+    this.creeks = longest(brooks).map((one) => {
+      const [x, z] = midway(one)
+      return { key: `creek ${one.name}`, kind: 'out', icon: 'droplets', rank: 4, name: one.text, word: 'Creek', x, z }
     })
   }
 
@@ -164,7 +176,8 @@ export class Names {
     if (year >= 1957) for (const line of this.shields) this.route(g, board, line, view, box)
     this.along(g, board, view, box, (rank) => rank >= Rank.Avenue)
     rest(3, 3)
-    this.along(g, board, view, box, (rank) => rank < Rank.Avenue)
+    this.along(g, board, view, box, (rank) => rank === CREEK)
+    this.along(g, board, view, box, (rank) => rank !== CREEK && rank < Rank.Avenue)
     rest(4, 4)
     if (k > NUMBERS) this.numbers(g, board, box, sight)
     return hits
@@ -271,7 +284,7 @@ export class Names {
     return true
   }
 
-  private along(g: CanvasRenderingContext2D, board: Board, view: View, box: Box, wanted: (rank: Rank) => boolean): void {
+  private along(g: CanvasRenderingContext2D, board: Board, view: View, box: Box, wanted: (rank: number) => boolean): void {
     const k = view.scale / view.ratio
     const [w, h] = [view.w / view.ratio, view.h / view.ratio]
     const written = new Map<string, [number, number][]>()
@@ -435,17 +448,33 @@ function midway({ line, at }: Chain): [number, number] {
   return [line[k * 2 - 2] + (line[k * 2] - line[k * 2 - 2]) * t, line[k * 2 - 1] + (line[k * 2 + 1] - line[k * 2 - 1]) * t]
 }
 
-/** Join streets of the same name end to end, straight on where there is a choice. Long ones first. */
-function chain(ways: Way[]): Chain[] {
-  const groups = new Map<string, Way[]>()
-  for (const way of ways) {
-    const key = `${way.rank === Rank.Trail ? 'trail ' : ''}${way.road.n}`
-    groups.set(key, [...(groups.get(key) ?? []), way])
+/** The longest chain of every name. */
+function longest(chains: Chain[]): Chain[] {
+  const size = (one: Chain) => one.at[one.at.length - 1]
+  const best = new Map<string, Chain>()
+  for (const one of chains) if (size(one) > size(best.get(one.name) ?? { ...one, at: [0] })) best.set(one.name, one)
+  return [...best.values()]
+}
+
+interface Piece {
+  name: string
+  rank: number
+  line: ArrayLike<number>
+}
+
+const piece = ({ road, rank, line }: Way): Piece => ({ name: road.n, rank, line })
+
+/** Join pieces of the same name end to end, straight on where there is a choice, over gaps up to so many metres. Long ones first. */
+function chain(pieces: Piece[], gap = 1.5): Chain[] {
+  const groups = new Map<string, Piece[]>()
+  for (const one of pieces) {
+    const key = `${one.rank === Rank.Trail ? 'trail ' : ''}${one.name}`
+    groups.set(key, [...(groups.get(key) ?? []), one])
   }
   const out: Chain[] = []
   for (const group of groups.values()) {
-    const rank = Math.max(...group.map((way) => way.rank)) as Rank
-    const left = group.map((way) => [...way.line]).sort((a, b) => b.length - a.length)
+    const rank = Math.max(...group.map((one) => one.rank))
+    const left = group.map((one) => Array.from(one.line)).sort((a, b) => b.length - a.length)
     while (left.length) {
       let line = left.shift()!
       for (let grown = true; grown; ) {
@@ -455,19 +484,19 @@ function chain(ways: Way[]): Chain[] {
           const [px, pz] = end ? line.slice(-4) : line.slice(2, 4)
           let best = -1
           let fit = -0.2
-          left.forEach((piece, i) => {
-            const n = piece.length
-            const from = Math.hypot(piece[0] - x, piece[1] - z) < 1.5
-            if (!from && Math.hypot(piece[n - 2] - x, piece[n - 1] - z) >= 1.5) return
-            const [qx, qz] = from ? [piece[2], piece[3]] : [piece[n - 4], piece[n - 3]]
+          left.forEach((other, i) => {
+            const n = other.length
+            const from = Math.hypot(other[0] - x, other[1] - z) < gap
+            if (!from && Math.hypot(other[n - 2] - x, other[n - 1] - z) >= gap) return
+            const [qx, qz] = from ? [other[2], other[3]] : [other[n - 4], other[n - 3]]
             const dot = ((x - px) * (qx - x) + (z - pz) * (qz - z)) / (Math.hypot(x - px, z - pz) * Math.hypot(qx - x, qz - z) || 1)
             if (dot > fit) [best, fit] = [i, dot]
           })
           if (best < 0) continue
-          let piece = left.splice(best, 1)[0]
-          const from = Math.hypot(piece[0] - x, piece[1] - z) < 1.5
-          if (from !== end) piece = flip(piece)
-          line = end ? [...line, ...piece.slice(2)] : [...piece.slice(0, -2), ...line]
+          let next = left.splice(best, 1)[0]
+          const from = Math.hypot(next[0] - x, next[1] - z) < gap
+          if (from !== end) next = flip(next)
+          line = end ? [...line, ...next.slice(2)] : [...next.slice(0, -2), ...line]
           grown = true
         }
       }
@@ -480,7 +509,7 @@ function chain(ways: Way[]): Chain[] {
         box.z0 = Math.min(box.z0, line[k + 1])
         box.z1 = Math.max(box.z1, line[k + 1])
       }
-      out.push({ name: group[0].road.n, text: shorten(group[0].road.n), rank, line, at, box })
+      out.push({ name: group[0].name, text: shorten(group[0].name), rank, line, at, box })
     }
   }
   return out.sort((a, b) => b.rank - a.rank || b.at[b.at.length - 1] - a.at[a.at.length - 1])

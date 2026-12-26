@@ -130,6 +130,8 @@ export class Game {
   private townClock: THREE.Group | null = null
   private clock = new THREE.Vector3()
   private hoof = 0
+  /** Metres until the wheels in a creek throw up water again. */
+  private spray = 0
   private traffic!: Traffic
   private collect!: Collectibles
   private discover!: Discover
@@ -580,6 +582,12 @@ export class Game {
       this.hud.toast(`This is ${name}. ${name} is a very good dog.`)
       this.rewards.grant(1, 'New friend +1')
     } else this.hud.toast([`${name} remembers you.`, `${name} leans on your leg.`, `${name}’s tail is going very fast.`][Math.floor(Math.random() * 3)], 3)
+  }
+
+  /** A splash at the top of the water that somebody is in. */
+  private wet({ x, y, z }: { x: number; y: number; z: number }, size: number): void {
+    this.feel.fx.puff('drop', x, y + 0.24, z, Math.round(5 + size * 12), 0.9 + size * 2.4, 0, 0, 0.6 + size * 0.5)
+    this.audio.splash(size)
   }
 
   /** What the kid is walking on. */
@@ -1190,11 +1198,24 @@ export class Game {
       } else if (this.walker.landFx === 'soft') this.audio.whoosh(0.45)
       else if (wasGrounded && !this.walker.onGround && !this.walker.flying) this.audio.blip('jump', this.walker.kid.bright)
       const { steps, speed } = this.walker
-      if (steps !== this.step && this.walker.onGround && !this.walker.flying && !this.walker.swimming && speed > 0.8) this.ambience?.step(this.underfoot(), Math.min(0.17, 0.08 + speed * 0.012))
+      const down = this.walker.onGround && !this.walker.flying && !this.walker.swimming
+      const wet = down && this.world.wading(this.walker.x, this.walker.z, this.walker.y)
+      if (wet && !wasGrounded) this.wet(this.walker, 0.9)
+      else if (steps !== this.step && down && speed > 0.8) {
+        if (wet) this.wet(this.walker, 0.2 + speed * 0.03)
+        else this.ambience?.step(this.underfoot(), Math.min(0.17, 0.08 + speed * 0.012))
+      }
       this.step = steps
     } else if (this.active) {
       this.active.update(dt, this.hands(this.active), this.world)
       if (this.active instanceof BusSeat) this.rideBus(this.active)
+      if (!this.active.airborne && this.world.wading(this.active.x, this.active.z, this.active.y)) {
+        this.spray -= dt * Math.abs(this.active.speed)
+        if (this.spray < 0) {
+          this.wet(this.active, Math.min(1, 0.4 + Math.abs(this.active.speed) * 0.05))
+          this.spray = 1.1
+        }
+      }
       if (this.leaving && this.active && !this.active.airborne && Math.abs(this.active.speed) < 2.2) this.dismount()
       this.walker.animate(dt)
       if (this.active === this.wagon && Math.abs(this.wagon.speed) > 0.8) {
@@ -1216,8 +1237,9 @@ export class Game {
       this.bumpCars()
       this.nudgeLitter(dt)
     }
-    this.feel.update(dt, this.active, this.walker, this.input)
-    this.garage.update(dt, this.position().x, this.position().z)
+    const { x, z } = this.position()
+    this.feel.update(dt, this.active, this.walker, this.input, this.portals?.inside ? [] : this.traffic.rolling(x, z, 45))
+    this.garage.update(dt, x, z)
     if (this.activities && this.rewards && !this.portals?.inside) {
       const here = this.position()
       const dusk = this.atmo.sunAlt < 0.22 && this.atmo.sunAlt > -0.12
@@ -1909,7 +1931,7 @@ export class Game {
     }
     this.map?.guide(pos.speed, this.cam.yaw)
     const weather = this.atmo.rain > 0.45 ? 'Rain' : this.atmo.marine > 0.45 ? 'Fog on the hills' : this.atmo.overcast > 0.45 ? 'Overcast' : 'Clear'
-    const where = this.portals?.label || this.world.placeName(pos.x, pos.z)
+    const where = this.portals?.label || this.world.placeName(pos.x, pos.z, pos.y)
     const place = this.eraId === 'today' || this.portals?.label ? where : `${where} · ${ERA_BY_ID[this.eraId].short}`
     this.hud.update({
       minutes: this.atmo.minutes,

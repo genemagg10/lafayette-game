@@ -22,12 +22,14 @@ function eased(p: number[]): number[] {
 /** Las Trampas, Lafayette, Happy Valley and Reliez Creek and the rest, wherever they run in the open. */
 export class Creeks {
   readonly mesh: Mesh
-  /** Stretches of creek by squares of the map, six numbers each: x and z of both ends, and half the width there. */
+  /** Stretches of creek by squares of the map, seven numbers each: x and z of both ends, half the width there, and which creek. */
   private readonly cells = new Map<number, number[]>()
+  private readonly names: string[]
 
   constructor(rows: WaterFile['creeks']) {
+    this.names = rows.map((row) => row.n)
     const [position, flow, way, index]: number[][] = [[], [], [], []]
-    for (const row of rows) {
+    for (const [which, row] of rows.entries()) {
       const p = eased(row.p)
       const n = p.length / 4
       const far = [0]
@@ -48,7 +50,7 @@ export class Creeks {
         }
         if (!i) continue
         index.push(o - 2, o - 1, o, o - 1, o + 1, o)
-        this.note([p[i * 4 - 4], p[i * 4 - 3], x, z, p[i * 4 - 1] / 2, wide / 2])
+        this.note([p[i * 4 - 4], p[i * 4 - 3], x, z, p[i * 4 - 1] / 2, wide / 2, which])
       }
     }
     const geo = new BufferGeometry()
@@ -78,18 +80,18 @@ export class Creeks {
   }
 
   /** The nearest spot in the middle of a creek, and how far the water's edge is, less than nothing for a spot in it. */
-  private closest(x: number, z: number): { x: number; z: number; shore: number; half: number } | null {
+  private closest(x: number, z: number): { x: number; z: number; shore: number; half: number; which: number } | null {
     const list = this.cells.get(this.key(x, z))
     if (!list) return null
-    let best: { x: number; z: number; shore: number; half: number } | null = null
-    for (let k = 0; k < list.length; k += 6) {
+    let best: { x: number; z: number; shore: number; half: number; which: number } | null = null
+    for (let k = 0; k < list.length; k += 7) {
       const [ax, az] = [list[k], list[k + 1]]
       const [dx, dz] = [list[k + 2] - ax, list[k + 3] - az]
       const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)))
       const [px, pz] = [ax + dx * t, az + dz * t]
       const half = list[k + 4] + (list[k + 5] - list[k + 4]) * t
       const shore = Math.hypot(x - px, z - pz) - half
-      if (!best || shore < best.shore) best = { x: px, z: pz, shore, half }
+      if (!best || shore < best.shore) best = { x: px, z: pz, shore, half, which: list[k + 6] }
     }
     return best
   }
@@ -97,6 +99,12 @@ export class Creeks {
   /** Metres from a spot to the water, less than nothing in it, and far off where no creek is near. */
   shore(x: number, z: number): number {
     return this.closest(x, z)?.shore ?? Infinity
+  }
+
+  /** The name of a creek for whoever stands in it or right beside it, or nothing. */
+  name(x: number, z: number): string {
+    const near = this.closest(x, z)
+    return near && near.shore < 1 ? this.names[near.which] : ''
   }
 
   /** Where something that would stand in the water, or less than `clear` metres from it, finds the bank. */

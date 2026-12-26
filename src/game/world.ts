@@ -26,6 +26,7 @@ import { DECK_FLOORS } from './deck.ts'
 import type { Bridge } from './bridges.ts'
 import { Creeks } from './creeks.ts'
 import { Guard } from './guard.ts'
+import { raiseGuides } from './guides.ts'
 import { coreBoulevard, inDowntown, plantBushes, plantClumps, type Bush } from './downtown.ts'
 import type { Forest } from './forest.ts'
 import { Cover, type GroundCover, wetBank } from './ground.ts'
@@ -68,6 +69,8 @@ const FREEWAY_YEAR = 1957
 /** When the station opened. */
 /** Signals on mast arms, and these signs. */
 const SIGNAL_YEAR = 1958
+/** When a scout put up signs at the creeks. */
+const CREEK_SIGNS_YEAR = 2024
 
 /** The blocks with brick pavements and black acorn lamps: the boulevard's core and the streets round the plaza. */
 function inPaved(x: number, z: number): boolean {
@@ -362,6 +365,8 @@ export class World {
     group.name = 'freeway'
     const structure = structureMaterial()
     yield* freeway.build(group, { asphalt: this.streetMats.asphalt, paint: this.paintMat, structure })
+    const tops = yield* raiseGuides(group, freeway, this.height)
+    this.decks.push(...tops.map((deck) => ({ ...deck, perch: FREEWAY_YEAR })))
     this.root.add(group)
     this.tagSpan(group, FREEWAY_YEAR, null)
     this.freeway = freeway
@@ -703,6 +708,7 @@ export class World {
     let y = -Infinity
     for (const deck of this.decksBy(x, z)) {
       const top = deckTop(deck, x, z)
+      if (deck.perch && (refY === null || refY < top - 0.9 || this.eraYear < deck.perch)) continue
       if (top > y && !(deck.over && refY !== null && refY < top - HEADROOM)) y = top
     }
     return y
@@ -721,13 +727,14 @@ export class World {
     const street = this.pavement.at(x, z)
     // In a creek, with the street overhead.
     const beneath = street !== null && refY !== null && Math.max(refY, low) < street - HEADROOM
-    let ground = Math.max(street === null || beneath ? low : street, this.deckAt(x, z, refY))
+    const deck = this.deckAt(x, z, refY)
+    let ground = Math.max(street === null || beneath ? low : street, deck)
     const over = this.bart?.over(x, z) ?? null
     // Before the station came, there was no hall to stand in.
     if (over !== null && this.eraYear < BART_YEAR) ground = over
     const road = this.highway(x, z) ?? over
     if (road === null) return ground
-    return (refY === null ? road <= ground + 2.4 : refY > road - 2.1) ? road : ground
+    return (refY === null ? road <= ground + 2.4 : refY > road - 2.1) ? Math.max(road, deck) : ground
   }
 
   /** The underside of a small bridge over someone at height `y`, or Infinity in the open. */
@@ -1077,7 +1084,20 @@ export class World {
     return this.built.has(key) || this.empty.has(key)
   }
 
-  placeName(x: number, z: number): string {
+  /** Whether somebody up at `y` is down by the ground, and not on a bridge over it. */
+  private below(x: number, z: number, y: number, room: number): boolean {
+    const deck = this.height.span(x, z)
+    return y < this.height.sample(x, z) + room && (deck === null || y < deck - 0.4)
+  }
+
+  /** Whether feet or wheels are in the water of a creek. */
+  wading(x: number, z: number, y: number): boolean {
+    return this.memoryFloor === null && (this.creeks?.shore(x, z) ?? 1) < -0.1 && this.below(x, z, y, 0.5)
+  }
+
+  placeName(x: number, z: number, y: number): string {
+    const creek = this.creeks?.name(x, z)
+    if (creek && this.below(x, z, y, 3)) return creek
     let best = 220 * 220
     let name = ''
     for (const p of this.meta.places) {
@@ -1384,6 +1404,7 @@ export class World {
     yield* posts.build(file, this.height)
     this.root.add(posts.root)
     this.tagSpan(posts.root, SIGNAL_YEAR, null)
+    if (posts.brooks) this.tagSpan(posts.brooks, CREEK_SIGNS_YEAR, null)
     if (posts.halos) this.glare.push(posts.halos)
   }
 
