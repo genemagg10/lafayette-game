@@ -10,6 +10,7 @@ import { plazaPark, plazaRow } from './plaza.ts'
 import type { Site } from './site.ts'
 import { boulevard76, plazaChevron, westChevron } from './stations.ts'
 import { parkTheater } from './theater.ts'
+import { boatingCourt } from './visitors.ts'
 
 interface Landmark {
   /** The middle of its map outline, which is how the building is recognised in a tile. */
@@ -70,6 +71,7 @@ const LOOSE: { x: number; z: number; build: (site: Site) => void }[] = [
   { x: 547.6, z: -207.4, build: methodistTower },
   { x: 1025.6, z: 749, build: perpetuaCross },
   { x: 2547.5, z: -1779, build: donsField },
+  { x: -1560, z: 443, build: boatingCourt },
 ]
 
 export function landmarkAt(x: number, z: number): Landmark | undefined {

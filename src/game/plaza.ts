@@ -223,17 +223,35 @@ function statue(site: Site): void {
   f.box('stone', -0.62, 0.62, -0.3, 0.16, -0.62, 0.62, hex(STONE, 0.95))
   f.box('stone', -0.46, 0.46, 0.16, 0.86, -0.46, 0.46, hex(STONE))
   write(site, f, -0.4, 0.4, 0.36, 0.72, 0.47, words(['LAFAYETTE'], { paper: '#57462f', ink: '#e8d6a8', font: SERIF, size: 0.42 }), 0.2, 160)
+  // A tall young general in a frock coat, bareheaded, his hat held out and the other hand on his stick.
   const y = 0.86
-  for (const s of [-0.12, 0.13]) f.round('trim', s, s > 0 ? 0.08 : -0.02, y, y + 0.85, 0.085, 0.11, bronze, 7)
-  f.round('trim', 0, 0, y + 0.72, y + 1.12, 0.27, 0.17, bronze, 9)
-  f.round('trim', 0, 0, y + 1.05, y + 1.5, 0.17, 0.23, bronze, 9)
-  f.round('trim', 0, 0, y + 1.5, y + 1.62, 0.1, 0.08, bronze, 8)
-  f.round('trim', 0, 0.01, y + 1.6, y + 1.74, 0.09, 0.12, bronze, 9)
-  f.round('trim', 0, 0.01, y + 1.74, y + 1.88, 0.12, 0.05, bronze, 9)
-  f.bar('trim', [-0.24, y + 1.45, 0], [-0.36, y + 1.02, 0.1], 0.11, bronze)
-  f.bar('trim', [0.24, y + 1.45, 0], [0.34, y + 1.1, 0.12], 0.11, bronze)
-  f.bar('trim', [0.34, y + 1.1, 0.12], [0.2, y + 1.0, 0.36], 0.09, bronze)
-  f.bar('trim', [-0.36, y + 1.02, 0.1], [-0.36, y + 0.1, 0.24], 0.035, bronze)
+  const pale = hex(0x6b5738)
+  f.box('trim', -0.36, 0.36, y, y + 0.05, -0.3, 0.32, bronze, 'u')
+  for (const [s, d, out] of [[-0.12, -0.05, -0.03], [0.13, 0.08, 0.05]]) {
+    f.cast('trim', [[s + out, y + 0.05, d + 0.07, 0.055, 0.15], [s + out, y + 0.11, d + 0.05, 0.055, 0.12], [s + out, y + 0.2, d, 0.056, 0.06], [s, y + 0.42, d - 0.015, 0.075, 0.08], [s, y + 0.55, d + 0.01, 0.068, 0.07], [s * 0.9, y + 0.95, 0, 0.1, 0.11]], bronze)
+  }
+  // Coat: skirts open at the front, waist, chest and shoulders.
+  f.cast('trim', [[0, y + 0.52, -0.07, 0.31, 0.2], [0, y + 0.54, -0.06, 0.3, 0.2], [0, y + 0.8, -0.03, 0.235, 0.17], [0, y + 1.02, 0, 0.185, 0.135], [0, y + 1.2, 0.01, 0.205, 0.145], [0, y + 1.36, 0.005, 0.235, 0.14], [0, y + 1.44, 0, 0.2, 0.115], [0, y + 1.5, 0, 0.085, 0.08], [0, y + 1.57, 0.005, 0.06, 0.062]], bronze, 18)
+  f.box('trim', -0.045, 0.045, y + 0.92, y + 1.44, 0.1, 0.158, pale, 'b')
+  f.cast('trim', [[0, y + 1.47, 0.03, 0.09, 0.09], [0, y + 1.53, 0.045, 0.075, 0.075], [0, y + 1.57, 0.04, 0.03, 0.03]], pale)
+  for (const s of [-0.24, 0.24]) f.cast('trim', [[s, y + 1.36, 0, 0.09, 0.09], [s, y + 1.41, 0, 0.09, 0.085], [s * 0.97, y + 1.44, 0, 0.02, 0.02]], pale)
+  f.cast('trim', [[0, y + 1.57, 0.02, 0.045, 0.05], [0, y + 1.61, 0.03, 0.07, 0.085], [0, y + 1.68, 0.02, 0.084, 0.105], [0, y + 1.76, 0.005, 0.088, 0.112], [0, y + 1.83, -0.005, 0.07, 0.09], [0, y + 1.87, -0.01, 0.01, 0.01]], bronze, 16)
+  f.box('trim', -0.012, 0.012, y + 1.68, y + 1.73, 0.12, 0.15, bronze, 'b')
+  // Hair, tied behind.
+  f.cast('trim', [[0, y + 1.52, -0.11, 0.022, 0.022], [0, y + 1.6, -0.105, 0.035, 0.03], [0, y + 1.7, -0.06, 0.092, 0.075], [0, y + 1.82, -0.04, 0.08, 0.075], [0, y + 1.88, -0.02, 0.02, 0.02]], pale)
+  const limb = (path: P[], wide: number[]) => f.cast('trim', path.map((p, k) => [...p, wide[k], wide[k]] as [number, number, number, number, number]), bronze, 10)
+  limb([[-0.37, y + 0.9, 0.2], [-0.355, y + 0.98, 0.15], [-0.34, y + 1.1, 0.04], [-0.27, y + 1.38, 0]], [0.04, 0.05, 0.062, 0.072])
+  limb([[0.47, y + 0.93, 0.26], [0.42, y + 0.98, 0.18], [0.35, y + 1.1, 0.05], [0.27, y + 1.38, 0]], [0.038, 0.05, 0.062, 0.072])
+  f.bar('trim', [-0.375, y + 0.05, 0.26], [-0.37, y + 0.95, 0.2], 0.03, bronze)
+  // Three corners to the hat.
+  const brim: P[] = Array.from({ length: 12 }, (_, i): P => {
+    const t = (i / 12) * Math.PI * 2
+    const r = 0.17 + 0.045 * Math.cos(t * 3)
+    return [0.52 + Math.sin(t) * r, y + 0.86 + 0.03 * Math.cos(t * 3), 0.36 + Math.cos(t) * r]
+  })
+  f.face('trim', brim, pale)
+  f.face('trim', [...brim].reverse(), bronze)
+  f.cast('trim', [[0.52, y + 0.87, 0.36, 0.1, 0.1], [0.52, y + 0.95, 0.36, 0.095, 0.095], [0.52, y + 0.98, 0.36, 0.01, 0.01]], bronze)
   site.block(f.plot(-0.62, 0.62, -0.62, 0.62), f.y + 0.9)
 }
 
@@ -290,7 +308,9 @@ function sign(site: Site): void {
   const f = new Frame(site.skins, x, z, -0.9781, -0.2079, site.ground(x, z))
   f.box('stone', -2.2, 2.2, -0.4, 0.8, -0.4, 0, hex(STONE), 'u')
   f.box('stone', -2.28, 2.28, 0.8, 0.88, -0.46, 0.06, hex(0xcabda6), 'u')
-  write(site, f, -1.9, 1.9, 0.2, 0.74, 0.02, words('PLAZA PARK', { ink: '#2a241c', font: SERIF, size: 0.86 }), 0.4, 120)
+  // Bronze letters on a panel of darker stone, so they read from across the crossing.
+  f.box('trim', -1.98, 1.98, 0.13, 0.76, -0.02, 0.025, hex(0x4a4038), 'b')
+  write(site, f, -1.9, 1.9, 0.17, 0.72, 0.032, words('PLAZA PARK', { ink: '#f0ddb0', font: SERIF, size: 0.86 }), 0.5, 120)
   site.block(f.plot(-2.28, 2.28, -0.46, 0.06), f.y + 0.88)
 }
 
