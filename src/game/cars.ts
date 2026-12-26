@@ -4,7 +4,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { carLamps, carMaterial, glassMaterial } from './carpaint.ts'
 import { SHADOW_LAYER } from './forest.ts'
 import { Instances } from './instances.ts'
-import { Halos } from './halos.ts'
+import { Halos, glareMaterial } from './halos.ts'
 import type { Lamplight } from './lamplight.ts'
 import type { GroundPatches } from './shade.ts'
 
@@ -193,7 +193,7 @@ export class Fleet {
   private readonly close: { car: CarState; d: number }[] = []
   private readonly shade: GroundPatches
   private readonly lamplight: Lamplight
-  private readonly halos = new Halos(900, true)
+  private readonly halos = new Halos(900, glareMaterial(() => carLamps), true)
   private readonly frame = new THREE.Object3D()
   private readonly axle = new THREE.Object3D()
   private readonly out = new THREE.Matrix4()
@@ -271,7 +271,6 @@ export class Fleet {
     this.view.setFromProjectionMatrix(this.out.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
     const { full, near, mid, middle, range } = this.reach
     const night = carLamps.value > 0.02
-    this.halos.power.value = carLamps.value
     let close = 0
     for (const car of cars) {
       const d = Math.hypot(car.x - eye.x, car.z - eye.z)
@@ -302,6 +301,7 @@ export class Fleet {
       else if (d > middle || !this.put(`${car.kind}:far`, this.frame.matrix, car)) this.put(`${car.kind}:low`, this.frame.matrix, car)
     }
     this.halos.send()
+    this.halos.show(night)
     this.close.length = close
     this.close.sort((a, b) => a.d - b.d)
     for (const [i, { car }] of this.close.entries()) {

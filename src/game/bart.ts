@@ -1,13 +1,15 @@
 import * as THREE from 'three'
-import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { texture, uv } from 'three/tsl'
+import { mix, texture, uv, vec3 } from 'three/tsl'
 import { buildConcourse, floorAt, roofed, within, type Concourse } from './concourse.ts'
 import { Floor } from './floor.ts'
 import { BART_COLUMN, Casts, LEDGE, SIDE, trace, type FreewayFile } from './freeway.ts'
 import { MeshBuilder } from './geom.ts'
+import { Halos, dusk } from './halos.ts'
 import type { Heightfield } from './height.ts'
 import { Instances } from './instances.ts'
+import type { Shine } from './lamplight.ts'
 import { ballastMaterial, masonryMaterial, roomsLit } from './materials.ts'
 import { UI_FONT } from './pieces.ts'
 import type { Deck } from './shore.ts'
@@ -19,6 +21,8 @@ import { Track, type Line } from './track.ts'
  * platform of Lafayette Station, and the trains that call there.
  */
 
+/** When trains first called at Lafayette. */
+export const BART_YEAR = 1973
 /** BART's own broad gauge, five and a half feet. */
 const GAUGE = 1.676
 /** Top of the rail above the bed. */
@@ -131,6 +135,10 @@ const SHAFT = FLIGHT + 0.15
 class Station {
   readonly root = new THREE.Group()
   readonly floor: Floor
+  /** What lights the platform: tubes under the canopy and lamps down the open ends. */
+  readonly shines: Shine[] = []
+  readonly halos: Halos
+  private readonly tubes: Row[] = []
   private readonly s: Line
   private readonly n: Line
   private readonly far: number[] = [0]
@@ -159,7 +167,17 @@ class Station {
     const [x0, x1] = [Math.min(...x), Math.max(...x)]
     const [z0, z1] = [Math.min(...z), Math.max(...z)]
     this.floor = new Floor(x0, z0, x1 - x0, z1 - z0, x, y, z, new Uint16Array(index))
-    this.root.add(...flat)
+    this.halos = new Halos(this.tubes.length)
+    for (const [x, y, z] of this.tubes) this.halos.put(x, y, z, 0.6, 0.95, 0.92, 0.82)
+    this.halos.send()
+    this.root.add(...flat, this.halos.mesh)
+  }
+
+  /** A length of bright tube, seen from below. */
+  private tube(at: Row, reach: number, glow: number): void {
+    const [x, y, z] = at
+    this.tubes.push(at)
+    this.shines.push({ x, y, z, color: [2.9 * glow, 2.8 * glow, 2.5 * glow], reach, kind: 'globe', since: BART_YEAR })
   }
 
   /** Whether a place is over one of the stairs. */
@@ -212,6 +230,7 @@ class Station {
 
   private build(roof: [number, number], top: number): THREE.Mesh[] {
     const out = new MeshBuilder()
+    const glow: number[] = []
     const { wide } = this
     const long = this.far[this.far.length - 1]
     const paint = (hex: number) => new THREE.Color(hex)
@@ -232,6 +251,10 @@ class Station {
       quad(p(s1, q1, y0), p(s0, q1, y0), p(s0, q1, y1), p(s1, q1, y1), tone)
       quad(p(s0, q1, y0), p(s0, q0, y0), p(s0, q0, y1), p(s0, q1, y1), tone)
       quad(p(s1, q0, y0), p(s1, q1, y0), p(s1, q1, y1), p(s1, q0, y1), tone)
+    }
+    /** Something that shines downward. */
+    const lit = (s0: number, s1: number, q0: number, q1: number, y: number) => {
+      for (const [s, q] of [[s0, q1], [s1, q1], [s1, q0], [s0, q1], [s1, q0], [s0, q0]]) glow.push(...this.spot(s, q / wide, y))
     }
     // The slab oversails the wall below it, where the tracks run close.
     const holes = STAIRS.map(([a, b]) => [Math.min(a, b), Math.max(a, b)])
@@ -259,9 +282,12 @@ class Station {
     for (let s = r0; s < r1 - 0.1; s += (r1 - r0) / 10) {
       const e = s + (r1 - r0) / 10
       box(s, e, -0.45, wide + 0.45, top - 0.12, top + 0.28, white, wood)
-      box(s, e, 1.1, 1.45, top - 0.16, top - 0.1, white)
-      box(s, e, wide - 1.45, wide - 1.1, top - 0.16, top - 0.1, white)
       const m = (s + e) / 2
+      for (const q of [1.27, wide - 1.27]) {
+        box(s, e, q - 0.17, q + 0.17, top - 0.16, top - 0.1, white)
+        lit(s + 0.4, e - 0.4, q - 0.12, q + 0.12, top - 0.165)
+        this.tube(this.spot(m, q / wide, top - 0.3), 13, 0.62)
+      }
       for (const q of [wide / 2 - 1.75, wide / 2 + 1.75]) box(m - 0.13, m + 0.13, q - 0.13, q + 0.13, 0, top - 0.12, steel)
       box(m - 0.1, m + 0.1, 0.3, wide - 0.3, top - 0.34, top - 0.12, steel)
     }
@@ -297,11 +323,17 @@ class Station {
       if (s > r0 - 2 && s < r1 + 2) continue
       box(s - 0.06, s + 0.06, wide / 2 - 0.06, wide / 2 + 0.06, 0, 2.95, steel)
       box(s - 0.12, s + 0.12, wide / 2 - 0.75, wide / 2 + 0.75, 2.95, 3.05, steel)
+      for (const q of [wide / 2 - 0.5, wide / 2 + 0.5]) lit(s - 0.09, s + 0.09, q - 0.2, q + 0.2, 2.945)
+      this.tube(this.spot(s, 0.5, 2.9), 14, 1)
     }
     const body = new THREE.Mesh(out.geometry()!, masonryMaterial())
     body.castShadow = true
     body.receiveShadow = true
-    return [body, this.names(roof, top, wide, long)]
+    const tubes = new THREE.BufferGeometry()
+    tubes.setAttribute('position', new THREE.Float32BufferAttribute(glow, 3))
+    const bright = new MeshBasicNodeMaterial()
+    bright.colorNode = mix(vec3(0.5, 0.5, 0.48), vec3(3, 2.9, 2.6), dusk) as never
+    return [body, new THREE.Mesh(tubes, bright), this.names(roof, top, wide, long)]
   }
 
   /** Lafayette, white on black, under the canopy and along the open ends. */

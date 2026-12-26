@@ -4,8 +4,19 @@ import { attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, ex
 import { hash01 } from './math.ts'
 import { farHaze } from './wind.ts'
 
+type Float = Node<'float'>
+
+/** How far the lamps of the town are on: 0 by day, 1 after dark. */
+export const dusk = uniform(0)
+
 /** Smallest a light is ever drawn, in pixels from its middle to its edge. */
 const LEAST = 2.4
+
+/** What a light can go by when it decides how bright it is: the way to the eye, and a number of its own from 0 to 1. */
+interface Sight {
+  eye: Node<'vec3'>
+  lot: Float
+}
 
 /**
  * The glare around lamps at night. A few hundred metres off, a lamp is smaller than a pixel and its glare
@@ -13,13 +24,12 @@ const LEAST = 2.4
  */
 export class Halos {
   readonly mesh: THREE.Mesh<THREE.InstancedBufferGeometry>
-  /** 0 by day, 1 after dark. In between, each lamp comes on when it feels like it. */
-  readonly power = uniform(0)
   private readonly spot: THREE.InstancedBufferAttribute
   private readonly tint: THREE.InstancedBufferAttribute
   private n = 0
 
-  constructor(capacity: number, moving = false) {
+  /** `material` comes from `glareMaterial`. Without one these are street lamps. */
+  constructor(capacity: number, material = lampGlare(), moving = false) {
     const geo = new THREE.InstancedBufferGeometry()
     geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3))
     geo.setIndex([0, 1, 2, 0, 2, 3])
@@ -29,7 +39,7 @@ export class Halos {
     geo.setAttribute('spot', this.spot)
     geo.setAttribute('tint', this.tint)
     geo.instanceCount = 0
-    this.mesh = new THREE.Mesh(geo, haloMaterial(this.power, moving))
+    this.mesh = new THREE.Mesh(geo, material)
     this.mesh.name = 'halos'
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 4
@@ -44,11 +54,10 @@ export class Halos {
     this.n += 1
   }
 
-  /** Show what was put since the last time. */
+  /** Hand over what was put since the last time. */
   send(): void {
     const { n } = this
     this.mesh.geometry.instanceCount = n
-    this.mesh.visible = n > 0 && this.power.value > 0.01
     for (const attr of [this.spot, this.tint]) {
       attr.clearUpdateRanges()
       attr.addUpdateRange(0, n * 4)
@@ -57,33 +66,38 @@ export class Halos {
     this.n = 0
   }
 
-  /** Lamps that stay where they are. */
-  light(power: number): void {
-    this.power.value = power
-    this.mesh.visible = power > 0.01 && this.mesh.geometry.instanceCount > 0
+  /** Nothing is drawn while everything is off. */
+  show(on: boolean): void {
+    this.mesh.visible = on && this.mesh.geometry.instanceCount > 0
   }
 }
 
-function haloMaterial(power: Node<'float'>, moving: boolean): MeshBasicNodeMaterial {
+let lamps: MeshBasicNodeMaterial | null = null
+
+/** Lamps over the ground shine down, so there is less of them from above. Each comes on when it feels like it. */
+const lampGlare = () => (lamps ??= glareMaterial(({ eye, lot }) => mix(float(1), float(0.62), smoothstep(0.1, 0.8, eye.y)).mul(smoothstep(lot.mul(0.6), lot.mul(0.6).add(0.2), dusk))))
+
+/**
+ * Squares that turn to the eye. `on` is how much of a light goes that way. They are held `hold` metres
+ * toward the eye, so that what a light hangs in does not hide it.
+ */
+export function glareMaterial(on: (sight: Sight) => Float, hold = 0.45): MeshBasicNodeMaterial {
   const mat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })
   mat.fog = false
   const spot = attribute<'vec4'>('spot', 'vec4')
   const tint = attribute<'vec4'>('tint', 'vec4')
   const view = cameraViewMatrix.mul(vec4(spot.xyz, 1)).xyz
   const away = view.length().max(0.1)
-  const lens = (cameraProjectionMatrix as unknown as { element: (i: number) => { y: Node<'float'> } }).element(1).y
+  const lens = (cameraProjectionMatrix as unknown as { element: (i: number) => { y: Float } }).element(1).y
   const pixel = away.mul(2).div(lens.mul(screenSize.y))
   const size = spot.w.mul(farHaze.mul(1.6).add(1)).max(pixel.mul(LEAST))
-  // Held a little toward the eye, or the lamp would hide half of its own light.
-  const near = view.mul(float(0.45).div(away).min(0.2).oneMinus())
+  const near = view.mul(float(hold).div(away).min(0.2).oneMinus())
   mat.vertexNode = cameraProjectionMatrix.mul(vec4(near.add(vec3(positionGeometry.xy.mul(size), 0)), 1)) as never
   const from = varying(positionGeometry.xy).length()
   const glow = from.oneMinus().max(0).pow(2.7).mul(0.3).add(smoothstep(0.26, 0, from).mul(0.9))
-  // A street lamp shines down, so from above there is less of it.
-  const above = moving ? float(1) : mix(float(1), float(0.5), smoothstep(0.1, 0.8, cameraPosition.y.sub(spot.y).div(away)))
-  const on = moving ? power : smoothstep(tint.w.mul(0.6), tint.w.mul(0.6).add(0.2), power)
   const air = exp(away.mul(farHaze.mul(0.0024).add(0.00022)).negate())
-  const strength = varying(on.mul(above).mul(air).mul(spot.w.div(size).min(1).pow(0.85)))
+  const lit = on({ eye: cameraPosition.sub(spot.xyz).div(away), lot: tint.w })
+  const strength = varying(lit.mul(air).mul(spot.w.div(size).min(1).pow(0.7)))
   mat.colorNode = varying(tint.xyz).mul(strength).mul(glow) as never
   return mat
 }

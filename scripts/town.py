@@ -18,6 +18,16 @@ def roads():
         yield {**row, "p": line, "path": "d" in row, "over": "y" in row}
 
 
+def trees():
+    """trees.lft: x, z, height and crown radius in metres, and the kind: oak, street, tall, conifer or shrub."""
+    raw = gzip.decompress((PUBLIC / "assets/forest/trees.lft").read_bytes())
+    count, cols, rows, square, step = struct.unpack("<IHHff", raw[4:20])
+    each = np.frombuffer(raw, "<u2", cols * rows, 68)
+    x, z, tall, wide, sort = np.frombuffer(raw, np.uint8, count * 5, 68 + cols * rows * 2).reshape(5, count)
+    home = np.repeat(np.arange(cols * rows), each)
+    return WEST + home % cols * square + x * step, NORTH + home // cols * square + z * step, tall * 0.2, wide * 0.08, sort >> 5
+
+
 class Ground:
     """height.lft: the bare ground on a grid of about three metres. src/game/height.ts reads the same file."""
 

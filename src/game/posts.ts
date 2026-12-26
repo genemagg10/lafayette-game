@@ -1,7 +1,8 @@
 import * as THREE from 'three'
-import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
-import { Fn, attribute, float, fract, luminance, mix, step, texture, uniform, uv, varying, vec3, vertexColor } from 'three/tsl'
+import { MeshBasicNodeMaterial, MeshStandardNodeMaterial, type Node } from 'three/webgpu'
+import { Fn, attribute, float, fract, luminance, mix, smoothstep, step, texture, uniform, uv, varying, vec3, vertexColor } from 'three/tsl'
 import { MeshBuilder } from './geom.ts'
+import { Halos, dusk, glareMaterial } from './halos.ts'
 import type { Heightfield } from './height.ts'
 import { MAST_LAMP, type Lamp } from './lamps.ts'
 import { gradeNight } from './materials.ts'
@@ -22,7 +23,7 @@ export interface PostsFile {
   stops: number[][]
   /** x, z, the way the first street runs, both streets. */
   corners: number[][]
-  /** x, z, which way it leans over the road, 1 for a downtown lantern, 2 for an arm on a wooden pole. */
+  /** x, z, which way it leans over the road, then 1 for a downtown lantern, 2 for an arm on a wooden pole, 3 or 4 for one or two heads in a parking lot. */
   lamps: number[][]
   /** x, z, away from the road. */
   seats: number[][]
@@ -242,6 +243,8 @@ class Lenses {
   private readonly pos: number[] = []
   private readonly col: number[] = []
   private readonly lamp: number[] = []
+  /** Middle, color, the way it faces and its place in the cycle, for every lens of a traffic light. */
+  readonly round: number[] = []
 
   private fan(at: Place, d: number, shape: (readonly [number, number])[], color: THREE.Color, start: number, which: number): void {
     for (let i = 1; i < shape.length - 1; i++) {
@@ -255,6 +258,26 @@ class Lenses {
 
   disc(at: Place, r: number, y: number, d: number, size: number, color: THREE.Color, start: number, which: number): void {
     this.fan(at, d, Array.from({ length: 10 }, (_, i) => [r + Math.cos((i / 5) * Math.PI) * size, y + Math.sin((i / 5) * Math.PI) * size] as const), color, start, which)
+    if (which > 2) return
+    const [x, high, z] = at(r, y, d + 0.05)
+    const [fx, , fz] = at(r, y, d + 1.05)
+    this.round.push(x, high, z, color.r, color.g, color.b, fx - x, fz - z, start, which)
+  }
+
+  /** What there is to see of them from down the road at night. */
+  glare(): Halos {
+    const { round } = this
+    const n = round.length / 10
+    const halos = new Halos(n, signalGlare())
+    const aim = new Float32Array(n * 4)
+    for (let i = 0; i < n; i++) {
+      const [x, y, z, r, g, b, ...rest] = round.slice(i * 10, i * 10 + 10)
+      halos.put(x, y, z, 0.62, r * 1.1, g * 1.1, b * 1.1)
+      aim.set(rest, i * 4)
+    }
+    halos.mesh.geometry.setAttribute('aim', new THREE.InstancedBufferAttribute(aim, 4))
+    halos.send()
+    return halos
   }
 
   /** The hand and the walking figure share one window. */
@@ -294,11 +317,9 @@ const FIGURE = new THREE.Color(0xf2f4ff)
 
 const clock = uniform(0)
 
-/** Each lens knows its place in the cycle, so nothing has to be told when a light changes. */
-function lensMaterial(): MeshBasicNodeMaterial {
-  const mat = new MeshBasicNodeMaterial()
-  const lit = Fn(() => {
-    const lamp = attribute<'vec2'>('aLamp', 'vec2')
+/** 1 while a lens is lit. Each knows its place in the cycle, so nothing has to be told when a light changes. */
+const litNow = (lamp: Node<'vec2'>) =>
+  Fn(() => {
     const t = fract(clock.div(CYCLE).add(1).sub(lamp.x))
     const go = step(t, GREEN)
     const stop = step(AMBER, t)
@@ -308,8 +329,17 @@ function lensMaterial(): MeshBasicNodeMaterial {
     const is = (which: number) => step(which - 0.5, lamp.y).mul(step(lamp.y, which + 0.5))
     return is(0).mul(stop).add(is(1).mul(go.oneMinus().mul(stop.oneMinus()))).add(is(2).mul(go)).add(is(3).mul(hand)).add(is(4).mul(walk))
   })()
-  mat.colorNode = vertexColor().rgb.mul(mix(float(0.035), float(1.7), varying(lit))) as never
+
+function lensMaterial(): MeshBasicNodeMaterial {
+  const mat = new MeshBasicNodeMaterial()
+  mat.colorNode = vertexColor().rgb.mul(mix(float(0.035), float(1.7), varying(litNow(attribute<'vec2'>('aLamp', 'vec2'))))) as never
   return mat
+}
+
+/** Glare after dark, for whoever the signal faces. */
+function signalGlare() {
+  const aim = attribute<'vec4'>('aim', 'vec4')
+  return glareMaterial(({ eye }) => smoothstep(0.1, 0.6, eye.xz.dot(aim.xy)).mul(litNow(aim.zw)).mul(dusk))
 }
 
 function metalMaterial(sheet: THREE.Texture): MeshStandardNodeMaterial {
@@ -330,6 +360,7 @@ const ARM_Y = 5.6
 export class Posts {
   readonly root = new THREE.Group()
   readonly signals: Signal[] = []
+  halos: Halos | null = null
   /** Every street lamp, with the ones on top of signal poles. */
   readonly lamps: Lamp[]
   /** Where traffic stops for a sign, and the way it is going. */
@@ -337,7 +368,7 @@ export class Posts {
   private readonly cells = new Map<string, { x: number; z: number; y: number; r: number }[]>()
 
   constructor(file: PostsFile, height: Heightfield) {
-    this.lamps = file.lamps.map(([x, z, h, kind]) => ({ x, z, heading: (h * Math.PI) / 180, acorn: kind === 1, hung: kind === 2 }))
+    this.lamps = file.lamps.map(([x, z, h, kind]) => ({ x, z, heading: (h * Math.PI) / 180, acorn: kind === 1, hung: kind === 2, heads: kind > 2 ? kind - 2 : 0 }))
     this.stops = file.stops.map(([x, z, h]) => {
       const [dx, dz] = bearing(h)
       return { x, z, dx, dz }
@@ -347,7 +378,7 @@ export class Posts {
       this.signals.push({ x: bx, z: bz, dx, dz, start: (hash01(junction * 13 + 5) + second * 0.5) % 1 })
       this.stand(x, z, height, 0.17)
     }
-    for (const lamp of this.lamps) if (!lamp.hung) this.stand(lamp.x, lamp.z, height, lamp.acorn ? 0.13 : 0.11)
+    for (const lamp of this.lamps) if (!lamp.hung) this.stand(lamp.x, lamp.z, height, lamp.heads ? 0.27 : lamp.acorn ? 0.13 : 0.11)
     for (const [i, [x, z, h, , lanes]] of file.signals.entries()) {
       if (lanes < 2 || file.signals.slice(0, i).some((s) => s[0] === x && s[1] === z)) continue
       this.lamps.push({ x, z, heading: ((h - 90) * Math.PI) / 180, mast: true })
@@ -457,7 +488,8 @@ export class Posts {
     for (const metal of junctions.values()) add(metal, 'signals', true)
     const lamps = lenses.mesh(lensMaterial())
     lamps.name = 'signal-lamps'
-    this.root.add(lamps)
+    this.halos = lenses.glare()
+    this.root.add(lamps, this.halos.mesh)
   }
 
   private signal(metal: Metal, lenses: Lenses, at: Place, reach: number, lanes: number, start: number, first: boolean, name: { cell: Cell; aspect: number } | null): void {

@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { AnalyticLightNode, type Node, type NodeBuilder, type WebGPURenderer } from 'three/webgpu'
-import { Fn, If, float, mix, normalWorld, positionWorld, smoothstep, texture, uniform, vec2, vec3 } from 'three/tsl'
+import { D_GGX, F_Schlick, If, V_GGX_SmithCorrelated, cameraPosition, float, mix, normalWorld, positionWorld, roughness, smoothstep, specularColorBlended, texture, uniform, vec2, vec3 } from 'three/tsl'
 import { ROOM_H, ROOM_W } from './facades.ts'
 import type { Blockers, MeshBuilder } from './geom.ts'
 import type { Heightfield } from './height.ts'
@@ -21,6 +21,10 @@ export interface Shine {
   heading?: number
   /** Square metres of glass. */
   size?: number
+  /** The year it came, if it was not always there. */
+  since?: number
+  /** Only out for the holidays. */
+  winter?: boolean
 }
 
 /** Squares the light is worked out in, and how many of them the fine sheet is across. A texel is a metre. */
@@ -46,6 +50,13 @@ const SPEND = 1.6
 const half = THREE.DataUtils.toHalfFloat
 
 type Vec3 = Node<'vec3'>
+type Float = Node<'float'>
+
+/** Where a material keeps the light it has gathered so far. */
+interface Gathered {
+  irradiance: { addAssign: (light: Vec3) => void }
+  reflectedLight: { directSpecular: { addAssign: (light: Vec3) => void } }
+}
 
 /**
  * Every lamp and shop window in town as one light. What falls on each metre of ground is worked out
@@ -86,6 +97,8 @@ export class Lamplight extends THREE.Light {
   /** Rows of the sheet that hold something. */
   private lit: [number, number] = [BEAMS, -1]
   private readonly spare = new Float32Array(WIDE * WIDE * 12)
+  private year = 2026
+  private winter = false
 
   constructor(height: Heightfield, blockers: Blockers) {
     super(0xffffff, 1)
@@ -106,9 +119,11 @@ export class Lamplight extends THREE.Light {
       const { x, z, reach } = shine
       for (let j = Math.floor((z - reach) / CELL); j <= Math.floor((z + reach) / CELL); j++) {
         for (let i = Math.floor((x - reach) / CELL); i <= Math.floor((x + reach) / CELL); i++) {
-          const list = this.reaching.get(square(i, j))
+          const key = square(i, j)
+          const list = this.reaching.get(key)
           if (list) list.push(id)
-          else this.reaching.set(square(i, j), [id])
+          else this.reaching.set(key, [id])
+          this.squares.delete(key)
         }
       }
       this.scatter(shine)
@@ -123,8 +138,20 @@ export class Lamplight extends THREE.Light {
     }
   }
 
-  forget(): void {
+  /** Other walls stand in another year, and some lamps are only there for part of it. */
+  setTime(year: number, winter: boolean): void {
     this.squares.clear()
+    if (year === this.year && winter === this.winter) return
+    this.year = year
+    this.winter = winter
+    this.sums.fill(0)
+    for (const shine of this.shines) this.scatter(shine)
+    this.spread = false
+  }
+
+  private ground(x: number, z: number): number {
+    // The hall under the station was dug out of the ground, and lamps stand on what is over it.
+    return this.height.before(x, z) ?? this.height.sample(x, z)
   }
 
   /** Give the coarse sheet its heights. */
@@ -132,7 +159,7 @@ export class Lamplight extends THREE.Light {
     const { cols, rows, height, coarse } = this
     for (let j = 0; j < rows; j++) {
       for (let i = 0; i < cols; i++) {
-        const y = height.sample(height.originX + (i + 0.5) * COARSE, height.originZ + (j + 0.5) * COARSE)
+        const y = this.ground(height.originX + (i + 0.5) * COARSE, height.originZ + (j + 0.5) * COARSE)
         coarse[(j * cols + i) * 4 + 3] = Math.max(0, Math.min(255, y + 7 - 60))
       }
       if (j % 16 === 15) yield
@@ -185,12 +212,12 @@ export class Lamplight extends THREE.Light {
     const [x0, z0] = [i * CELL - RIM + 0.5, j * CELL - RIM + 0.5]
     const sum = this.spare.fill(0)
     const ground = new Float32Array(WIDE * WIDE)
-    for (let r = 0, k = 0; r < WIDE; r++) for (let c = 0; c < WIDE; c++) ground[k++] = this.height.sample(x0 + c, z0 + r)
+    for (let r = 0, k = 0; r < WIDE; r++) for (let c = 0; c < WIDE; c++) ground[k++] = this.ground(x0 + c, z0 + r)
     // Walls can stand between a texel and a lamp that is well outside the square.
     const far = 30
     const size = WIDE + far * 2
     const roofs = this.blockers.roofs(x0 - far - 0.5, z0 - far - 0.5, size)
-    for (const id of ids) this.cast(this.shines[id], x0, z0, ground, roofs, size, far, sum)
+    for (const id of ids) if (this.there(this.shines[id])) this.cast(this.shines[id], x0, z0, ground, roofs, size, far, sum)
     const out = new Uint16Array(CELL * CELL * 8)
     for (let r = 0; r < CELL; r++) {
       for (let c = 0; c < CELL; c++) {
@@ -260,8 +287,13 @@ export class Lamplight extends THREE.Light {
     }
   }
 
+  private there({ since = 0, winter = false }: Shine): boolean {
+    return since <= this.year && (this.winter || !winter)
+  }
+
   /** The same on the coarse sheet, through walls. Nobody can tell from up there. */
   private scatter(shine: Shine): void {
+    if (!this.there(shine)) return
     const { height, cols, rows, sums } = this
     const { x, y, z, reach, color } = shine
     const [px, pz] = [(x - height.originX) / COARSE - 0.5, (z - height.originZ) / COARSE - 0.5]
@@ -270,7 +302,7 @@ export class Lamplight extends THREE.Light {
       for (let i = Math.max(0, Math.ceil(px - span)); i <= Math.min(cols - 1, Math.floor(px + span)); i++) {
         const k = j * cols + i
         const [dx, dz] = [(px - i) * COARSE, (pz - j) * COARSE]
-        const dy = y - height.sample(x - dx, z - dz)
+        const dy = y - this.ground(x - dx, z - dz)
         const strength = falls(shine, dx, dy, dz)
         if (strength < 0.003 || dy <= 0) continue
         const level = (strength * dy) / Math.hypot(dx, dy, dz)
@@ -279,12 +311,27 @@ export class Lamplight extends THREE.Light {
     }
   }
 
+  /** How well lit the streets around a place are. About 1 where there are lamps on both sides. */
+  around(x: number, z: number): number {
+    const { height, cols, rows, sums } = this
+    const [i, j] = [Math.floor((x - height.originX) / COARSE), Math.floor((z - height.originZ) / COARSE)]
+    let [all, n] = [0, 0]
+    for (let r = Math.max(0, j - 4); r <= Math.min(rows - 1, j + 4); r++) {
+      for (let c = Math.max(0, i - 4); c <= Math.min(cols - 1, i + 4); c++) {
+        all += Math.min(3, sums[(r * cols + c) * 3 + 1])
+        n += 1
+      }
+    }
+    return n ? all / n : 0
+  }
+
   private pour(): void {
     const { sums, coarse } = this
     this.spread = true
     for (let k = 0, n = sums.length / 3; k < n; k++) {
-      if (sums[k * 3] === 0) continue
-      for (let c = 0; c < 3; c++) coarse[k * 4 + c] = pack(sums[k * 3 + c])
+      const dark = sums[k * 3] === 0
+      if (dark && coarse[k * 4] === 0) continue
+      for (let c = 0; c < 3; c++) coarse[k * 4 + c] = dark ? 0 : pack(sums[k * 3 + c])
     }
     this.coarseMap.needsUpdate = true
   }
@@ -357,55 +404,70 @@ export class Lamplight extends THREE.Light {
     this.beamMap.needsUpdate = true
   }
 
-  /** What falls on the point being shaded. */
-  fall(): Vec3 {
+  /** Give the point being shaded what falls on it, and its shine. */
+  fall({ irradiance, reflectedLight }: Gathered): void {
     const { power, height } = this
-    return Fn(() => {
+    If(power.greaterThan(0.002), () => {
+      const [p, n] = [positionWorld, normalWorld]
       const sum = vec3(0).toVar()
-      If(power.greaterThan(0.002), () => {
-        const [p, n] = [positionWorld, normalWorld]
-        // Read a wall's light just in front of it. Behind it is somebody's shop.
-        const at = p.xz.add(n.xz.mul(0.8)).toVar()
-        const uv = at.sub(this.corner).div(SPAN).toVar()
-        const rim = uv.min(uv.oneMinus())
-        const inner = smoothstep(0.004, 0.11, rim.x.min(rim.y)).toVar()
-        If(inner.greaterThan(0), () => {
-          const level = texture(this.fineMap, vec2(uv.x.mul(0.5), uv.y)).level(float(0)).toVar()
-          const from = texture(this.fineMap, vec2(uv.x.mul(0.5).add(0.5), uv.y)).level(float(0)).toVar()
-          // The light is this far up and across, seen from the ground and seen from here.
-          const tall = from.z.sub(level.w).max(0.5)
-          const v = vec3(from.x, from.z.sub(p.y.sub(FLOOR)), from.y)
-          const across = from.xy.dot(from.xy)
-          const d2 = v.dot(v).add(0.6)
-          const r2 = across.add(tall.mul(tall)).add(0.6)
-          const lift = tall.div(r2.sqrt()).max(0.09)
-          const way = v.div(d2.sqrt())
-          const full = level.rgb.div(lift).mul(r2.div(d2).min(5))
-          const facing = n.dot(way).max(0)
-          const around = lift.mul(n.y.mul(0.5).add(0.5)).add(n.y.abs().oneMinus().mul(0.28))
-          const under = smoothstep(-0.62, 0.12, way.y)
-          sum.addAssign(full.mul(mix(around, facing, from.w)).mul(under).add(level.rgb.mul(0.09).mul(under)).mul(inner))
-        })
-        If(inner.lessThan(1), () => {
-          const far = texture(this.coarseMap, at.sub(vec2(height.originX, height.originZ)).div(vec2(this.cols * COARSE, this.rows * COARSE))).level(float(0)).toVar()
-          const under = smoothstep(1.5, -2.5, p.y.sub(far.w.mul(255).add(60)))
-          sum.addAssign(far.rgb.mul(far.rgb).mul(MOST).mul(n.y.mul(0.45).add(0.55).max(0.2)).mul(under).mul(inner.oneMinus()))
-        })
-        const lane = p.xz.add(n.xz.mul(0.4)).sub(this.beamCorner).div(BEAM_SPAN).toVar()
-        const side = lane.min(lane.oneMinus())
-        If(side.x.min(side.y).greaterThan(0.004), () => {
-          const beam = texture(this.beamMap, lane).level(float(0)).toVar()
-          const toward = beam.yz.mul(2).sub(1.004)
-          const high = p.y.sub(beam.w.mul(63.75).add(this.beamFloor))
-          const onto = n.xz.dot(toward).negate().max(0)
-          const cut = smoothstep(3.4, 0.7, high).mul(0.75).add(smoothstep(1.3, 0.6, high).mul(0.25)).mul(smoothstep(-2, -0.8, high))
-          sum.addAssign(vec3(1, 0.95, 0.85).mul(beam.x.mul(beam.x).mul(MOST)).mul(n.y.max(0).mul(0.9).add(onto.mul(2.1))).mul(cut))
-        })
-        sum.mulAssign(power)
+      const shine = vec3(0).toVar()
+      const eye = cameraPosition.sub(p).normalize().toVar()
+      // Read a wall's light just in front of it. Behind it is somebody's shop.
+      const at = p.xz.add(n.xz.mul(0.8)).toVar()
+      const uv = at.sub(this.corner).div(SPAN).toVar()
+      const rim = uv.min(uv.oneMinus())
+      const inner = smoothstep(0.004, 0.11, rim.x.min(rim.y)).toVar()
+      If(inner.greaterThan(0), () => {
+        const level = texture(this.fineMap, vec2(uv.x.mul(0.5), uv.y)).level(float(0)).toVar()
+        const from = texture(this.fineMap, vec2(uv.x.mul(0.5).add(0.5), uv.y)).level(float(0)).toVar()
+        // The light is this far up and across, seen from the ground and seen from here.
+        const tall = from.z.sub(level.w).max(0.5)
+        const v = vec3(from.x, from.z.sub(p.y.sub(FLOOR)), from.y)
+        const across = from.xy.dot(from.xy)
+        const d2 = v.dot(v).add(0.6)
+        const r2 = across.add(tall.mul(tall)).add(0.6)
+        const lift = tall.div(r2.sqrt()).max(0.09)
+        const way = v.div(d2.sqrt()).toVar()
+        const under = smoothstep(-0.62, 0.12, way.y)
+        const full = level.rgb.div(lift).mul(r2.div(d2).min(5)).mul(under).mul(inner).toVar()
+        const facing = n.dot(way).max(0)
+        const around = lift.mul(n.y.mul(0.5).add(0.5)).add(n.y.abs().oneMinus().mul(0.28))
+        sum.addAssign(full.mul(mix(around, facing, from.w)).add(level.rgb.mul(0.09).mul(under).mul(inner)))
+        shine.addAssign(gloss(full.mul(from.w), way, eye))
       })
-      return sum
-    })() as unknown as Vec3
+      If(inner.lessThan(1), () => {
+        const far = texture(this.coarseMap, at.sub(vec2(height.originX, height.originZ)).div(vec2(this.cols * COARSE, this.rows * COARSE))).level(float(0)).toVar()
+        const under = smoothstep(1.5, -2.5, p.y.sub(far.w.mul(255).add(60)))
+        sum.addAssign(far.rgb.mul(far.rgb).mul(MOST).mul(n.y.mul(0.45).add(0.55).max(0.2)).mul(under).mul(inner.oneMinus()))
+      })
+      const lane = p.xz.add(n.xz.mul(0.4)).sub(this.beamCorner).div(BEAM_SPAN).toVar()
+      const side = lane.min(lane.oneMinus())
+      If(side.x.min(side.y).greaterThan(0.004), () => {
+        const beam = texture(this.beamMap, lane).level(float(0)).toVar()
+        const toward = beam.yz.mul(2).sub(1.004).toVar()
+        const high = p.y.sub(beam.w.mul(63.75).add(this.beamFloor))
+        const onto = n.xz.dot(toward).negate().max(0)
+        const cut = smoothstep(3.4, 0.7, high).mul(0.75).add(smoothstep(1.3, 0.6, high).mul(0.25)).mul(smoothstep(-2, -0.8, high))
+        const light = vec3(1, 0.95, 0.85).mul(beam.x.mul(beam.x).mul(MOST)).mul(cut).toVar()
+        sum.addAssign(light.mul(n.y.max(0).mul(0.9).add(onto.mul(2.1))))
+        shine.addAssign(gloss(light.mul(2), vec3(toward.x.negate(), 0.05, toward.y.negate()).normalize(), eye))
+      })
+      irradiance.addAssign(sum.mul(power))
+      reflectedLight.directSpecular.addAssign(shine.mul(power))
+    })
   }
+}
+
+/** What a surface throws back at the eye of light that comes from `way`. On a wet street it makes long streaks. */
+function gloss(light: Vec3, way: Vec3, eye: Vec3): Vec3 {
+  const n = normalWorld
+  const half = way.add(eye).normalize()
+  // A lamp is never a point, so nothing is a perfect mirror to it.
+  const alpha = roughness.max(0.16).pow(2)
+  const [dotNL, dotNV] = [n.dot(way).clamp(), n.dot(eye).abs().max(0.02)]
+  const spread = D_GGX({ alpha, dotNH: n.dot(half).clamp() }) as unknown as Float
+  const seen = V_GGX_SmithCorrelated({ alpha, dotNL, dotNV }) as unknown as Float
+  return light.mul(dotNL.mul(spread).mul(seen)).mul(F_Schlick({ f0: specularColorBlended, f90: float(1), dotVH: eye.dot(half).clamp() }) as unknown as Vec3)
 }
 
 /** Squares of the sheet from the middle out. */
@@ -492,15 +554,12 @@ export function throughGlass({ pos, nor, uv, col }: MeshBuilder, ground: (x: num
 const WINDOW = [2.7, 1.8, 0.98] as const
 
 class LamplightNode extends AnalyticLightNode<Lamplight> {
-  private readonly fall = this.light!.fall()
-
   static get type(): string {
     return 'LamplightNode'
   }
 
   setup(builder: NodeBuilder): undefined {
-    const { irradiance } = builder.context as unknown as { irradiance: { addAssign: (light: Vec3) => void } }
-    irradiance.addAssign(this.fall)
+    this.light!.fall(builder.context as unknown as Gathered)
     return undefined
   }
 }

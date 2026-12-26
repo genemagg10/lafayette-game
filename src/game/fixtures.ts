@@ -18,6 +18,8 @@ export interface FixturesFile extends WiresFile {
   stops: [x: number, z: number, face: number, kind: number, name: string][]
   bus: BusFile
   shore: ShoreFile
+  /** x and z of the trees that wear lights in December. */
+  strings: number[]
 }
 
 type Street = (x: number, z: number, max: number) => { x: number; z: number; dx: number; dz: number; w: number } | null

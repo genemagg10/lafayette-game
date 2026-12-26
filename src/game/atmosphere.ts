@@ -8,7 +8,7 @@ import { damp } from './math.ts'
 import { carLamps } from './cars.ts'
 import { gradeGolden, gradeNight, roomLight, roomsLit, wetness } from './materials.ts'
 import { aerial, fogDensity, fogHeight, fogTint } from './grade.ts'
-import { bounceTint, farHaze, overcastShade, shaftColor, shaftGain, valleyFog, windDir, windStrength, windTime } from './wind.ts'
+import { bounceTint, farHaze, leafGlow, overcastShade, shaftColor, shaftGain, valleyFog, windDir, windStrength, windTime } from './wind.ts'
 
 /** How far below the horizon the sun is, in radians, when its last light has gone. */
 const DOWN = -0.08
@@ -32,6 +32,8 @@ export class Atmosphere {
   shadows = true
   /** How dark the sun's shadows are. 0 when they are switched off, and once the sun is down. */
   shadowDepth = 0.94
+  /** How far eyes have opened to the dark: 0 under street lamps, 1 out in the hills. */
+  private sight = 0
   private readonly scene: THREE.Scene
   readonly sunDir = new THREE.Vector3(0.2, 0.8, -0.3)
   /** Where the light that throws the shadows stands: the sun, and after dark the moon. */
@@ -49,9 +51,9 @@ export class Atmosphere {
   private readonly dayFog = new THREE.Color(0xb3cbe4)
   private readonly sunNoon = new THREE.Color(0xfff5e8)
   private readonly sunGold = new THREE.Color(0xffa45c)
-  private readonly moonlight = new THREE.Color(0xa6bdf0)
+  private readonly moonlight = new THREE.Color(0xb6c5e8)
   private readonly skyFill = new THREE.Color(0xc3d3e6)
-  private readonly nightFill = new THREE.Color(0x7d98d8)
+  private readonly nightFill = new THREE.Color(0x8a9bc6)
   private readonly dayGround = new THREE.Color(0x8a7a5c)
   private readonly nightGround = new THREE.Color(0x39404f)
   private readonly nightFog = new THREE.Color(0x1b2433)
@@ -209,12 +211,14 @@ export class Atmosphere {
     this.aimShadow(focus)
     // Key light carries the picture. Sky light fills the shade blue instead of a flat lift.
     const veil = (1 - this.overcast * 0.82) * (1 - this.fog * 0.4)
-    this.sun.intensity = (day * (5.4 - golden * 1.5) + moonUp * 0.8) * veil
+    this.sun.intensity = (day * (5.4 - golden * 1.5) + moonUp * 1.1) * veil
     this.sun.color.copy(this.sunNoon).lerp(this.sunGold, golden)
     if (moonUp > 0) this.sun.color.copy(this.moonlight)
+    if (moonUp > 0) leafGlow.value.copy(this.moonlight).multiplyScalar(moonUp * veil * 0.12)
+    else leafGlow.value.set(0xffffff).multiplyScalar(veil * THREE.MathUtils.smoothstep(this.sunAlt, DOWN, 0.05))
     this.hemi.color.copy(this.skyFill).lerp(this.nightFill, this.night).lerp(this.grayFog, this.overcast * day)
     this.hemi.groundColor.copy(this.dayGround).lerp(this.nightGround, this.night)
-    this.hemi.intensity = 0.2 + day * (0.27 + this.overcast * 0.85) + golden * 0.34 + this.night * 0.3
+    this.hemi.intensity = 0.2 + day * (0.27 + this.overcast * 0.85) + golden * 0.34 + this.night * 0.55
     bounceTint.value.set(0xb89a68)
     this.shadowDepth = this.shadows ? 0.94 * THREE.MathUtils.smoothstep(day, 0.02, 0.14) + 0.86 * THREE.MathUtils.smoothstep(moonUp, 0.02, 0.3) : 0
 
@@ -243,7 +247,9 @@ export class Atmosphere {
     if (this.fog > 0.2) this.fogColor.lerp(this.bankFog, this.fog * 0.7)
     if (this.morning > 0.2) this.fogColor.lerp(this.morningFog, this.morning * 0.45)
     fogTint.value.copy(this.fogColor)
-    renderer.toneMappingExposure = 0.88 + golden * 0.12 + this.night * 0.5 + this.overcast * 0.12
+    const dark = 1 - Math.min(1, world.lamplight.around(focus.x, focus.z) / 0.9)
+    this.sight = dt > 0.5 ? dark : damp(this.sight, dark, 0.7, dt)
+    renderer.toneMappingExposure = 0.88 + golden * 0.12 + this.night * (0.5 + this.sight * 0.7) + this.overcast * 0.12
 
     wetness.value = this.wet
     carLamps.value = Math.min(1, this.night + golden * 0.35 + this.rain * 0.4)
@@ -254,7 +260,7 @@ export class Atmosphere {
     world.storeMat.emissiveIntensity = windows * 1.15
     this.lamps = Math.min(1, Math.max(this.night, golden * 0.7 + blue))
     world.lampMat.emissiveIntensity = this.lamps * 2.4
-    world.lamps?.light(this.lamps)
+    world.light(this.lamps)
     world.roadMat.roughness = 0.94 - this.wet * 0.55
     world.roadMat.color.setRGB(1, 1, 1).lerp(this.wetRoad, this.wet * 0.45)
 
