@@ -58,12 +58,12 @@ BRIDGES = [
                        (EAST, (-2592, -409), (-2555, -402.9), (-2604, -400.6), (-2554, -392))], (20, 14)),
     ('El Nido Ranch Road', [(WEST, (-1855, -393.3), (-1677, -413.6), (-1855, -375.2), (-1677, -393.4))], (0, 0)),
     ('El Nido Ranch Road', [(EAST, (-1808, -336.8), (-1612, -368.6), (-1785, -323.4), (-1594, -349.8))], (0, 0)),
-    ('Happy Valley Road', [(WEST, (-354, -492.4), (-309, -504.4), (-348, -472.3), (-306, -486.5))], (0, 0)),
-    ('Happy Valley Road', [(EAST, (-328, -451.8), (-290, -461.8), (-327, -431.5), (-287, -442.6))], (0, 0)),
-    ('Oak Hill Road', [(WEST, (-133, -560), (-79, -576), (-127, -541.6), (-75, -556.8))], (0, 0)),
-    ('Oak Hill Road', [(EAST, (-121, -515), (-70, -530), (-118, -497), (-67, -511.2))], (0, 0)),
-    ('Deer Hill Road', [(WEST, (276, -684.4), (346, -699.8), (287, -664.6), (355, -679.4))], (0, 0)),
-    ('Deer Hill Road', [(EAST, (313, -644.6), (382, -658.8), (323, -628.4), (391, -640.4))], (0, 0)),
+    ('Dolores Drive', [(WEST, (-354, -492.4), (-309, -504.4), (-348, -472.3), (-306, -486.5))], (0, 0)),
+    ('Dolores Drive', [(EAST, (-328, -451.8), (-290, -461.8), (-327, -431.5), (-287, -442.6))], (0, 0)),
+    ('Happy Valley Road', [(WEST, (-133, -560), (-79, -576), (-127, -541.6), (-75, -556.8))], (0, 0)),
+    ('Happy Valley Road', [(EAST, (-121, -515), (-70, -530), (-118, -497), (-67, -511.2))], (0, 0)),
+    ('Oak Hill Road', [(WEST, (276, -684.4), (346, -699.8), (287, -664.6), (355, -679.4))], (0, 0)),
+    ('Oak Hill Road', [(EAST, (313, -644.6), (382, -658.8), (323, -628.4), (391, -640.4))], (0, 0)),
     ('First Street', [(WEST, (704, -785.8), (757, -796.6), (706, -776.8), (759, -789.4)),
                       (WEST, (708, -774), (756, -784.4), (713, -754.4), (760, -763.6))], (0, 8)),
     ('First Street', [(EAST, (715, -728.2), (760, -737.4), (719, -709.4), (763, -717.6))], (0, 0)),
@@ -675,22 +675,18 @@ def columns(rows, bridges):
 
 def stripes(rows, bridges, out):
     """The lane lines, without what would lie beside the new edges."""
-    zone, inner = shapely.union_all([b.zone for b in bridges]), out.buffer(-15)
-    shapely.prepare(zone)
+    # Beyond the bridges the paint is where it was, even close to an edge.
+    beside = shapely.difference(shapely.union_all([b.zone for b in bridges]), out.buffer(-15))
+    shapely.prepare(beside)
     done = []
     for style, *line in rows:
-        p = np.cumsum(np.reshape(line, (-1, 2)), 0)
-        whole = shapely.LineString(p)
-        if not zone.intersects(whole) or inner.covers(whole):
+        whole = shapely.LineString(np.cumsum(np.reshape(line, (-1, 2)), 0))
+        if not beside.intersects(whole):
             done.append([style, *line])
             continue
-        # Beyond the bridges the paint is where it was, even close to an edge.
-        kept = shapely.union_all([whole.intersection(inner), whole.difference(zone)])
-        for part in shapely.get_parts(shapely.line_merge(kept) if kept.geom_type == 'MultiLineString' else kept):
-            if part.geom_type == 'LineString' and part.length > 150:
+        for part in shapely.get_parts(whole.difference(beside)):
+            if part.length > 150:
                 q = np.round(shapely.get_coordinates(part)).astype(int)
-                if (q[-1] - q[0]) @ (p[-1] - p[0]) < 0:
-                    q = q[::-1]
                 done.append([style, *steps(q[np.r_[True, (np.diff(q, axis=0) != 0).any(1)]])])
     return done
 
