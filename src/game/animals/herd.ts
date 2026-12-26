@@ -1,0 +1,186 @@
+import { DynamicDrawUsage, InstancedBufferGeometry, InstancedInterleavedBuffer, InterleavedBufferAttribute, Matrix4, Mesh, type Color, type Vector4 } from 'three'
+import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { Fn, attribute, cos, cross, float, floor, fract, fwidth, mix, normalLocal, normalView, positionLocal, positionViewDirection, pow, select, sin, smoothstep, step, uniformArray, varying, vec2, vec3, vec4 } from 'three/tsl'
+import { fineNoise } from '../materials.ts'
+import { Coat, Turn, type Flesh } from './flesh.ts'
+
+/** Numbers that say how one animal holds itself. What each means is up to its kind. */
+export const POSE = 16
+/** Three rows of the matrix, the tint and a spare, then the pose. */
+const STRIDE = 16 + POSE
+
+type Vec3 = ReturnType<typeof vec3>
+type Vec4 = ReturnType<typeof vec4>
+const four = (name: string) => attribute(name, 'vec4') as unknown as Vec4
+const three = (name: string) => attribute(name, 'vec3') as unknown as Vec3
+
+const rows = [0, 1, 2].map((i) => four(`iRow${i}`))
+const poses = [0, 1, 2, 3].map((i) => four(`iPose${i}`))
+
+/** Bends a body at its hinges, then puts it where it stands. */
+function bend(hinges: Vector4[]) {
+  const table = uniformArray(hinges, 'vec4')
+  return Fn(() => {
+    const p = vec3(positionLocal).toVar()
+    const n = vec3(normalLocal).toVar()
+    const [joint, hold] = [three('joint'), three('hold')]
+    // The one farthest from the body turns first, so that whatever it hangs from takes it along.
+    for (const k of ['z', 'y', 'x'] as const) {
+      const hinge = (table.element(joint[k].add(0.5).toInt() as never) as unknown as Vec4).toVar()
+      const turn = floor(hinge.w.div(16)).toVar()
+      const slot = hinge.w.sub(turn.mul(16)).toVar()
+      const block = floor(slot.div(4)).toVar()
+      const lane = slot.sub(block.mul(4))
+      const part = select(block.lessThan(0.5), poses[0], select(block.lessThan(1.5), poses[1], select(block.lessThan(2.5), poses[2], poses[3])))
+      const value = part.dot(vec4(step(lane, 0.5), step(0.5, lane).mul(step(lane, 1.5)), step(1.5, lane).mul(step(lane, 2.5)), step(2.5, lane))).toVar()
+      const angle = value.mul(hold[k]).toVar()
+      const grows = turn.greaterThan(Turn.grow - 0.5)
+      const axis = vec3(step(turn, 0.5), step(0.5, turn).mul(step(turn, 1.5)), step(1.5, turn).mul(step(turn, 2.5))).toVar()
+      const [s, c] = [select(grows, float(0), sin(angle)).toVar(), select(grows, mix(float(1), value, hold[k]), cos(angle)).toVar()]
+      const from = p.sub(hinge.xyz).toVar()
+      p.assign(hinge.xyz.add(from.mul(c)).add(cross(axis, from).mul(s)).add(axis.mul(axis.dot(from).mul(float(1).sub(c)))))
+      n.assign(select(grows, n, n.mul(c).add(cross(axis, n).mul(s)).add(axis.mul(axis.dot(n).mul(float(1).sub(c))))))
+    }
+    const [a, b, c] = rows.map((row) => row.xyz)
+    normalLocal.assign(vec3(a.dot(n), b.dot(n), c.dot(n)).normalize())
+    const at = vec4(p, 1)
+    return vec3(rows[0].dot(at), rows[1].dot(at), rows[2].dot(at))
+  })()
+}
+
+const tone = four('tone')
+const tint = varying(three('iTint')) as unknown as Vec3
+const along = attribute('along', 'vec2') as unknown as ReturnType<typeof vec2>
+/** 1 on the kind of coat asked for. */
+const is = (kind: number) => step(kind - 0.01, tone.w).mul(step(tone.w, kind + 0.99))
+const much = fract(tone.w.add(0.001))
+const facing = normalView.dot(positionViewDirection).max(0)
+
+/** Feathers like shingles, each with a pale band and a dark rim. They melt together once they are smaller than a pixel. */
+function shingles(small: number) {
+  const at = along.mul(vec2(34, 22).mul(small))
+  const row = floor(at.y)
+  const cell = vec2(fract(at.x.add(row.mul(0.5))), fract(at.y))
+  const x = cell.x.sub(0.5)
+  // How far down the feather, counting its round end.
+  const down = cell.y.add(x.mul(x).mul(1.5))
+  const rim = smoothstep(float(0.84), float(1), down).mul(smoothstep(float(1.32), float(1.02), down))
+  const band = smoothstep(float(0.4), float(0.8), down).mul(smoothstep(float(0.96), float(0.84), down))
+  const fine = smoothstep(float(0.9), float(0.3), fwidth(at.y))
+  return mix(float(1), float(0.94).add(band.mul(0.5)).sub(rim.mul(0.5)), fine)
+}
+
+/** Pale bars across a dark flight feather. */
+function barring() {
+  const at = along.y.mul(52)
+  const stripe = smoothstep(float(0.3), float(0.42), fract(at)).mul(smoothstep(float(0.98), float(0.86), fract(at)))
+  return mix(float(0.5), stripe, smoothstep(float(0.8), float(0.3), fwidth(at)))
+}
+
+/** Short hair, brighter where it stands against the light. */
+function hair() {
+  const strands = fineNoise(along.mul(vec2(9, 1.3))).sub(0.5).mul(0.5).add(fineNoise(along.mul(vec2(2.1, 0.7))).sub(0.5).mul(0.35))
+  return strands.add(1).add(pow(float(1).sub(facing), float(2.5)).mul(0.4))
+}
+
+/** The gloss on a dark feather, whose color wanders to its neighbors as it turns. */
+function gloss() {
+  const turned = facing.mul(1.1).add(vec3(0.12, 0.42, 0.72)).mul(Math.PI * 2)
+  return cos(turned).mul(vec3(0.34, 0.45, 0.55)).add(1)
+}
+
+/** `small` makes the feathers finer. */
+function coatMaterial(hinges: Vector4[], small: number): MeshStandardNodeMaterial {
+  const material = new MeshStandardNodeMaterial({ metalness: 0 })
+  material.positionNode = bend(hinges) as never
+  const base = tone.rgb.mul(tint)
+  const feathered = is(Coat.feathers).add(is(Coat.sheen)).min(1)
+  const shade = mix(float(1), shingles(small), feathered.mul(0.8)).mul(mix(float(1), hair(), is(Coat.fur).mul(much).mul(1.6).min(1)))
+  const barred = mix(base, vec3(0.62, 0.55, 0.45), barring().mul(is(Coat.bars)).mul(much))
+  material.colorNode = vec4(barred.mul(shade).mul(mix(vec3(1), gloss(), is(Coat.sheen).mul(much))), 1) as never
+  material.roughnessNode = float(0.88).sub(is(Coat.shine).mul(much).mul(0.8)).sub(is(Coat.sheen).mul(much).mul(0.4)) as never
+  return material
+}
+
+/** Where one animal is and how it holds itself. */
+export interface Stance {
+  x: number
+  y: number
+  z: number
+  /** 0 is north. */
+  heading: number
+  /** Nose up, about a point this high. */
+  pitch?: number
+  pivot?: number
+  /** Right side up. */
+  roll?: number
+  size: number
+  pose: Float32Array
+}
+
+/** Animals of one kind, drawn at once. */
+export class Herd extends Mesh<InstancedBufferGeometry, MeshStandardNodeMaterial> {
+  readonly capacity: number
+  private readonly buffer: InstancedInterleavedBuffer
+  private filled = 0
+
+  constructor(name: string, flesh: Flesh, capacity: number, small = 1) {
+    const body = flesh.done()
+    const geometry = new InstancedBufferGeometry()
+    geometry.index = body.index
+    for (const [key, attr] of Object.entries(body.attributes)) geometry.setAttribute(key, attr)
+    const buffer = new InstancedInterleavedBuffer(new Float32Array(capacity * STRIDE), STRIDE, 1).setUsage(DynamicDrawUsage) as InstancedInterleavedBuffer
+    for (let i = 0; i < 3; i++) geometry.setAttribute(`iRow${i}`, new InterleavedBufferAttribute(buffer, 4, i * 4))
+    geometry.setAttribute('iTint', new InterleavedBufferAttribute(buffer, 3, 12))
+    for (let i = 0; i < POSE / 4; i++) geometry.setAttribute(`iPose${i}`, new InterleavedBufferAttribute(buffer, 4, 16 + i * 4))
+    geometry.instanceCount = 0
+    super(geometry, coatMaterial(flesh.hinges, small))
+    this.name = name
+    this.capacity = capacity
+    this.buffer = buffer
+    this.castShadow = true
+    this.receiveShadow = true
+    // They wander, and there are never many.
+    this.frustumCulled = false
+  }
+
+  /** Start a new frame with nobody in it. */
+  begin(): void {
+    this.filled = 0
+  }
+
+  put(at: Stance, tint: Color): void {
+    if (this.filled >= this.capacity) return
+    const { array } = this.buffer
+    const o = this.filled++ * STRIDE
+    const e = place(at).elements
+    for (let row = 0; row < 3; row++) for (let k = 0; k < 4; k++) array[o + row * 4 + k] = e[k * 4 + row]
+    tint.toArray(array, o + 12)
+    ;(array as Float32Array).set(at.pose, o + 16)
+  }
+
+  /** Send everybody to the graphics card. */
+  send(): void {
+    const { buffer, geometry, filled } = this
+    if (!filled && !geometry.instanceCount) return
+    geometry.instanceCount = filled
+    this.visible = filled > 0
+    buffer.clearUpdateRanges()
+    buffer.addUpdateRange(0, Math.max(1, filled) * STRIDE)
+    buffer.needsUpdate = true
+  }
+}
+
+const matrix = new Matrix4()
+function place({ x, y, z, heading, pitch = 0, pivot = 0, roll = 0, size }: Stance): Matrix4 {
+  const [sh, ch, sp, cp, sr, cr] = [Math.sin(heading), Math.cos(heading), Math.sin(pitch), Math.cos(pitch), Math.sin(roll), Math.cos(roll)]
+  // Roll about the spine, then nod, then turn: Ry(-heading) · Rx(pitch) · Rz(roll).
+  const k = size
+  const [ux, uy, uz] = [k * (-ch * sr - sh * sp * cr), k * (cp * cr), k * (-sh * sr + ch * sp * cr)]
+  return matrix.set(
+    k * (ch * cr - sh * sp * sr), ux, k * (-sh * cp), x - ux * pivot,
+    k * (cp * sr), uy, k * -sp, y + (k - uy) * pivot,
+    k * (sh * cr + ch * sp * sr), uz, k * (ch * cp), z - uz * pivot,
+    0, 0, 0, 1,
+  )
+}
