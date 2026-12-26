@@ -1,5 +1,5 @@
-import { DataTexture, MeshStandardNodeMaterial, SRGBColorSpace, type WebGPURenderer } from 'three/webgpu'
-import { float, max, min, mix, positionWorld, smoothstep, texture, vec2, vec3 } from 'three/tsl'
+import { DataTexture, MeshStandardNodeMaterial, SRGBColorSpace, Vector4, type WebGPURenderer } from 'three/webgpu'
+import { float, max, min, mix, positionWorld, smoothstep, step, texture, uniform, vec2, vec3 } from 'three/tsl'
 import { loadKtx } from './ktx.ts'
 import { broadGrain, fineNoise, grain, hillDry, macroNoise, turn, type SurfaceName } from './materials.ts'
 import { unpack } from './unpack.ts'
@@ -53,6 +53,16 @@ export function seasonal(colour: Vec3): Vec3 {
   return mix(colour, fresh, straw.mul(float(1).sub(hillDry)).mul(0.9)) as unknown as Vec3
 }
 
+/** Height of the reservoir, and west, north, east and south of the ground around it. */
+const lake = { level: uniform(-1000), box: uniform(new Vector4()) }
+
+/** Have the ground round a sheet of water darken where the water reaches it. */
+export function wetBank(level: number, rim: readonly (readonly [number, number])[]): void {
+  const [xs, zs] = [rim.map(([x]) => x), rim.map(([, z]) => z)]
+  lake.level.value = level
+  lake.box.value.set(Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs))
+}
+
 export function groundMaterial(): MeshStandardNodeMaterial {
   const mat = new MeshStandardNodeMaterial({ roughness: 0.97, metalness: 0 })
   const xz = vec2(positionWorld.x, positionWorld.z)
@@ -69,7 +79,13 @@ export function groundMaterial(): MeshStandardNodeMaterial {
   const wild = mix(layered('dryGrass'), layered('soil'), litter)
   const grown = mix(wild, layered('grass'), lawn)
   const slab = mix(grain('concrete', xz.mul(0.19)), grain('asphalt', turned.mul(0.31)), float(0.6))
-  mat.colorNode = seasonal(base).mul(mix(grown, slab, paved)).mul(macro.mul(0.34).add(0.85)) as never
+  const dry = seasonal(base).mul(mix(grown, slab, paved)).mul(macro.mul(0.34).add(0.85))
+  // Damp mud along the waterline, wider in some places than in others.
+  const above = positionWorld.y.sub(lake.level)
+  const beside = step(lake.box.x, xz.x).mul(step(lake.box.y, xz.y)).mul(step(xz.x, lake.box.z)).mul(step(xz.y, lake.box.w))
+  const damp = smoothstep(0.8, 0.1, above.add(fineNoise(xz.mul(0.31)).sub(0.5).mul(0.7))).mul(beside)
+  mat.colorNode = mix(dry, vec3(0.05, 0.04, 0.026).mul(macro.mul(0.5).add(0.75)), damp.mul(0.9)) as never
+  mat.roughnessNode = mix(float(0.97), float(0.5), damp.mul(damp)) as never
   return mat
 }
 

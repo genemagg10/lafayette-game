@@ -2,7 +2,7 @@ import { BufferAttribute, BufferGeometry, Mesh, type Group, type Material } from
 import { Floor } from './floor.ts'
 import type { Heightfield } from './height.ts'
 import type { PaintFile } from './paint.ts'
-import { area, type Ring } from './paving.ts'
+import { area, faces, type Ring } from './paving.ts'
 import type { Work } from './slices.ts'
 import { unpack } from './unpack.ts'
 
@@ -63,6 +63,8 @@ interface Tile {
   walks: Floor | null
   /** Lines, words and parked cars, as traced. */
   paint: PaintFile
+  /** Whether `mend` has been over it. */
+  mended: boolean
 }
 
 /** Rim flags in the file. */
@@ -149,6 +151,40 @@ export class Pavement {
       }
     }
     return found
+  }
+
+  /**
+   * Close the holes in the asphalt of one tile that `gap` picks out, before it is built. Trees and parked cars
+   * hid those spots from the survey. `curbed` says whether there is a curb round it.
+   */
+  mend(i: number, j: number, gap: (hole: Ring, curbed: boolean) => boolean): void {
+    const tile = this.tiles.get(j * 64 + i)
+    if (!tile || tile.mended) return
+    tile.mended = true
+    const { x, z, flags, look, rings, index } = tile
+    const more: number[] = []
+    let start = 0
+    for (const n of rings) {
+      const at = Array.from({ length: n }, (_, k) => start + k)
+      start += n
+      if (n < 3 || at.some((k) => flags[k] >> 5 || flags[k] & F_SEAM)) continue
+      const hole = at.map((k): [number, number] => [x[k], z[k]])
+      if (area(hole) >= 0 || !gap(hole, at.filter((k) => flags[k] & F_CURB).length >= n * 0.35)) continue
+      for (const [a, b, c] of faces(hole)) {
+        const [p, q, r] = [at[a], at[b], at[c]]
+        const up = (x[q] - x[p]) * (z[r] - z[p]) - (z[q] - z[p]) * (x[r] - x[p]) < 0
+        more.push(p, up ? q : r, up ? r : q)
+      }
+      for (const k of at) {
+        // Two points of a seam have no edge between them.
+        flags[k] = F_SEAM
+        look[k * 4 + 1] = 255
+        look[k * 4 + 2] = 0
+      }
+    }
+    if (!more.length) return
+    tile.index = Uint16Array.from([...index, ...more])
+    tile.asphalt = new Floor(tile.x0, tile.z0, SIDE, SIDE, x, tile.y, z, tile.index)
   }
 
   /** Lay the asphalt of one tile, then its edges. */
@@ -483,5 +519,5 @@ function read(buffer: ArrayBuffer, x0: number, z0: number, height: Heightfield):
     look[k * 4 + 2] = curb[k] * 17
     look[k * 4 + 3] = 255
   }
-  return { x0, z0, x, y, z, sunk, look, index, rings, flags, asphalt: new Floor(x0, z0, SIDE, SIDE, x, y, z, index), walks: null, paint }
+  return { x0, z0, x, y, z, sunk, look, index, rings, flags, asphalt: new Floor(x0, z0, SIDE, SIDE, x, y, z, index), walks: null, paint, mended: false }
 }
