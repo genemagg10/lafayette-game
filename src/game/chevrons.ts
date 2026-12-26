@@ -3,6 +3,7 @@ import { MeshBasicNodeMaterial } from 'three/webgpu'
 import { attribute, color, float, mix, positionView, smoothstep, uniform, vec3 } from 'three/tsl'
 import { Instances } from './instances.ts'
 import type { Progress } from './map/guide.ts'
+import { gradeNight } from './materials.ts'
 import { raised } from './sink.ts'
 import type { World } from './world.ts'
 
@@ -57,7 +58,7 @@ export class Chevrons {
     const far = positionView.z.negate()
     const wave = float(1).sub(smoothstep(0, 13, far.sub(this.light).abs()))
     const blue = mix(color(0x1f86d6), color(0x7fd0ff), wave)
-    material.colorNode = mix(blue, vec3(1, 1, 1), attribute<'float'>('rim', 'float'))
+    material.colorNode = mix(blue, vec3(1, 1, 1), attribute<'float'>('rim', 'float')).mul(mix(float(1), float(0.4), gradeNight))
     material.opacityNode = smoothstep(150, 95, far).mul(smoothstep(3, 8, far)).mul(0.94)
     material.vertexNode = raised() as never
     material.fog = true

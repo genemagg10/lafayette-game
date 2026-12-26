@@ -64,6 +64,12 @@ export function wetBank(level: number, rim: readonly (readonly [number, number])
   lake.box.value.set(Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs))
 }
 
+/** Whether ground at this height is under the reservoir, or in the mud beside it where nothing grows. */
+export function soaked(x: number, y: number, z: number): boolean {
+  const { x: west, y: north, z: east, w: south } = lake.box.value
+  return y < lake.level.value + 0.3 && x > west && x < east && z > north && z < south
+}
+
 export function groundMaterial(): MeshStandardNodeMaterial {
   const mat = new MeshStandardNodeMaterial({ roughness: 0.97, metalness: 0 })
   const xz = vec2(positionWorld.x, positionWorld.z)
