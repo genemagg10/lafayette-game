@@ -25,6 +25,7 @@ Open [http://127.0.0.1:4731/](http://127.0.0.1:4731/). The baked map is already 
 | Ctrl | Descend in the helicopter, or dive while flying |
 | G | Things to do |
 | E | Do what the prompt says: start a game, cast, throw, kick. Otherwise enter or leave a nearby bike, car, wagon, or helicopter, borrow any parked or stopped car, or get on the bus at a stop and ring to get off. At speed it pulls up first. Beside another ride, E swaps seats without a camera cut. Also steps through a memory door, or winds the town clock |
+| K | The controls, for a phone, a tablet, a computer or a gamepad. Also in the menu and on the pause sheet. The words are in `src/game/controls.ts`: change them there when a control changes |
 | H | Bike bell or car horn |
 | C | Chase, first-person, or cinematic camera |
 | V | At a viewpoint, keep the view. Press again to step back into the ramble. |
@@ -36,7 +37,7 @@ Open [http://127.0.0.1:4731/](http://127.0.0.1:4731/). The baked map is already 
 
 Play asks who is exploring today. Milo is nine, in a straw hat, a striped T-shirt and a red cape, and he bounces when he runs. Juniper is eleven, in a teal jacket and a sky-blue scarf with a school bag on her back, and she is lighter on her feet. Hover either of them and they wave, and the other one turns to look. They blink, glance at passing cars, people and keepsakes, look back at you when you face them, fidget when you leave them standing, and cheer when something goes well. The choice stays in this browser, and Esc opens it again from the boulevard.
 
-On foot, double-tap Space or press F and you lift off. You hover, then W glides and Shift boosts, with the view widening and the wind coming up as you go faster. A and D bank, and a hard turn at speed barrel-rolls. Space climbs, Ctrl dives, and a pull-up trades the dive for a swoop. Meeting the ground gently is a soft landing. Diving into it is a ground pound. The cape stays out the whole time. Buildings and the hills stay solid, and you can set down on a roof.
+On foot, hold Space or press F and you lift off. In the air, F glides you down to a soft landing. You hover, then W glides and Shift boosts, with the view widening and the wind coming up as you go faster. A and D bank, and a hard turn at speed barrel-rolls. Space climbs, Ctrl dives, and a pull-up trades the dive for a swoop. Meeting the ground gently is a soft landing. Diving into it is a ground pound. The cape stays out the whole time. Buildings and the hills stay solid, and you can set down on a roof.
 
 Everything you ride has weight. Bodies lean on their springs, curbs knock the wheels up, and a crest taken fast enough is a jump. Turbo builds for about three seconds while you hold it: some 45 km/h on foot, 65 on the bike, 150 in a car, and 270 in the air.
 
@@ -63,11 +64,11 @@ Esc opens the town clock. Today is the town as it stands. 1955 is Mt. Diablo Bou
 
 ### Gamepad
 
-Left stick moves or steers. Right stick looks. A jumps, drifts, or climbs. Double-tap A to take off on foot. B is the bell or horn. X enters or exits. Y opens the map. RB changes the camera. RT is throttle, sprint, or a flight boost. LT brakes, descends, or dives. LB, or pressing the left stick, is turbo.
+Left stick moves or steers. Right stick looks. A jumps, drifts, or climbs. Hold A to take off on foot. B is the bell or horn. X enters or exits. Y opens the map. RB changes the camera. RT is throttle, sprint, or a flight boost. LT brakes, descends, or dives. LB, or pressing the left stick, is turbo.
 
 ### Touch
 
-On a phone or iPad the stick appears wherever your left thumb lands, the right side of the screen looks, and two fingers zoom. The buttons change with what you are doing: jump and fly on foot, gas and brake pedals in a car. Turbo stays on after one tap, until you brake or tap it again. The game can be added to the home screen and then runs without browser bars. Double-tap Jump or tap Fly to take off. At a viewpoint, Photo keeps the view. At a memory door the Ride button reads Enter, and inside the memory it reads Back.
+On a phone or iPad the stick appears wherever your left thumb lands, the right side of the screen looks, and two fingers zoom. The buttons change with what you are doing: jump and fly on foot, gas and brake pedals in a car. Turbo stays on after one tap, until you brake or tap it again. The game can be added to the home screen and then runs without browser bars. Hold Jump to take off, and hold Down to land. The bike button's Walk lands softly. At a viewpoint, Photo keeps the view. At a memory door the Ride button reads Enter, and inside the memory it reads Back.
 
 ## What’s on the map
 

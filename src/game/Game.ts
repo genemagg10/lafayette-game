@@ -17,6 +17,7 @@ import { Walker, type FlightInput } from './actor.ts'
 import { Bike, Car, Helicopter, NO_HANDS, Wagon, type VehicleInput } from './vehicles.ts'
 import { ChaseCamera, type Motion } from './camera.ts'
 import { Input } from './input.ts'
+import type { Doing } from './controls.ts'
 import { AudioBus } from './audio.ts'
 import { Atmosphere } from './atmosphere.ts'
 import type { Bus, Buses, Call } from './buses.ts'
@@ -277,6 +278,12 @@ export class Game {
     this.hud.onEra = (id) => this.beginEra(id)
     this.hud.onTrain = () => this.toyTrain()
     this.hud.onTour = () => this.takeTour(!this.tour.on)
+    const { controls } = this.hud
+    controls.touch = () => this.input.usingTouch
+    controls.doing = () => this.doing()
+    controls.onOpen = () => {
+      if (document.pointerLockElement) document.exitPointerLock()
+    }
     this.hud.setKid(this.kidId)
     // The title is up before this code arrives. See the script in index.html.
     if (document.body.dataset.early) this.openPicker()
@@ -645,7 +652,7 @@ export class Game {
       ],
       this.colors,
     )
-    fun.ready = () => this.mode === 'play' && !this.mapped && !this.photo && !this.eraAnim && !this.portals?.inside
+    fun.ready = () => this.mode === 'play' && !this.mapped && !this.photo && !this.eraAnim && !this.portals?.inside && !this.hud.controls.open
     fun.setLive(this.eraId === 'today')
     this.fun = fun
     this.chevrons = new Chevrons(stage, world)
@@ -996,21 +1003,8 @@ export class Game {
     this.fps = this.fps * 0.92 + (1 / Math.max(dt, 0.001)) * 0.08
     this.easeFilm(dt)
     this.input.update()
-    if (this.input.pauseEdge) {
-      if (this.photo) this.exitPhoto()
-      else this.togglePause()
-    }
-    if (this.input.confirmEdge) {
-      if (this.mode === 'title' && !this.picking) this.openPicker()
-      else if (this.mode === 'title') this.play()
-      else if (this.mode === 'pause') this.resume()
-    }
-    if (this.input.photoEdge) this.togglePhoto()
-    if (this.input.wheelEdge && this.mode === 'play' && !this.photo) this.hud.toggleWheel()
-    if (this.input.mapEdge && this.mode === 'play' && !this.photo) this.toggleMap()
-    if (this.input.debugEdge && this.mode !== 'pause' && !this.photo) this.hud.toggleDebug()
-    if (this.input.hudEdge && !this.photo) this.hud.setHudHidden(this.hudHidden())
-    const playing = this.mode === 'play' && !this.mapped && !this.photo && !this.fun?.panel.open
+    this.press()
+    const playing = this.mode === 'play' && !this.mapped && !this.photo && !this.fun?.panel.open && !this.hud.controls.open
     this.audio.dim(!playing && !this.photo)
     if (this.mode === 'play' || this.mode === 'pause') this.tickEra(Math.min(0.35, raw))
     if (playing && this.input.travel) this.chooseTravel(this.input.travel)
@@ -1141,6 +1135,38 @@ export class Game {
     document.body.dataset.presented = String(this.picture.presented)
     document.body.dataset.px = pos.x.toFixed(1)
     document.body.dataset.pz = pos.z.toFixed(1)
+  }
+
+  /** The part of the controls that matters this minute. The wagon drives like a car. */
+  private doing(): Doing {
+    if (!this.active) return this.walker.flying ? 'fly' : 'foot'
+    if (this.active instanceof BusSeat) return 'bus'
+    if (this.active === this.bike) return 'bike'
+    return this.active === this.heli ? 'heli' : 'car'
+  }
+
+  /** The keys that open and close things. */
+  private press(): void {
+    const { controls } = this.hud
+    if (controls.open) {
+      if (this.input.pauseEdge || this.input.controlsEdge) controls.toggle(false)
+      return
+    }
+    if (this.input.pauseEdge) {
+      if (this.photo) this.exitPhoto()
+      else this.togglePause()
+    }
+    if (this.input.confirmEdge) {
+      if (this.mode === 'title' && !this.picking) this.openPicker()
+      else if (this.mode === 'title') this.play()
+      else if (this.mode === 'pause') this.resume()
+    }
+    if (this.input.photoEdge) this.togglePhoto()
+    if (this.input.wheelEdge && this.mode === 'play' && !this.photo) this.hud.toggleWheel()
+    if (this.input.mapEdge && this.mode === 'play' && !this.photo) this.toggleMap()
+    if (this.input.debugEdge && this.mode !== 'pause' && !this.photo) this.hud.toggleDebug()
+    if (this.input.hudEdge && !this.photo) this.hud.setHudHidden(this.hudHidden())
+    if (this.input.controlsEdge && (this.mode === 'play' || this.mode === 'pause') && !this.photo && !this.mapped && !this.fun?.panel.open) controls.toggle(true)
   }
 
   private hudHidden(): boolean {
