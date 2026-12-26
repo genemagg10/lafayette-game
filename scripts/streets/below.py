@@ -47,7 +47,7 @@ GROUND = 2
 # Each street has a line down its middle, from north to south, on the map. Everything else is measured along it: how
 # many metres down that line, and how many to its right, which is west. `lanes` are the rows of roads.json, with the
 # left and the right lane of traffic that goes the way of the row, and then of traffic that goes the other way. Old
-# lines and arrows go from the strip called `wipe`, and stop bars where nobody has to stop from those called `bars`.
+# lines and arrows go from the strip called `wipe`, and other mistakes from those called `gone`: which lines, which marks.
 STREETS = [
     dict(
         name='First Street',
@@ -67,7 +67,7 @@ STREETS = [
                (DASHES, (56, -7.9), (100, -7.8))],
         wipe=(4, 170, -13, 12),
         marks=[(LEFT, 25, -2.7, 1), (LEFT, 25, -6.3, 1), (AHEAD, 25, -6.3, 1), (RIGHT, 25, -9.5, 1),
-               (LEFT, 46, -2.7, 1), (LEFT, 46, -6.3, 1), (AHEAD, 46, -6.3, 1), (RIGHT, 46, -9.6, 1), (AHEAD, 183, -3.1, 1), (RIGHT, 183, -7.4, 1)],
+               (LEFT, 46, -2.7, 1), (LEFT, 46, -6.3, 1), (AHEAD, 46, -6.3, 1), (RIGHT, 46, -9.6, 1), (AHEAD, 198.5, -2.4, 1), (RIGHT, 198, -7, 1)],
         lanes={1549: ([(14, 1.2), (56, 1.2), (122, 1.4), (138, 2.1), (150, 2.7)], [(40, 1.2), (62, 4.9), (122, 4.9), (138, 5.6), (150, 6.2)],
                       [(14, -2.5), (56, -2.4), (122, -2.2), (150, -1.4)], [(14, -6.2), (56, -6.1), (100, -5.9), (138, -2.2), (150, -1.4)]),
                1547: ([(146, 2.6), (175, 3.4), (262, 3.5)], [(146, 6.2), (175, 7.1), (262, 7.3)])},
@@ -142,7 +142,7 @@ STREETS = [
                (YELLOW, (352, -5.6), (365, -6.8), (384, -6.9), (400, -5.8), (412, -3.2)),
                (YELLOW, (352, 1), (365, 1), (384, 1.9), (400, 3.2), (412, 4.3))],
         wipe=(0, 362, -13, 6),
-        bars=[(380, 392, -6, 14)],
+        gone=[((380, 392, -6, 14), (STOP,), ())],
         lanes={1690: ([(30, -5.1), (200, -5), (228, -4.3), (256, -3.7), (290, -3.5), (318, -3.8), (336, -5.8), (352, -8), (366, -9.4), (400, -8.2)],
                       [(30, -8.7), (200, -8.6), (228, -8), (256, -7.3), (290, -7.1), (318, -7.5), (336, -9.4), (352, -12), (366, -13.9), (400, -12.2)]),
                1696: ([(30, 0.6), (200, 0.8), (228, 1.6), (256, 3.1), (290, 3.4), (318, 3.4), (336, 3.2), (366, 3), (384, 3.8), (400, 5.4)],
@@ -261,11 +261,11 @@ def paint(street, middle, tiles):
     if 'wipe' not in street:
         return []
     zone = middle.strip(*street['wipe'])
-    bars = [middle.strip(*spot) for spot in street.get('bars', ())]
+    gone = [(middle.strip(*spot), *what) for spot, *what in street.get('gone', ())]
     lines = [(style, simplify(LineString(middle.draw(q, 1.5)), 0.01)) for style, *q in street['lines']]
     done = []
     for tile in tiles:
-        if not any(tile.frame.intersects(shape) for shape in (zone, *bars)):
+        if not any(tile.frame.intersects(shape) for shape in (zone, *(q[0] for q in gone))):
             continue
         new = dict(lines=[], marks=[])
         for style, whole in lines:
@@ -282,8 +282,8 @@ def paint(street, middle, tiles):
             # What it drew the last time goes first, because some of it reaches out of that shape.
             held[kind] = [r for r in held[kind] if r not in new[kind]]
         wipe(tile, zone, (YELLOW, THIN, WHITE, DASHES), (LEFT, RIGHT, AHEAD))
-        for shape in bars:
-            wipe(tile, shape, (STOP,), ())
+        for shape, styles, symbols in gone:
+            wipe(tile, shape, styles, symbols)
         for kind in new:
             held[kind] += new[kind]
         if json.dumps(held) != before:
