@@ -3,7 +3,7 @@ Trees used in Lafayette Days, made by scripts/forest
 Where each tree stands, its height and its spread: USGS 3DEP lidar point cloud CA_NoCAL_Wildfires_B5b_2018, public domain.
 Color of each crown: USDA NAIP aerial photography printed on the 2021 USGS US Topo maps, public domain.
 
-leaf.webp, leafa.webp, bark.webp, far.webp and farn.webp are built from the leaf and bark pictures in
+leaf.ktx2, leafa.webp, bark.webp, far.ktx2 and farn.webp are built from the leaf and bark pictures in
 ez-tree by Daniel Greenheck (https://github.com/dgreenheck/ez-tree), used under this licence:
 
 MIT License

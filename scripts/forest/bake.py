@@ -2,7 +2,9 @@
 
     python3 bake.py <ez-tree textures> <work folder>
 
-Needs leaves.png from leaves.py. Writes models.lft, leaf.webp, leafa.webp, bark.webp, far.webp and farn.webp.
+Needs leaves.png from leaves.py. Writes models.lft, leafa.webp, bark.webp and farn.webp, and the
+pictures leaf.png and far.png. Those two stay packed on the graphics card. Turn each into .ktx2 in public/assets/forest with
+`toktx --t2 --encode etc1s --clevel 3 --qlevel 180 --genmipmap --assign_oetf srgb far.ktx2 far.png` (255 for leaf).
 """
 
 import gzip
@@ -43,7 +45,7 @@ def bleed(rgb, cover):
 
 
 def save(name, a, quality):
-    Image.fromarray((np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8)).save(OUT / name, quality=quality, method=6)
+    Image.fromarray((np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8)).save((OUT if quality else WORK) / name, **({"quality": quality, "method": 6} if quality else {}))
 
 
 sheet = np.asarray(Image.open(WORK / "leaves.png")).astype(np.float32) / 255
@@ -87,7 +89,7 @@ with ThreadPoolExecutor(4) as pool:
         colour[part] = bleed(c.astype(np.float32), a)
         facing[part] = bleed(unit(n).astype(np.float32), a)
         cover[part] = a
-save("far.webp", srgb(colour * GAIN), 72)
+save("far.png", srgb(colour * GAIN), None)
 save("farn.webp", np.stack([facing[..., 0] * 0.5 + 0.5, facing[..., 2] * 0.5 + 0.5, cover], -1), 72)
 
 # The cut-out goes in a picture of its own, so neither spoils the other.
@@ -97,7 +99,7 @@ for y in range(0, sheet.shape[0], cell):
     for x in range(0, sheet.shape[1], cell):
         part = slice(y, y + cell), slice(x, x + cell)
         leaf[part] = bleed(sheet[part][..., :3], sheet[part][..., 3])
-save("leaf.webp", srgb(cv2.resize(leaf, (1536, 768), interpolation=cv2.INTER_AREA) * GAIN), 74)
+save("leaf.png", srgb(cv2.resize(leaf, (1536, 768), interpolation=cv2.INTER_AREA) * GAIN), None)
 save("leafa.webp", cv2.resize(sheet[..., 3], (1536, 768), interpolation=cv2.INTER_AREA), 60)
 save("bark.webp", srgb(bark * GAIN), 72)
 

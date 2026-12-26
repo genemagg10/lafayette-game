@@ -1,5 +1,3 @@
-import { UI_FONT } from './pieces.ts'
-import { shorten } from './streetname.ts'
 import {
   BackSide,
   CanvasTexture,
@@ -792,33 +790,4 @@ export function pavingMaterial(map: SurfaceName, roughness: number, scale: numbe
   if (map === 'grass') material.colorNode = dampened(color, 0.2) as never
   else soak(material, { color, roughness: materialRoughness, drink: 0.52, film: 0.16, pools: 0.8 })
   return material
-}
-
-const streetCache = new Map<string, CanvasTexture>()
-
-/** White street name, meant to lie flat on the asphalt. */
-export function streetNameTexture(title: string): CanvasTexture {
-  const text = shorten(title).toUpperCase()
-  const cached = streetCache.get(text)
-  if (cached) return cached
-  const canvas = document.createElement('canvas')
-  canvas.width = 1024
-  canvas.height = 160
-  const g = canvas.getContext('2d')
-  if (!g) throw new Error('Canvas unavailable')
-  g.clearRect(0, 0, 1024, 160)
-  g.font = `800 104px ${UI_FONT}`
-  g.textAlign = 'center'
-  g.textBaseline = 'middle'
-  g.lineWidth = 22
-  g.strokeStyle = 'rgba(10, 14, 18, 0.92)'
-  g.lineJoin = 'round'
-  g.strokeText(text, 512, 84)
-  g.fillStyle = '#fffdf6'
-  g.fillText(text, 512, 84)
-  const tex = new CanvasTexture(canvas)
-  tex.colorSpace = SRGBColorSpace
-  tex.anisotropy = 4
-  streetCache.set(text, tex)
-  return tex
 }

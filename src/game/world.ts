@@ -1,10 +1,9 @@
 import * as THREE from 'three'
-import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
-import { uniform } from 'three/tsl'
+import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Blockers, MeshBuilder, Outlines, drapePath, tint } from './geom.ts'
 import { Heightfield, F_BUILDING, F_WATER } from './height.ts'
-import { facadeMaterial, foliageMaterial, glassMaterial, pavingMaterial, hillDry, roadMaterial, roadPaintMaterial, flatworkMaterial, streetMaterial, streetNameTexture, structureMaterial, townLeafMaterial, type Textures } from './materials.ts'
+import { facadeMaterial, foliageMaterial, glassMaterial, pavingMaterial, hillDry, roadMaterial, roadPaintMaterial, flatworkMaterial, streetMaterial, structureMaterial, townLeafMaterial, type Textures } from './materials.ts'
 import { dressTown } from './dress.ts'
 import { dressFacade, runsOf, type Front } from './facades.ts'
 import { SignBoard } from './signs.ts'
@@ -41,6 +40,7 @@ import { area, drape, faces, heart, share, toEdge, within, type Ring } from './p
 import { plantIsland } from './planting.ts'
 import { layPaint, symbolSheet } from './paint.ts'
 import { layTrails, trailMaterial } from './trails.ts'
+import { StreetNames, turnStreetNames } from './streetnames.ts'
 import { Lettering, neonMaterial, paverMaterial, seamMaterial, shingleMaterial, sidingMaterial, stoneMaterial, tileMaterial } from './skins.ts'
 import type { Site } from './site.ts'
 import { tileKey, tileOf, type TileSet, type VectorTile } from './tiles.ts'
@@ -168,10 +168,6 @@ export class World {
   private readonly fails = new Map<string, number>()
   private readonly retryAt = new Map<string, number>()
   private readonly ready: { key: string; tile: VectorTile }[] = []
-  private readonly streetNames: THREE.Mesh[] = []
-  private namesHidden = false
-  /** Shared by every painted name, including the dark stroke baked into the texture. */
-  private readonly streetFade = uniform(0)
   private baseUrl = ''
   private readonly segGrid = new Map<string, Seg[]>()
   /** Answers of `segsAround`. Streets never move. */
@@ -1210,7 +1206,13 @@ export class World {
 
   /** Put a finished piece on show. */
   show(piece: THREE.Object3D): void {
-    if (!this.dropped(piece)) this.root.add(piece)
+    if (this.dropped(piece)) return
+    this.root.add(piece)
+    piece.updateMatrixWorld(true)
+    // What was built where it stands never moves, so its place need not be worked out for every frame.
+    piece.traverse((obj) => {
+      if (obj.userData.unique) obj.matrixAutoUpdate = false
+    })
   }
 
   /** Pull the chase rig in before a lamp or signal fills the lens. */
@@ -1345,18 +1347,6 @@ export class World {
     this.blockers.clear(key)
     this.parkedCars.delete(key)
     this.laid.delete(key)
-    this.streetNames.splice(
-      0,
-      this.streetNames.length,
-      ...this.streetNames.filter((mesh) => {
-        let parent: THREE.Object3D | null = mesh
-        while (parent) {
-          if (parent === group) return false
-          parent = parent.parent
-        }
-        return true
-      }),
-    )
     group.removeFromParent()
     group.traverse((obj) => {
       const mesh = obj as THREE.Mesh
@@ -1760,19 +1750,28 @@ export class World {
     }
     named.sort((a, b) => b.len - a.len)
     const painted: { name: string; x: number; z: number }[] = []
+    const [names, freeway] = [new StreetNames(), new StreetNames()]
     for (const road of named) {
       if (!rich && !/^(motorway|trunk|primary|secondary|tertiary|residential|unclassified)/.test(road.cls)) continue
-      this.paintStreetNames(group, road.name, road.pts, road.cls, painted)
+      this.paintStreetNames(/^(motorway|trunk)/.test(road.cls) ? freeway : names, road.name, road.pts, painted)
       yield
+    }
+    const town = names.mesh()
+    if (town) group.add(town)
+    const high = freeway.mesh()
+    if (high) {
+      const since = new THREE.Group()
+      since.add(high)
+      group.add(since)
+      this.tagSpan(since, FREEWAY_YEAR, null)
     }
   }
 
   /** Repeat the painted name along the roadway so a high camera still has one in frame. */
   private paintStreetNames(
-    group: THREE.Group,
+    names: StreetNames,
     name: string,
     pts: { x: number; y: number; z: number }[],
-    cls: string,
     painted: { name: string; x: number; z: number }[],
   ): void {
     const step = 56
@@ -1788,8 +1787,7 @@ export class World {
         px += (-dz / span) * 3.6
         pz += (dx / span) * 3.6
       }
-      const decal = this.addStreetName(group, name, px, pz, px + dx, pz + dz, y)
-      if (/^(motorway|trunk)/.test(cls)) this.tagSpan(decal, FREEWAY_YEAR, null)
+      names.add(name, px, y + 0.58, pz, dx, dz)
       painted.push({ name, x: px, z: pz })
       dropped += 1
     }
@@ -1815,83 +1813,8 @@ export class World {
     }
   }
 
-  private addStreetName(group: THREE.Group, name: string, x: number, z: number, bx: number, bz: number, y: number): THREE.Mesh {
-    const dx = bx - x
-    const dz = bz - z
-    const h = 4.3
-    const geo = new THREE.PlaneGeometry(h * (1024 / 160), h)
-    const mat = new MeshBasicNodeMaterial({
-      map: streetNameTexture(name),
-      transparent: true,
-      depthWrite: false,
-      toneMapped: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -12,
-      polygonOffsetUnits: -12,
-      opacity: 0,
-    })
-    mat.opacityNode = this.streetFade
-    mat.transparent = true
-    mat.depthWrite = false
-    const span = Math.hypot(dx, dz) || 1
-    const mesh = new THREE.Mesh(geo, mat)
-    mesh.position.set(x, y + 0.58, z)
-    mesh.matrixAutoUpdate = false
-    mesh.visible = false
-    mesh.userData.unique = true
-    mesh.userData.along = { x: dx / span, z: dz / span }
-    mesh.renderOrder = 6
-    group.add(mesh)
-    this.streetNames.push(mesh)
-    this.namesHidden = false
-    return mesh
-  }
-
-  /** Tops of the letters point up the screen, on the camera-facing side of the road. */
   orientStreetNames(camera: THREE.Camera): void {
-    const ground = this.height.sample(camera.position.x, camera.position.z)
-    const agl = camera.position.y - ground
-    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion)
-    const down = Math.max(0, -forward.y)
-    // Half-size names stay for the overhead view and drop out once the camera is down at the street.
-    const aloft = THREE.MathUtils.smoothstep(agl, 34, 72)
-    const overview = THREE.MathUtils.smoothstep(down, 0.4, 0.66)
-    const fade = aloft * overview
-    this.streetFade.value = fade
-    const hidden = fade <= 0.001
-    if (hidden && this.namesHidden) return
-    this.namesHidden = hidden
-    const screenRight = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion)
-    const screenUp = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion)
-    const right = new THREE.Vector3()
-    const up = new THREE.Vector3()
-    const normal = new THREE.Vector3(0, 1, 0)
-    const score = (tx: number, tz: number, ux: number, uz: number) =>
-      ux * screenUp.x + uz * screenUp.z + 0.45 * (tx * screenRight.x + tz * screenRight.z)
-    for (const mesh of this.streetNames) {
-      const mat = mesh.material as THREE.Material
-      mat.opacity = fade
-      mesh.visible = !hidden
-      if (hidden) {
-        mesh.matrix.makeScale(0, 0, 0)
-        continue
-      }
-      const along = mesh.userData.along as { x: number; z: number }
-      let tx = along.x
-      let tz = along.z
-      let ux = tz
-      let uz = -tx
-      if (score(-tx, -tz, -ux, -uz) > score(tx, tz, ux, uz)) {
-        tx = -tx
-        tz = -tz
-        ux = -ux
-        uz = -uz
-      }
-      right.set(tx, 0, tz)
-      up.set(ux, 0, uz)
-      mesh.matrix.makeBasis(right, up, normal)
-      mesh.matrix.setPosition(mesh.position.x, mesh.position.y, mesh.position.z)
-    }
+    turnStreetNames(camera, camera.position.y - this.height.sample(camera.position.x, camera.position.z))
   }
 
   /** What the shops downtown are called, on their fronts. Elsewhere halls.json has the lettering. */

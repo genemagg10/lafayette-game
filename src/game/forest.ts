@@ -16,6 +16,7 @@ import {
   MeshStandardNodeMaterial,
   NoColorSpace,
   PhysicalLightingModel,
+  RedFormat,
   RepeatWrapping,
   Sphere,
   SRGBColorSpace,
@@ -25,6 +26,7 @@ import {
   type NodeBuilder,
   type NodeMaterial,
   type PerspectiveCamera,
+  type WebGPURenderer,
 } from 'three/webgpu'
 import {
   Fn,
@@ -57,6 +59,8 @@ import {
   vec3,
   vec4,
 } from 'three/tsl'
+import { makeAgain } from './again.ts'
+import { loadKtx } from './ktx.ts'
 import type { Heightfield } from './height.ts'
 import { unpack } from './unpack.ts'
 import { hash01 } from './math.ts'
@@ -104,11 +108,14 @@ export type ForestFiles = {
   farShape: Texture
 }
 
-async function picture(url: string, colour: boolean, half: boolean): Promise<Texture> {
+async function picture(url: string, kind: 'colour' | 'shape' | 'cut', half: boolean): Promise<Texture> {
   const res = await fetch(url)
   if (!res.ok) throw new Error(`${url} ${res.status}`)
-  let image: ImageBitmap | HTMLCanvasElement = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none' })
-  if (half) {
+  // The file is a hundredth of the size of the picture in it, so that is what stays.
+  const file = await res.blob()
+  const unfold = async () => {
+    const image = await createImageBitmap(file, { colorSpaceConversion: 'none' })
+    if (!half) return image
     const small = document.createElement('canvas')
     small.width = image.width / 2
     small.height = image.height / 2
@@ -116,27 +123,42 @@ async function picture(url: string, colour: boolean, half: boolean): Promise<Tex
     g.imageSmoothingQuality = 'high'
     g.drawImage(image, 0, 0, small.width, small.height)
     image.close()
-    image = small
+    return small
   }
-  const tex = new Texture(image as unknown as HTMLCanvasElement)
+  const tex = new Texture((await unfold()) as unknown as HTMLCanvasElement)
+  if (kind === 'cut') tex.format = RedFormat
   tex.flipY = false
-  tex.colorSpace = colour ? SRGBColorSpace : NoColorSpace
+  tex.colorSpace = kind === 'colour' ? SRGBColorSpace : NoColorSpace
   tex.minFilter = LinearMipmapLinearFilter
   tex.needsUpdate = true
+  tex.onUpdate = () => {
+    const image = tex.image as unknown as ImageBitmap | HTMLCanvasElement
+    if ('close' in image) image.close()
+    else image.width = image.height = 1
+  }
+  makeAgain(async () => {
+    tex.image = (await unfold()) as unknown as HTMLCanvasElement
+    tex.needsUpdate = true
+  })
   return tex
 }
 
-/** `small` halves the pictures, for devices with little graphics memory. */
-export async function loadForest(base: string, small: boolean): Promise<ForestFiles> {
+/** `small` halves the pictures of shapes, for devices with little graphics memory. The renderer has to be ready before it can say how it wants the rest packed. */
+export async function loadForest(base: string, small: boolean, ready: Promise<WebGPURenderer>): Promise<ForestFiles> {
   const at = `${base}assets/forest/`
+  const packed = async (file: string) => {
+    const tex = await loadKtx(await ready, base, `assets/forest/${file}.ktx2`)
+    if (!tex) throw new Error(`${file} unavailable`)
+    return tex
+  }
   const [models, trees, leaf, leafCut, bark, far, farShape] = await Promise.all([
     fetch(`${at}models.lft`).then(unpack),
     fetch(`${at}trees.lft`).then(unpack),
-    picture(`${at}leaf.webp`, true, small),
-    picture(`${at}leafa.webp`, false, small),
-    picture(`${at}bark.webp`, true, false),
-    picture(`${at}far.webp`, true, small),
-    picture(`${at}farn.webp`, false, small),
+    packed('leaf'),
+    picture(`${at}leafa.webp`, 'cut', small),
+    picture(`${at}bark.webp`, 'colour', false),
+    packed('far'),
+    picture(`${at}farn.webp`, 'shape', small),
   ])
   leaf.anisotropy = 4
   leafCut.anisotropy = 4
