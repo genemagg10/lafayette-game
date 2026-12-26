@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { MeshBasicNodeMaterial, type Node } from 'three/webgpu'
 import { attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, exp, float, mix, positionGeometry, screenSize, smoothstep, uniform, varying, vec3, vec4 } from 'three/tsl'
 import { hash01 } from './math.ts'
-import { farHaze } from './wind.ts'
+import { murk } from './wind.ts'
 
 type Float = Node<'float'>
 
@@ -90,14 +90,17 @@ export function glareMaterial(on: (sight: Sight) => Float, hold = 0.45): MeshBas
   const away = view.length().max(0.1)
   const lens = (cameraProjectionMatrix as unknown as { element: (i: number) => { y: Float } }).element(1).y
   const pixel = away.mul(2).div(lens.mul(screenSize.y))
-  const size = spot.w.mul(farHaze.mul(1.6).add(1)).max(pixel.mul(LEAST))
+  // Fog spreads it: wider, with more of it away from the lamp, the more of it there is on the way.
+  const spread = murk.mul(smoothstep(4, 50, away))
+  const reach = spot.w.mul(spread.mul(3).add(1))
+  const size = reach.max(pixel.mul(LEAST))
   const near = view.mul(float(hold).div(away).min(0.2).oneMinus())
   mat.vertexNode = cameraProjectionMatrix.mul(vec4(near.add(vec3(positionGeometry.xy.mul(size), 0)), 1)) as never
   const from = varying(positionGeometry.xy).length()
-  const glow = from.oneMinus().max(0).pow(2.7).mul(0.3).add(smoothstep(0.26, 0, from).mul(0.9))
-  const air = exp(away.mul(farHaze.mul(0.0024).add(0.00022)).negate())
+  const glow = from.oneMinus().max(0).pow(2.7).mul(varying(spread).mul(0.5).add(0.3)).add(smoothstep(varying(spread).mul(-0.2).add(0.26), 0, from).mul(0.9))
+  const air = exp(away.mul(murk.mul(0.0024).add(0.00022)).negate())
   const lit = on({ eye: cameraPosition.sub(spot.xyz).div(away), lot: tint.w })
-  const strength = varying(lit.mul(air).mul(spot.w.div(size).min(1).pow(0.7)))
+  const strength = varying(lit.mul(air).mul(reach.div(size).min(1).pow(0.7)))
   mat.colorNode = varying(tint.xyz).mul(strength).mul(glow) as never
   return mat
 }

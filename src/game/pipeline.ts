@@ -18,6 +18,7 @@ import {
 } from 'three/webgpu'
 import {
   Fn,
+  If,
   Loop,
   add,
   dot,
@@ -27,10 +28,9 @@ import {
   max,
   mix,
   mul,
-  normalize,
   convertToTexture,
-  pow,
   renderOutput,
+  screenSize,
   screenUV,
   smoothstep,
   vec2,
@@ -41,9 +41,8 @@ import { pass } from 'three/tsl'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js'
 import { SHADOW_LAYER } from './forest.ts'
-import { fogHeight } from './grade.ts'
 import { teachLamplight } from './lamplight.ts'
-import { camPos, camWorld, invProj, overcastShade, shaftColor, shaftGain, sunClip, sunDirShade, sunOn, valleyFog } from './wind.ts'
+import { invProj, shaftColor, shaftGain, sunClip, sunOn } from './wind.ts'
 import GTAONode from 'three/addons/tsl/display/GTAONode.js'
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
 import { blurAmount, eraFilm, gradeGolden, gradeNight } from './materials.ts'
@@ -135,7 +134,6 @@ export class Picture {
   private disposing = false
   private sawDevice = false
   private watchGen = 0
-  private marchOn = false
   private sky: Sky | null = null
   private gpuQuery: string | null
   private loseLeft: number
@@ -521,14 +519,6 @@ export class Picture {
     this.compose()
   }
 
-  /** Recompose only when fog or night shafts actually have a term. */
-  syncShafts(fog: number, gain: number): void {
-    const on = fog > 0.005 || gain > 0.005
-    if (on === this.marchOn || this.busy) return
-    this.marchOn = on
-    if (this.readsDepth) this.compose()
-  }
-
   syncBloom(golden: number): void {
     if (!this.bloomNode) return
     this.bloomNode.strength.value = 0.16 + golden * 0.1 + gradeNight.value * 0.22
@@ -577,38 +567,31 @@ export class Picture {
       aoNode.samples.value = this.quality === 'high' ? 16 : 8
       aoNode.radius.value = 0.9
       this.chain.push(aoNode)
-      const occlusion = aoNode.getTextureNode() as unknown as { r: { mul: (v: unknown) => { add: (v: unknown) => unknown } } }
-      picture = mul(asNode(picture), asNode(occlusion.r.mul(0.7).add(0.3)))
+      const occlusion = float(asNode((aoNode.getTextureNode() as unknown as { r: unknown }).r))
+      // Far off, what it darkens is smaller than a pixel and only specks the haze.
+      const near = smoothstep(float(280), float(100), getViewPosition(screenUV, asNode(depth), invProj).z.negate())
+      picture = mul(asNode(picture), occlusion.oneMinus().mul(0.7).mul(near).oneMinus())
     }
 
-    if (depth && this.marchOn) {
-      const depthTex = depth as { sample: (uv: unknown) => unknown }
-      const light = Fn(() => {
-        const view = getViewPosition(screenUV, asNode(depth), invProj)
-        const world = camWorld.mul(vec4(view, 1)).xyz
-        const ray = world.sub(camPos)
-        const reach = length(ray).min(260)
-        const dir = normalize(ray)
-        const acc = vec3(0, 0, 0).toVar()
-        Loop(8, ({ i }) => {
-          const t = float(i).add(0.5).div(8)
-          const p = camPos.add(dir.mul(reach.mul(t)))
-          const drop = fogHeight.sub(p.y).max(0)
-          const dens = drop.mul(0.018).add(0.012).mul(valleyFog)
-          const phase = pow(max(dir.dot(sunDirShade), float(0)), float(7)).mul(shaftGain)
-          acc.addAssign(shaftColor.mul(dens).mul(phase).mul(0.11))
+    if (depth) {
+      const far = depth as { sample: (uv: unknown) => unknown }
+      // Lines of light between the trees, when the sun stands in the fog.
+      const lines = Fn(() => {
+        const sum = vec3(0, 0, 0).toVar()
+        const strength = shaftGain.mul(sunOn)
+        If(strength.greaterThan(0.002), () => {
+          const toSun = sunClip.sub(screenUV)
+          const open = float(0).toVar()
+          Loop(12, ({ i }) => {
+            const uv = screenUV.add(toSun.mul(float(i).add(0.5).div(12).mul(0.9)))
+            open.addAssign(smoothstep(float(80), float(340), length(getViewPosition(asNode(uv), asNode(far.sample(uv)), invProj))))
+          })
+          const near = smoothstep(float(0.85), float(0), length(toSun.mul(vec2(screenSize.x.div(screenSize.y), 1))))
+          sum.assign(shaftColor.mul(open.div(12)).mul(near.mul(near)).mul(strength))
         })
-        const beam = float(0).toVar()
-        const toSun = sunClip.sub(screenUV)
-        Loop(8, ({ i }) => {
-          const uv = screenUV.add(toSun.mul(float(i).div(8).mul(0.7)))
-          const sample = getViewPosition(asNode(uv), asNode(depthTex.sample(uv)), invProj)
-          beam.addAssign(smoothstep(float(80), float(340), length(sample)))
-        })
-        const shafts = shaftColor.mul(beam.div(8)).mul(sunOn).mul(shaftGain).mul(float(1).sub(overcastShade.mul(0.65)))
-        return acc.add(shafts)
+        return sum
       })()
-      picture = add(asNode(picture), asNode(light))
+      picture = add(asNode(picture), asNode(lines))
     }
 
     this.bloomNode = null

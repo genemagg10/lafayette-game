@@ -1,80 +1,10 @@
-import {
-  BackSide,
-  DataTexture,
-  LinearFilter,
-  LinearMipmapLinearFilter,
-  LinearSRGBColorSpace,
-  Mesh,
-  NodeMaterial,
-  RepeatWrapping,
-  RGBAFormat,
-  SphereGeometry,
-  UnsignedByteType,
-  Vector2,
-  Vector3,
-} from 'three/webgpu'
+import { BackSide, Mesh, NodeMaterial, SphereGeometry, Vector2, Vector3 } from 'three/webgpu'
 import { Fn, cross, dot, float, hash, max, mix, normalize, positionLocal, pow, smoothstep, step, texture, uniform, vec2, vec3 } from 'three/tsl'
+import { overhead } from './fog.ts'
+import { noiseTexture } from './noise.ts'
 
-const SIZE = 256
 /** Radius of the moon in the sky, in radians. Four times life size, which is how it feels over a ridge. */
 const MOON = 0.019
-
-/** Tileable value-noise fbm. R is the cloud body, G is a finer break-up for the edges. */
-function cloudNoise(): DataTexture {
-  const lattice = (period: number, seed: number) => {
-    const cells = new Float32Array(period * period)
-    let s = seed
-    for (let i = 0; i < cells.length; i++) {
-      s = (s * 16807) % 2147483647
-      cells[i] = s / 2147483647
-    }
-    return (x: number, y: number) => {
-      const fx = (x / SIZE) * period
-      const fy = (y / SIZE) * period
-      const x0 = Math.floor(fx) % period
-      const y0 = Math.floor(fy) % period
-      const tx = fx - Math.floor(fx)
-      const ty = fy - Math.floor(fy)
-      const u = tx * tx * (3 - 2 * tx)
-      const v = ty * ty * (3 - 2 * ty)
-      const x1 = (x0 + 1) % period
-      const y1 = (y0 + 1) % period
-      const a = cells[y0 * period + x0] * (1 - u) + cells[y0 * period + x1] * u
-      const b = cells[y1 * period + x0] * (1 - u) + cells[y1 * period + x1] * u
-      return a * (1 - v) + b * v
-    }
-  }
-  const octaves = [4, 8, 16, 32, 64].map((period, i) => lattice(period, 41 + i * 97))
-  const data = new Uint8Array(SIZE * SIZE * 4)
-  for (let y = 0; y < SIZE; y++) {
-    for (let x = 0; x < SIZE; x++) {
-      const n = octaves.map((at) => at(x, y))
-      const body = n[0] * 0.5 + n[1] * 0.26 + n[2] * 0.14 + n[3] * 0.07 + n[4] * 0.03
-      const fine = n[2] * 0.4 + n[3] * 0.35 + n[4] * 0.25
-      const o = (y * SIZE + x) * 4
-      data[o] = Math.round(body * 255)
-      data[o + 1] = Math.round(fine * 255)
-      data[o + 3] = 255
-    }
-  }
-  const tex = new DataTexture(data, SIZE, SIZE, RGBAFormat, UnsignedByteType)
-  tex.wrapS = RepeatWrapping
-  tex.wrapT = RepeatWrapping
-  tex.minFilter = LinearMipmapLinearFilter
-  tex.magFilter = LinearFilter
-  tex.generateMipmaps = true
-  tex.colorSpace = LinearSRGBColorSpace
-  tex.needsUpdate = true
-  return tex
-}
-
-let noise: DataTexture | null = null
-
-/** Shared with the road and hill materials, so the whole town pays for one noise map. */
-export function noiseTexture(): DataTexture {
-  noise ??= cloudNoise()
-  return noise
-}
 
 /**
  * The sky: a scattering-style gradient that follows the sun's height, a sun disc bright enough
@@ -86,6 +16,8 @@ export function createSky() {
   const uAlt = uniform(0.4)
   const uOvercast = uniform(0)
   const uDrift = uniform(new Vector2())
+  /** Where the eye is, for the fog. The probe looks out from somewhere else. */
+  const uEye = uniform(new Vector3(0, 95, 0))
   /** 1 while the reflection probe is captured: no sun disc, a paler blue, and sunlit ground below. */
   const uProbe = uniform(0)
 
@@ -169,6 +101,9 @@ export function createSky() {
     const cloud = mix(cloudNight, cloudDay, day)
     col.assign(mix(col, cloud, cover.mul(mix(float(0.86), float(0.97), uOvercast))))
 
+    const fog = overhead(dir as never, uEye as never)
+    col.assign(mix(col, fog.rgb, fog.a))
+
     // The probe lights everything in shade. Under a bare sky dome that shade came out navy blue, because
     // a street also gets light from the walls, trees and ground around it. So the probe's blue is paler.
     const grey = col.dot(vec3(0.2126, 0.7152, 0.0722))
@@ -182,7 +117,7 @@ export function createSky() {
   const mesh = new Mesh(new SphereGeometry(7000, 48, 24), material)
   mesh.frustumCulled = false
   mesh.renderOrder = -2
-  return { mesh, uSun, uAlt, uOvercast, uDrift, uProbe }
+  return { mesh, uSun, uAlt, uOvercast, uDrift, uEye, uProbe }
 }
 
 export type Sky = ReturnType<typeof createSky>

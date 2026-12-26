@@ -38,8 +38,9 @@ import { streamSurfaces } from './cc0.ts'
 import { loadCover, loadGround } from './ground.ts'
 import { digConcourse } from './concourse.ts'
 import { loadFreeway } from './freeway.ts'
+import { layer } from './fog.ts'
 import { rainfall, wetness } from './wet.ts'
-import { projectSun, shaftGain, valleyFog } from './wind.ts'
+import { murk, projectSun, shaftGain } from './wind.ts'
 import { Feel } from './feel.ts'
 import { Garage, CAR_NAMES } from './garage.ts'
 import { Litter } from './litter.ts'
@@ -935,13 +936,11 @@ export class Game {
     else this.world?.clearReflections()
   }
 
+  /** The sky is looked at afresh, for the light in the shade, whenever this changes. */
   private lightBucket(): string {
-    const hour = this.atmo.minutes / 60
-    if (this.atmo.overcast > 0.55) return 'overcast'
-    if (this.atmo.night > 0.62) return this.atmo.sunAlt < -0.17 ? 'dark' : 'night'
-    if (hour >= 19.4 && hour < 21.2) return 'blue'
-    if (hour >= 17.2 && hour < 19.4) return 'golden'
-    return 'day'
+    const { overcast, under, night, sunAlt } = this.atmo
+    const light = night > 0.62 ? (sunAlt < -0.17 ? 'dark' : 'night') : String(Math.round(Math.min(0.45, sunAlt) * 11))
+    return `${light} ${Math.round(overcast * 3)} ${Math.round(under * 3)}`
   }
 
   private position(): { x: number; y: number; z: number; heading: number; speed: number; agl: number } {
@@ -1015,7 +1014,6 @@ export class Game {
     else this.focus.set(pos.x, pos.y + 1.5, pos.z)
     this.atmo.update(dt, !playing, this.focus, this.world, this.picture.renderer)
     this.picture.setShadows(this.atmo.shadowDepth)
-    if (!this.picture.busy) this.picture.syncShafts(valleyFog.value, shaftGain.value)
     const bucket = this.lightBucket()
     if (bucket !== this.sunBucket) {
       this.sunBucket = bucket
@@ -1027,8 +1025,8 @@ export class Game {
     }
     const portals = this.portals
     const memory = portals?.inside === true
-    // It does not rain into a memory.
-    if (memory) wetness.value = rainfall.value = 0
+    // The weather stays outside of a memory.
+    if (memory) wetness.value = rainfall.value = layer.value = murk.value = shaftGain.value = 0
     const streamX = this.mode === 'title' ? this.camera.position.x : memory && portals ? portals.holdX : pos.x
     const streamZ = this.mode === 'title' ? this.camera.position.z : memory && portals ? portals.holdZ : pos.z
     const airborne = this.mode === 'title' || this.ride === 'heli' || this.walker.flying
@@ -1908,7 +1906,7 @@ export class Game {
       }
     }
     this.map?.guide(pos.speed, this.cam.yaw)
-    const weather = this.atmo.rain > 0.45 ? 'Rain' : this.atmo.fog > 0.45 ? 'Fog on the hills' : this.atmo.overcast > 0.45 ? 'Overcast' : 'Clear'
+    const weather = this.atmo.rain > 0.45 ? 'Rain' : this.atmo.marine > 0.45 ? 'Fog on the hills' : this.atmo.overcast > 0.45 ? 'Overcast' : 'Clear'
     const where = this.portals?.label || this.world.placeName(pos.x, pos.z)
     const place = this.eraId === 'today' || this.portals?.label ? where : `${where} · ${ERA_BY_ID[this.eraId].short}`
     this.hud.update({
