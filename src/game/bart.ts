@@ -4,8 +4,9 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { mix, texture, uv, vec3 } from 'three/tsl'
 import { BART_YEAR, buildConcourse, floorAt, roofed, within, type Concourse } from './concourse.ts'
 import { Floor } from './floor.ts'
-import { BART_COLUMN, Casts, LEDGE, SIDE, trace, type FreewayFile } from './freeway.ts'
+import { BART_COLUMN, Casts, LEDGE, SIDE, shutBanks, trace, type FreewayFile } from './freeway.ts'
 import { MeshBuilder } from './geom.ts'
+import { Guard } from './guard.ts'
 import { Halos, dusk } from './halos.ts'
 import type { Heightfield } from './height.ts'
 import { Instances } from './instances.ts'
@@ -15,6 +16,7 @@ import { UI_FONT } from './pieces.ts'
 import type { Deck } from './shore.ts'
 import type { Work } from './slices.ts'
 import { Track, type Line } from './track.ts'
+import { FENCE_TOP, fences, layFence, type Fence } from './trackside.ts'
 
 /**
  * BART in the middle of the freeway: two tracks at the heights the laser survey found, the island
@@ -551,6 +553,27 @@ function carGeometry(cab: boolean): THREE.BufferGeometry {
   return mergeGeometries(parts.map((part) => (part.index ? part.toNonIndexed() : part)))
 }
 
+/** What one stands on on a bridge: its faces that look up. */
+function tops(shapes: FreewayFile['bart'], height: Heightfield): Floor {
+  const { originX, originZ } = height
+  const all: Line = { x: [], y: [], z: [] }
+  const index: number[] = []
+  for (const { v, t } of shapes) {
+    const { x, y, z } = trace(v, originX, originZ)
+    const from = all.x.length
+    for (const axis of ['x', 'y', 'z'] as const) all[axis].push(...{ x, y, z }[axis])
+    let at = 0
+    const corner = t.map((step) => (at += step))
+    for (let k = 0; k < corner.length; k += 3) {
+      const [a, b, c] = corner.slice(k, k + 3)
+      const [nx, ny, nz] = [[y, z], [z, x], [x, y]].map(([p, q]) => (p[b] - p[a]) * (q[c] - q[a]) - (q[b] - q[a]) * (p[c] - p[a]))
+      if (ny > 0.7 * Math.hypot(nx, ny, nz)) index.push(from + a, from + b, from + c)
+    }
+  }
+  const [z0, z1] = [Math.min(...all.z), Math.max(...all.z)]
+  return new Floor(originX, z0, height.sizeX, z1 - z0, new Float32Array(all.x), new Float32Array(all.y), new Float32Array(all.z), new Uint32Array(index))
+}
+
 /** What the sound of a train depends on: how fast it goes, and where the nearest car of it is. */
 export interface TrainNoise {
   distance: number
@@ -563,6 +586,11 @@ export interface TrainNoise {
 export class Bart {
   readonly root = new THREE.Group()
   readonly station: Station
+  /** The tops of its bridges. */
+  readonly decks: Floor
+  /** The fence on both sides of the tracks. */
+  readonly guard = new Guard()
+  private readonly fences: Fence[]
   /** Tracks by direction of travel: eastbound on the south side, westbound on the north. */
   private readonly tracks: Track[]
   private readonly stops: number[]
@@ -583,6 +611,9 @@ export class Bart {
     this.root.name = 'bart'
     this.station = new Station(file, height)
     this.root.add(this.station.root)
+    this.decks = tops(file.bart, height)
+    this.fences = fences(file, height)
+    for (const line of this.fences) this.guard.add(line, { inner: -0.04, outer: 0.04, top: FENCE_TOP }, () => false)
     const [south, north] = file.tracks.map(({ p }) => trace(p, height.originX, height.originZ))
     const flip = ({ x, y, z }: Line): Line => ({ x: [...x].reverse(), y: [...y].reverse(), z: [...z].reverse() })
     this.tracks = [new Track(south), new Track(flip(north))]
@@ -612,15 +643,21 @@ export class Bart {
   *build(structure: THREE.Material): Work {
     const casts = new Casts(this.height)
     yield* layTracks(this.file, this.height, casts, this.root)
+    yield* layFence(this.fences, this.height, casts, this.root)
     yield* casts.shapes(this.file.bart)
     yield* casts.borders(this.file.rims, [LEDGE])
     casts.columns(this.file.cols, (r) => r >= BART_COLUMN)
     yield* casts.set(this.root, structure)
   }
 
-  /** Height of the platform at a place, or null. */
+  /** Height of the platform or a bridge at a place, or null. */
   at(x: number, z: number): number | null {
-    return this.station.open(x, z) ? null : this.station.floor.at(x, z)
+    return this.station.open(x, z) ? null : (this.station.floor.at(x, z) ?? this.decks.at(x, z))
+  }
+
+  /** Shut the banks under its bridges where there is no room to stand. */
+  shut(block: (poly: number[], top: number) => void): Work {
+    return shutBanks(this.file.bart, this.decks, this.height, block)
   }
 
   /** The hall under the tracks. Its ground stays when the rest of the station has not been built yet. */

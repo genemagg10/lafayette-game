@@ -91,6 +91,26 @@ def asphalt():
     return seen
 
 
+@lru_cache(1)
+def freeway():
+    """Highway 24 and its ramps where they lie on the ground, and every bridge of it and of BART, as two shapes on the map."""
+    import shapely
+
+    file = json.loads(gzip.decompress((PUBLIC / "assets/streets/freeway.lft").read_bytes()))
+    parts = [part for tile in file["tiles"] for part in tile["parts"]]
+
+    def seen(rows):
+        faces = []
+        for row in rows:
+            corner = np.cumsum(np.reshape(row["v"], (-1, 3)), 0)[:, :2] / 100 + [WEST, NORTH]
+            faces.append(shapely.polygons(corner[np.cumsum(row["t"]).reshape(-1, 3)]))
+        faces = np.concatenate(faces)
+        # The sides of a bridge are nothing but lines from above.
+        return shapely.union_all(faces[shapely.area(faces) > 0.001], grid_size=0.01)
+
+    return seen([part for part in parts if not part["deck"]]), seen([part for part in parts if part["deck"]] + file["bart"])
+
+
 @lru_cache(2)
 def walls(houses=True):
     """Every building with its eaves, or only those that are not houses, as a picture like that of the asphalt."""

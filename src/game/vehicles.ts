@@ -698,8 +698,9 @@ export class Car extends Vehicle {
   }
 }
 
-/** Height of the skids above the model's own origin. */
+/** Height of the skids above the model's own origin, and of the top of the rotor. */
 const SKIDS = 0.24
+const MAST = 2.9
 
 export class Helicopter extends Vehicle {
   readonly kind = 'heli' as const
@@ -781,6 +782,12 @@ export class Helicopter extends Vehicle {
       this.z += this.vz * dt
     }
     this.y += this.vy * dt
+    // Under a bridge it stays there, and pushed at one from the side it ducks under.
+    const lid = world.soffit(this.x, this.z, this.y) - MAST
+    if (this.y > lid) {
+      this.y = Math.max(lid, this.y - (Math.abs(this.vy) + 7) * dt)
+      this.vy = Math.min(0, this.vy)
+    }
     const ground = Math.max(world.surface(this.x, this.z, this.y), world.isDeep(this.x, this.z) ? world.waterLevel + 0.9 : -Infinity)
     const roof = world.blockers.roofAt(this.x, this.z)
     const floor = (roof != null && this.y > roof - 1 ? Math.max(roof, ground) : ground) - SKIDS

@@ -63,6 +63,8 @@ export const LADDER = 7
 export const BRICKS = 8
 /** Width of the lines along a crossing. */
 export const RAIL = 30
+/** A crossing that reaches `half` centimetres to either side of its middle. */
+export const crossing = (kind: number, half: number): Style => ({ ...STYLES[kind], outer: half, inner: half - RAIL })
 const STALL: Style = { inner: 0, outer: 5, tint: WHITE }
 
 /** Paint is laid this far above the asphalt. */
@@ -194,7 +196,7 @@ export function* layPaint(file: PaintFile, x0: number, z0: number, pavement: Pav
     // School crossings are yellow.
     const yellow = code >= 16
     let style = STYLES[kind]
-    if (kind === CROSSING || kind === LADDER) style = { ...style, outer: half, inner: half - RAIL }
+    if (kind === CROSSING || kind === LADDER) style = crossing(kind, half)
     else if (half) style = { ...style, outer: half }
     if (kind === LADDER && phase) style = { ...style, period: phase }
     coat.ribbon(closer(points), style, kind === LADDER ? 0 : phase / 100, yellow)

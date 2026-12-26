@@ -44,6 +44,9 @@ const SPRING: Stance = { upperarm: [2.62, 0.1], lowerarm: [0.08, 0], thigh: [-0.
 /** Flying flat out, arms straight ahead. */
 const SOAR: Stance = { ...SPRING, upperarm: [3, 0.07] }
 
+/** From a kid's feet to a hand's breadth over the head, in metres. */
+const HEAD = 1.6
+
 export class Walker {
   readonly group = new THREE.Group()
   kid: Kid
@@ -407,6 +410,8 @@ export class Walker {
     nx = resolved.x
     nz = resolved.z
 
+    ny = this.duck(world, nx, ny, nz, dt)
+
     const ground = world.surface(nx, nz, this.y)
     const roof = world.blockers.roofAt(nx, nz)
     let floor = ground
@@ -552,7 +557,7 @@ export class Walker {
       const roof = world.blockers.roofAt(nx, nz)
       let floor = ground
       if (roof != null && roof > ground + 0.45 && this.y >= roof - 0.35) floor = roof
-      const nextY = this.y + this.vy * dt
+      const nextY = this.duck(world, nx, this.y + this.vy * dt, nz, dt)
       if (nextY <= floor) {
         if (!this.onGround && this.vy < -4) {
           this.touchdown = -this.vy
@@ -578,6 +583,14 @@ export class Walker {
     this.measure(world)
     this.sync(dt)
     this.animate(dt)
+  }
+
+  /** How high to go, no farther than the underside of a bridge. Whoever comes at it from the side ducks under. */
+  private duck(world: World, x: number, y: number, z: number, dt: number): number {
+    const lid = world.soffit(x, z, this.y) - HEAD
+    if (y <= lid) return y
+    this.vy = Math.min(this.vy, 0)
+    return Math.max(lid, Math.min(y, this.y - 7 * dt))
   }
 
   private measure(world: World): void {

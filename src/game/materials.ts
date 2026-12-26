@@ -617,13 +617,16 @@ export function roadMaterial(): MeshStandardNodeMaterial {
   return material
 }
 
-/** Asphalt as light or dark as the aerial survey saw it. Without a curb it frays into the dirt at its edge. */
+/**
+ * Asphalt as light or dark as the aerial survey saw it. Without a curb it frays into the dirt at its edge. On a
+ * bridge it is concrete, and nobody pours tar into that.
+ */
 export function streetMaterial(): MeshStandardNodeMaterial {
   const material = new WetMaterial({ color: town.asphalt, roughness: 0.92, metalness: 0 })
   const look = attribute<'vec4'>('look', 'vec4')
   const light = look.x.mul(255 / 128)
   const xz = vec2(positionWorld.x, positionWorld.z)
-  const street = driven(light.pow(1.5), smoothstep(0.86, 1.1, light))
+  const street = driven(light.pow(1.5), smoothstep(0.86, 1.1, light).mul(look.z.oneMinus()))
   const ragged = look.y.mul(12.75).add(noiseAt(xz.mul(0.33)).g.sub(0.5).mul(0.5)).add(noiseAt(xz.mul(1.9)).r.sub(0.5).mul(0.22))
   const frayed = smoothstep(0.42, 0.1, ragged).mul(smoothstep(0.35, 0.1, look.z))
   const litter = vec3(0.17, 0.135, 0.09).mul(noiseAt(xz.mul(0.9)).g.mul(0.7).add(0.6))
@@ -716,7 +719,8 @@ export function roadPaintMaterial(sheet: Texture): MeshStandardNodeMaterial {
 /**
  * Barriers, girders and columns: concrete poured on the spot, streaked by rain and grey with soot, and
  * the steel of the guard rails. `mark` holds how light it is, the height above the road, whether it is
- * steel, and how much of the sky it sees.
+ * steel, and how much of the sky it sees. Overhead, where the boards of the mould left their joints, the
+ * second is the way the bridge runs.
  */
 export function structureMaterial(): MeshStandardNodeMaterial {
   // Seen from both sides, but only the far side of a wall may throw a shadow, or it would fall on the near one.
@@ -727,13 +731,17 @@ export function structureMaterial(): MeshStandardNodeMaterial {
   const p = positionWorld
   const along = p.x.mul(1.13).add(p.z.mul(0.28)) as Node<'float'>
   const flat = step(0.7, normalWorldGeometry.y.abs())
-  const at = mix(vec2(along, p.y), vec2(p.x, p.z), flat)
+  const overhead = step(normalWorldGeometry.y, -0.7)
+  const way = mark.y.mul(Math.PI)
+  const boards = vec2(p.z.mul(way.cos()).sub(p.x.mul(way.sin())), p.x.mul(way.cos()).add(p.z.mul(way.sin())))
+  const at = mix(vec2(along, p.y), mix(vec2(p.x, p.z), boards, overhead), flat)
+  const mould = joint(boards.x as Node<'float'>, 1.22, 0.014).max(joint(boards.y as Node<'float'>, 2.44, 0.014)).mul(overhead).mul(0.34)
   const streak = noiseAt(vec2(along.mul(0.83), p.y.mul(0.03))).g.sub(0.5).mul(0.05).add(noiseAt(vec2(along.mul(0.19), p.y.mul(0.02))).r.sub(0.5).mul(0.07)).mul(flat.oneMinus())
   const blotch = noiseAt(at.mul(0.07)).r.sub(0.5).mul(0.14)
   // Tyres and spray darken the foot of a barrier.
-  const spray = smoothstep(0.42, 0.02, mark.y.mul(2.55)).mul(noiseAt(vec2(along.mul(0.07), 0.3)).r.mul(0.5).add(0.12))
+  const spray = smoothstep(0.42, 0.02, mark.y.mul(2.55)).mul(noiseAt(vec2(along.mul(0.07), 0.3)).r.mul(0.5).add(0.12)).mul(overhead.oneMinus())
   const pour = joint(along, 6.1, 0.02).mul(flat.oneMinus()).mul(0.3)
-  const tone = streak.add(blotch).add(1).mul(spray.oneMinus()).mul(pour.oneMinus()).mul(mark.x.mul(255 / 128))
+  const tone = streak.add(blotch).add(1).mul(spray.oneMinus()).mul(pour.oneMinus()).mul(mould.oneMinus()).mul(mark.x.mul(255 / 128))
   // The scan's own warm stains would turn a bridge brown, so only its light and dark are used.
   const poured = materialColor.mul(grain('concrete', at.mul(0.42), 0.5).g).mul(tone)
   const plate = color(town.steel).mul(blotch.mul(0.6).add(1))

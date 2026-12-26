@@ -7,8 +7,9 @@ from collections import defaultdict
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
 from scipy.spatial import cKDTree
+from shapely import LineString, contains_xy, prepare, unary_union
 
-from town import indoors, off_street, roads, step_off
+from town import freeway, indoors, off_street, roads, step_off
 
 STREETS = ("primary", "secondary", "tertiary", "residential", "unclassified", "living_street")
 SPAN = 43
@@ -165,10 +166,11 @@ def poles(run, columns, lamps):
 # How high the towers of the 115,000 volt line from Moraga stand, from the scan. Places are the open map's.
 TALL = {-290: 22.3, -193: 22.8, -56: 22, 210: 38.5, 456: 25.6, 584: 27.8, 772: 22.7, 857: 21.9, 979: 22.5, 1151: 22.9, 1374: 24.6, 1536: 21.7, 1623: 24.9, 1716: 28.9, 1763: 24.9, 1948: 23.1, 1986: 25.4, 2214: 24.5, 2324: 24.5, 2562: 25.7, 2746: 31.7, 2952: 26}
 
-# Where a line crosses the freeway or the hills above it on taller poles: x, z and the height of its top wire.
+# Where a line crosses the freeway or the hills above it on taller poles: x, z and the height of its top wire. The scan
+# shows these wires all the way across, and they hang highest at the poles.
 HIGH = [
-    [(718.8, -902, 13), (720.5, -861, 14.5), (723, -808, 19.5), (727.5, -711, 19), (731, -640, 13.5)],
-    [(1161.8, -1020, 12.5), (1162.9, -972, 13.8), (1164.8, -907, 14.8), (1166.6, -850, 15.5), (1168.7, -778, 13.8)],
+    [(724, -882, 14), (720.8, -807.6, 22.1), (728.8, -687.5, 21.2)],
+    [(1161.8, -1020, 12.5), (1161.5, -984, 14.9), (1165.3, -892, 18.9), (1168.7, -777.5, 22), (1170, -746, 10.6)],
     [(-1112, -399.5, 14.8), (-1182, -268, 14)],
     [(-590, -681, 13.4), (-545, -699.5, 14), (-487, -723, 15.2), (-431, -746, 16)],
 ]
@@ -177,6 +179,19 @@ HIGH = [
 def towers(things):
     row = sorted((t["x"], t["z"]) for t in things if t["kind"] == "power_tower" and round(t["x"]) in TALL)
     return [round(float(v), 1) for x, z in row for v in (x, z, TALL[round(x)])]
+
+
+def cut(row, far, shut):
+    """A line in pieces that have no wire longer than `far`, and neither pole nor wire where it is shut."""
+    pieces = [[]]
+    for p in row:
+        if contains_xy(shut, *p[:2]):
+            continue
+        last = pieces[-1][-1][:2] if pieces[-1] else p[:2]
+        if math.dist(p[:2], last) > far or LineString([last, p[:2]]).intersects(shut):
+            pieces.append([])
+        pieces[-1].append(p)
+    return [piece for piece in pieces if len(piece) > 1]
 
 
 def wires(scan, posts):
@@ -205,19 +220,20 @@ def wires(scan, posts):
         spots = [path[at + k] for k in (0, 9, -9, 18, -18) if 0 <= at + k < len(path)]
         hills += [(x, z, 10.8, 0, 0) for x, z in spots if off_street(x, z) > 1.5 and not indoors(x, z)][:1]
     lines.append(("across", hills))
-    lines += [("over the freeway", [(*step_off(x, z, 0.8), h, 0, 0) for x, z, h in row]) for row in HIGH]
-    out = []
-    for name, row in lines:
-        far = 78 if name[0].isupper() or name[0].isdigit() else 160
-        piece = [row[0]]
-        for p in row[1:]:
-            if math.dist(p[:2], piece[-1][:2]) > far:
-                if len(piece) > 1:
-                    out.append(piece)
-                piece = []
-            piece.append(p)
-        if len(piece) > 1:
-            out.append(piece)
+    # Only the high ones cross the freeway: beside the others the scan has nothing in the air there, and no trees to hide it.
+    shut = unary_union(freeway()).buffer(1)
+    prepare(shut)
+    out = [piece for name, row in lines for piece in cut(row, 160 if name == "across" else 78, shut)]
+    for row in HIGH:
+        row = [(*step_off(x, z, 0.8), h, 0, 0) for x, z, h in row]
+        for piece in out:
+            # The line along the street below ends at its last pole.
+            ends = [end for end in (0, -1) if math.dist(piece[end][:2], row[-1][:2]) < 12]
+            if ends:
+                out.remove(piece)
+                row = (piece[:-1] if ends[0] else piece[:0:-1]) + row[::-1]
+                break
+        out.append(row)
     for piece in out:
         # Nobody ends a line in the middle of a crossing.
         for end in (0, -1):
