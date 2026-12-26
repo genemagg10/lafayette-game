@@ -9,6 +9,7 @@ import { whereabouts } from './whereabouts.ts'
 import { unpack } from './unpack.ts'
 import { World } from './world.ts'
 import { Ambience, type Underfoot } from './ambience.ts'
+import { Fauna } from './animals/fauna.ts'
 import { Cover } from './ground.ts'
 import { Walker, type FlightInput } from './actor.ts'
 import { Bike, Car, Helicopter, NO_HANDS, Wagon, type VehicleInput } from './vehicles.ts'
@@ -33,7 +34,6 @@ import { Horizon, loadFarPhoto, loadHorizon } from './horizon.ts'
 import { streamSurfaces } from './cc0.ts'
 import { loadCover, loadGround } from './ground.ts'
 import { loadFreeway } from './freeway.ts'
-import { Wildlife } from './wildlife.ts'
 import { addBanners } from './banners.ts'
 import { projectSun, shaftGain, valleyFog } from './wind.ts'
 import { Feel } from './feel.ts'
@@ -96,7 +96,7 @@ const KID_HEIGHT = 1.5
 export class Game {
   private picture!: Picture
   private meadow: Meadow | null = null
-  private wildlife: Wildlife | null = null
+  private fauna: Fauna | null = null
   private ambience: Ambience | null = null
   private readonly look = new THREE.Vector3()
   private readonly scene = new THREE.Scene()
@@ -390,8 +390,7 @@ export class Game {
       this.townClock = createTownClock()
       this.townClock.position.set(clockAt.x, clockY, clockAt.z)
       this.scene.add(this.townClock)
-      const lake = this.lakeCenter(water)
-      this.traffic = new Traffic(this.scene, roads, this.world, lake, this.camera, base)
+      this.traffic = new Traffic(this.scene, roads, this.world, this.camera, base)
       this.traffic.setQuality(this.quality)
       this.traffic.onHorn = (distance) => {
         this.audio.passingHorn(distance)
@@ -508,9 +507,30 @@ export class Game {
       this.meadow.cover = (x, z) => world.coverAt(x, z)
       this.meadow.setSeason(this.atmo.season)
     })
-    world.later((stage) => {
-      this.wildlife = new Wildlife(stage)
-    })
+    world.chore(this.stock())
+  }
+
+  /** Let the animals live a moment further. There are none in a memory. */
+  private stir(dt: number, { x, y, z }: { x: number; y: number; z: number }): void {
+    const { fauna, atmo } = this
+    if (!fauna) return
+    if (this.portals?.inside) {
+      fauna.clear()
+      return
+    }
+    const { vx, vz } = this.mover()
+    fauna.update(dt, { sunAlt: atmo.sunAlt, season: atmo.season, rain: atmo.rain, year: ERA_BY_ID[this.eraId].year, time: atmo.time, you: { x, y, z, vx, vz, speed: Math.hypot(vx, vz) } })
+  }
+
+  /** Bring in the animals. */
+  private *stock(): Work {
+    const { world } = this
+    const fauna = new Fauna(world, this.camera, (voice, at, loud) => this.ambience?.call(voice, at, loud))
+    yield* fauna.build()
+    world.finished.push(fauna.root)
+    fauna.setQuality(this.quality)
+    this.traffic.beasts = (x, z, reach) => fauna.underfoot(x, z, reach)
+    this.fauna = fauna
   }
 
   /** What the kid is walking on. */
@@ -791,19 +811,6 @@ export class Game {
     return (await res.json()) as T
   }
 
-  private lakeCenter(water: WaterFile): { x: number; z: number } {
-    const body = water.bodies[0]
-    if (!body) return { x: 0, z: 0 }
-    let x = 0
-    let z = 0
-    const n = body.p.length / 2
-    for (let i = 0; i < n; i++) {
-      x += body.p[i * 2]
-      z += body.p[i * 2 + 1]
-    }
-    return { x: x / n, z: z / n }
-  }
-
   private picking = false
   /** Play was pressed before the street was ready. */
   private eager = false
@@ -866,6 +873,7 @@ export class Game {
     this.atmo.shadows = quality !== 'low' && !this.picture.economy
     this.meadow?.setQuality(quality)
     this.traffic?.setQuality(quality)
+    this.fauna?.setQuality(quality)
     this.world?.setQuality(quality)
     this.picture.setQuality(quality)
     this.syncWater()
@@ -986,6 +994,7 @@ export class Game {
     this.traffic.hour = this.atmo.minutes / 60
     if (this.mode === 'play') this.traffic.update(dt, this.atmo.time, pos.x, pos.z, pos.y, this.ride === 'foot', this.mover())
     else this.traffic.hold()
+    if (playing) this.stir(dt, pos)
     if (this.mode === 'title' && !this.picking) {
       this.milo.group.visible = false
       this.juniper.group.visible = false
@@ -1037,7 +1046,6 @@ export class Game {
     const agl = this.mode === 'title' ? this.camera.position.y - ground : pos.agl
     projectSun(this.camera, this.atmo.sunDir)
     this.world.forest?.update(this.camera, this.atmo.sunDir, this.mode === 'play' && !this.photo ? this.cam.subject : null)
-    this.wildlife?.update(dt, this.atmo.time, this.atmo.sunAlt, { x: pos.x, z: pos.z })
     const watch = this.townClock?.getObjectByName('watch')
     if (watch) watch.rotation.y = Math.sin(now / 900) * 0.35
     if (!this.picture.busy) {
@@ -1492,6 +1500,7 @@ export class Game {
     else if (this.ride === 'car') this.audio.horn()
     else if (this.ride === 'heli') this.audio.horn()
     this.traffic.honk(pos.x, pos.z)
+    this.fauna?.startle(pos.x, pos.z)
   }
 
   /** Both arms in the air for something won or found. */
@@ -1511,6 +1520,7 @@ export class Game {
     this.sights.update(dt, walker.manner, { ...pos, busy: this.ride !== 'foot' || walker.flying || walker.swimming }, this.camera.position, (into) => {
       this.collect.sights(pos.x, pos.z, into)
       this.traffic.sights(pos.x, pos.z, into)
+      this.fauna?.sights(pos.x, pos.z, into)
     })
   }
 

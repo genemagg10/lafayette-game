@@ -594,6 +594,11 @@ export class World {
     return (this.eraYear < BART_YEAR ? null : this.bart?.at(x, z)) ?? this.freeway?.at(x, z) ?? null
   }
 
+  /** On the freeway or the tracks, or right under them, where no animal goes. */
+  barred(x: number, z: number): boolean {
+    return this.highway(x, z) !== null
+  }
+
   /** Closest paved approach, used to keep a house off the asphalt. */
   nearestRoad(x: number, z: number, max = 72): { x: number; z: number; dx: number; dz: number; w: number } | null {
     return this.closestRoad(x, z, max, 2, () => true)

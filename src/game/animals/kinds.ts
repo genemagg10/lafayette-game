@@ -35,3 +35,4 @@ export const KINDS = {
   shepherd: { shape: () => dog({ fur: 0x8a6a48, belly: 0xc9aa7e, shaggy: 0.6, ear: 'up', collar: 0x3b3b40 }), rest: crouch, size: 1.02 },
   squirrel: { shape: squirrel, rest: crouch, size: 1.05 },
 } satisfies Record<string, Kind>
+export type KindName = keyof typeof KINDS

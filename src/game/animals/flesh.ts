@@ -62,6 +62,8 @@ export interface Spot {
 /** Numbers per corner: place, normal, color and coat, then along and around, hinges, and how far it follows each. */
 const LAYOUT = [['position', 3], ['normal', 3], ['tone', 4], ['along', 2], ['joint', 3], ['hold', 3]] as const
 const CORNER = 18
+/** Where the hinges are in it. */
+const JOINT = 12
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
 /** A smooth curve through four values. */
@@ -127,7 +129,7 @@ export class Flesh {
     return this
   }
 
-  /** A rounded tube through some rings, closed at both ends. */
+  /** A tube through some rings, rounded off at both ends. */
   tube(rings: readonly Ring[], { joints = [], twin, trunk, coat = 0, sides = 10, between = 2 }: Way = {}): this {
     const slices = smooth(rings, between, joints.length)
     const [head, foot] = [rings[0], rings[rings.length - 1]]
@@ -145,6 +147,8 @@ export class Flesh {
         return at.clone().addScaledVector(across, Math.cos(turn) * w).addScaledVector(up, Math.sin(turn) * h)
       })
     })
+    /** Straight out of either end. */
+    const out = (i: number) => new Vector3().subVectors(slices[i].at, slices[i ? i - 1 : 1].at).normalize()
     return this.twice(twin, joints, (on) => {
       let far = 0
       const rows = slices.map((slice, i) => {
@@ -157,6 +161,7 @@ export class Flesh {
           const normal = new Vector3().subVectors(after[k], before[k]).cross(new Vector3().subVectors(points[i][k1], points[i][k0]))
           if (normal.lengthSq() < 1e-14) normal.subVectors(at, slice.at)
           normal.normalize()
+          if (i === 0 || i === slices.length - 1) normal.lerp(out(i), 0.5).normalize()
           if (trunk && slice.meld > 0) {
             const [y, w, h] = trunk
             normal.lerp(new Vector3(at.x / (w * w), (at.y - y) / (h * h), 0).normalize(), slice.meld).normalize()
@@ -177,9 +182,9 @@ export class Flesh {
         }
       }
       for (const [i, first] of [[0, true], [rows.length - 1, false]] as const) {
-        const { at, colors, hold } = slices[i]
-        const normal = new Vector3().subVectors(at, slices[i ? i - 1 : 1].at).normalize()
-        const tip = this.corner(at, normal, colors[1], coat, 0, i ? far : 0, on, hold)
+        const { at, w, h, colors, hold } = slices[i]
+        const normal = out(i)
+        const tip = this.corner(at.clone().addScaledVector(normal, Math.min(w, h) * 0.35), normal, colors[1], coat, 0, i ? far : 0, on, hold)
         for (let k = 0; k < sides; k++) this.face(tip, rows[i][first ? k : k + 1], rows[i][first ? k + 1 : k])
       }
     })
@@ -213,10 +218,13 @@ export class Flesh {
     })
   }
 
-  done(): BufferGeometry {
+  /** The finished body, whose hinges start at `first` in the table they are kept in. */
+  done(first = 0): BufferGeometry {
     const geometry = new BufferGeometry()
+    const data = new Float32Array(this.data)
+    if (first) for (let i = JOINT; i < data.length; i += CORNER) for (let k = 0; k < 3; k++) data[i + k] += first
     // One buffer for everything about a corner, because WebGPU only takes eight per draw.
-    const buffer = new InterleavedBuffer(new Float32Array(this.data), CORNER)
+    const buffer = new InterleavedBuffer(data, CORNER)
     let at = 0
     for (const [name, size] of LAYOUT) {
       geometry.setAttribute(name, new InterleavedBufferAttribute(buffer, size, at))

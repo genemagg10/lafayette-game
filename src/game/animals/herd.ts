@@ -1,4 +1,4 @@
-import { DynamicDrawUsage, InstancedBufferGeometry, InstancedInterleavedBuffer, InterleavedBufferAttribute, Matrix4, Mesh, type Color, type Vector4 } from 'three'
+import { DynamicDrawUsage, InstancedBufferGeometry, InstancedInterleavedBuffer, InterleavedBufferAttribute, Matrix4, Mesh, Vector4, type Color } from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { Fn, attribute, cos, cross, float, floor, fract, fwidth, mix, normalLocal, normalView, positionLocal, positionViewDirection, pow, select, sin, smoothstep, step, uniformArray, varying, vec2, vec3, vec4 } from 'three/tsl'
 import { fineNoise } from '../materials.ts'
@@ -17,8 +17,12 @@ const three = (name: string) => attribute(name, 'vec3') as unknown as Vec3
 const rows = [0, 1, 2].map((i) => four(`iRow${i}`))
 const poses = [0, 1, 2, 3].map((i) => four(`iPose${i}`))
 
+/** Hinges of every kind of animal, one after another, so that all of them share one material. */
+const hinges = Array.from({ length: 460 }, () => new Vector4())
+let taken = 0
+
 /** Bends a body at its hinges, then puts it where it stands. */
-function bend(hinges: Vector4[]) {
+function bend() {
   const table = uniformArray(hinges, 'vec4')
   return Fn(() => {
     const p = vec3(positionLocal).toVar()
@@ -49,7 +53,8 @@ function bend(hinges: Vector4[]) {
 }
 
 const tone = four('tone')
-const tint = varying(three('iTint')) as unknown as Vec3
+/** The tint, and how much finer the feathers are than a turkey's. */
+const tint = varying(four('iTint')) as unknown as Vec4
 const along = attribute('along', 'vec2') as unknown as ReturnType<typeof vec2>
 /** 1 on the kind of coat asked for. */
 const is = (kind: number) => step(kind - 0.01, tone.w).mul(step(tone.w, kind + 0.99))
@@ -57,8 +62,8 @@ const much = fract(tone.w.add(0.001))
 const facing = normalView.dot(positionViewDirection).max(0)
 
 /** Feathers like shingles, each with a pale band and a dark rim. They melt together once they are smaller than a pixel. */
-function shingles(small: number) {
-  const at = along.mul(vec2(34, 22).mul(small))
+function shingles() {
+  const at = along.mul(vec2(34, 22).mul(tint.w))
   const row = floor(at.y)
   const cell = vec2(fract(at.x.add(row.mul(0.5))), fract(at.y))
   const x = cell.x.sub(0.5)
@@ -89,18 +94,19 @@ function gloss() {
   return cos(turned).mul(vec3(0.34, 0.45, 0.55)).add(1)
 }
 
-/** `small` makes the feathers finer. */
-function coatMaterial(hinges: Vector4[], small: number): MeshStandardNodeMaterial {
+function coatMaterial(): MeshStandardNodeMaterial {
   const material = new MeshStandardNodeMaterial({ metalness: 0 })
-  material.positionNode = bend(hinges) as never
-  const base = tone.rgb.mul(tint)
+  material.positionNode = bend() as never
+  const base = tone.rgb.mul(tint.rgb)
   const feathered = is(Coat.feathers).add(is(Coat.sheen)).min(1)
-  const shade = mix(float(1), shingles(small), feathered.mul(0.8)).mul(mix(float(1), hair(), is(Coat.fur).mul(much).mul(1.6).min(1)))
+  const shade = mix(float(1), shingles(), feathered.mul(0.8)).mul(mix(float(1), hair(), is(Coat.fur).mul(much).mul(1.6).min(1)))
   const barred = mix(base, vec3(0.62, 0.55, 0.45), barring().mul(is(Coat.bars)).mul(much))
   material.colorNode = vec4(barred.mul(shade).mul(mix(vec3(1), gloss(), is(Coat.sheen).mul(much))), 1) as never
   material.roughnessNode = float(0.88).sub(is(Coat.shine).mul(much).mul(0.8)).sub(is(Coat.sheen).mul(much).mul(0.4)) as never
   return material
 }
+
+let coat: MeshStandardNodeMaterial | null = null
 
 /** Where one animal is and how it holds itself. */
 export interface Stance {
@@ -114,6 +120,8 @@ export interface Stance {
   pivot?: number
   /** Right side up. */
   roll?: number
+  /** Metres off the ground. */
+  lift?: number
   size: number
   pose: Float32Array
 }
@@ -121,27 +129,32 @@ export interface Stance {
 /** Animals of one kind, drawn at once. */
 export class Herd extends Mesh<InstancedBufferGeometry, MeshStandardNodeMaterial> {
   readonly capacity: number
+  private readonly fine: number
   private readonly buffer: InstancedInterleavedBuffer
   private filled = 0
 
-  constructor(name: string, flesh: Flesh, capacity: number, small = 1) {
-    const body = flesh.done()
+  constructor(name: string, flesh: Flesh, capacity: number, fine = 1) {
+    if (taken + flesh.hinges.length > hinges.length) throw new Error('too many hinges')
+    const body = flesh.done(taken)
+    for (const hinge of flesh.hinges) hinges[taken++].copy(hinge)
     const geometry = new InstancedBufferGeometry()
     geometry.index = body.index
     for (const [key, attr] of Object.entries(body.attributes)) geometry.setAttribute(key, attr)
     const buffer = new InstancedInterleavedBuffer(new Float32Array(capacity * STRIDE), STRIDE, 1).setUsage(DynamicDrawUsage) as InstancedInterleavedBuffer
     for (let i = 0; i < 3; i++) geometry.setAttribute(`iRow${i}`, new InterleavedBufferAttribute(buffer, 4, i * 4))
-    geometry.setAttribute('iTint', new InterleavedBufferAttribute(buffer, 3, 12))
+    geometry.setAttribute('iTint', new InterleavedBufferAttribute(buffer, 4, 12))
     for (let i = 0; i < POSE / 4; i++) geometry.setAttribute(`iPose${i}`, new InterleavedBufferAttribute(buffer, 4, 16 + i * 4))
     geometry.instanceCount = 0
-    super(geometry, coatMaterial(flesh.hinges, small))
+    super(geometry, (coat ??= coatMaterial()))
     this.name = name
     this.capacity = capacity
+    this.fine = fine
     this.buffer = buffer
     this.castShadow = true
     this.receiveShadow = true
     // They wander, and there are never many.
     this.frustumCulled = false
+    this.visible = false
   }
 
   /** Start a new frame with nobody in it. */
@@ -156,6 +169,7 @@ export class Herd extends Mesh<InstancedBufferGeometry, MeshStandardNodeMaterial
     const e = place(at).elements
     for (let row = 0; row < 3; row++) for (let k = 0; k < 4; k++) array[o + row * 4 + k] = e[k * 4 + row]
     tint.toArray(array, o + 12)
+    array[o + 15] = this.fine
     ;(array as Float32Array).set(at.pose, o + 16)
   }
 
@@ -172,14 +186,14 @@ export class Herd extends Mesh<InstancedBufferGeometry, MeshStandardNodeMaterial
 }
 
 const matrix = new Matrix4()
-function place({ x, y, z, heading, pitch = 0, pivot = 0, roll = 0, size }: Stance): Matrix4 {
+function place({ x, y, z, heading, pitch = 0, pivot = 0, roll = 0, lift = 0, size }: Stance): Matrix4 {
   const [sh, ch, sp, cp, sr, cr] = [Math.sin(heading), Math.cos(heading), Math.sin(pitch), Math.cos(pitch), Math.sin(roll), Math.cos(roll)]
   // Roll about the spine, then nod, then turn: Ry(-heading) · Rx(pitch) · Rz(roll).
   const k = size
   const [ux, uy, uz] = [k * (-ch * sr - sh * sp * cr), k * (cp * cr), k * (-sh * sr + ch * sp * cr)]
   return matrix.set(
     k * (ch * cr - sh * sp * sr), ux, k * (-sh * cp), x - ux * pivot,
-    k * (cp * sr), uy, k * -sp, y + (k - uy) * pivot,
+    k * (cp * sr), uy, k * -sp, y + lift + (k - uy) * pivot,
     k * (sh * cr + ch * sp * sr), uz, k * (ch * cp), z - uz * pivot,
     0, 0, 0, 1,
   )
