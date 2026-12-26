@@ -650,7 +650,8 @@ export class Hud {
         toast.textContent = ''
       }
     }
-    if (holdCard || this.cardTimer <= 0) return
+    // A story waits under an open menu.
+    if (holdCard || this.cardTimer <= 0 || document.getElementById('menu-sheet')?.hidden === false) return
     this.cardTimer -= dt
     if (this.cardTimer <= 0) this.hideCard()
   }

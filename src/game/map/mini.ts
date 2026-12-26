@@ -44,6 +44,7 @@ export class Mini {
   /** How far below the middle the player stands, in radii: with a way to follow, more of it shows. */
   private low = 0
   private year = 0
+  private n: HTMLCanvasElement | null = null
 
   constructor(canvas: HTMLCanvasElement, chart: Chart) {
     this.canvas = canvas
@@ -139,6 +140,22 @@ export class Mini {
     else mark(g, to, c + (x - c) / over, c + (y - 19 - c) / over, 20)
   }
 
+  /** An N, drawn once: setting a font takes longer than all the rest of the map. */
+  private letter(): HTMLCanvasElement {
+    if (this.n) return this.n
+    const n = document.createElement('canvas')
+    n.width = n.height = 48
+    const g = n.getContext('2d')!
+    g.scale(3, 3)
+    g.font = `800 13px ${UI_FONT}`
+    g.textAlign = 'center'
+    g.fillStyle = INKS.mainName
+    g.fillText('N', 8, 12.6)
+    // Until the font is there it would stay in another one.
+    if (document.fonts.check(g.font)) this.n = n
+    return n
+  }
+
   private north(c: number): void {
     const { g } = this
     const [x, y] = [c - Math.sin(this.turn) * (c - 10), c - Math.cos(this.turn) * (c - 10)]
@@ -146,9 +163,6 @@ export class Mini {
     g.arc(x, y, 8.5, 0, Math.PI * 2)
     g.fillStyle = '#ffffff'
     g.fill()
-    g.font = `800 13px ${UI_FONT}`
-    g.textAlign = 'center'
-    g.fillStyle = INKS.mainName
-    g.fillText('N', x, y + 4.6)
+    g.drawImage(this.letter(), x - 8, y - 8, 16, 16)
   }
 }

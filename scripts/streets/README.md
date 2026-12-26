@@ -37,6 +37,9 @@ Nothing is taken from Google or Apple.
    place and were run once, in that order.
 10. **The dam.** The parking lot along the top of the reservoir's dam stopped at the edge of tile 3_4. `dam.py` drew
    the rest of it into tile 3_5 from the 2018 and 2021 aerials, and evened out the bank at the waterline, once.
+11. **Clear lanes.** `clear.py` moves lanes that strayed off the asphalt back onto it, then moves trunks, signs,
+   poles and hydrants out of the lanes and off the trails: 184 streets, 230 trees and about 70 posts, poles and hydrants. It can be run
+   again after any change to the streets. Bake the bus line of `fixtures.json` again after it.
 
 ## The files
 
