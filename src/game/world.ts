@@ -1,11 +1,10 @@
 import * as THREE from 'three'
 import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
 import { uniform } from 'three/tsl'
-import { WaterMesh } from 'three/addons/objects/WaterMesh.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Blockers, MeshBuilder, drapePath, pointInPoly, tint } from './geom.ts'
 import { Heightfield, F_BUILDING, F_WATER } from './height.ts'
-import { facadeMaterial, foliageMaterial, gradeNight, glassMaterial, waterMaterial, pavingMaterial, hillDry, roadMaterial, roadPaintMaterial, flatworkMaterial, streetMaterial, streetNameTexture, structureMaterial, townLeafMaterial, type Textures } from './materials.ts'
+import { facadeMaterial, foliageMaterial, glassMaterial, pavingMaterial, hillDry, roadMaterial, roadPaintMaterial, flatworkMaterial, streetMaterial, streetNameTexture, structureMaterial, townLeafMaterial, type Textures } from './materials.ts'
 import { dressTown } from './dress.ts'
 import { dressFacade, runsOf, type Front } from './facades.ts'
 import { SignBoard } from './signs.ts'
@@ -50,16 +49,16 @@ import { rest, type Work } from './slices.ts'
 import { START } from './start.ts'
 import { Posts, type PostsFile, type Signal } from './posts.ts'
 import { Halos, dusk } from './halos.ts'
+import { Glints } from './glints.ts'
 import { Lamplight, throughGlass, type Shine } from './lamplight.ts'
 import { StreetLamps } from './lamps.ts'
 import { STRINGS_SINCE, Strings } from './strings.ts'
 import { onTank } from './tanks.ts'
+import { MirrorLake, sound, waterMaterial } from './water.ts'
 import { Wires } from './wires.ts'
 import type { Meta, Road, Season, WaterFile } from './types.ts'
 import type { Quality } from './pipeline.ts'
 
-/** What the reservoir gives back of the noon light. */
-const WATER_COLOR = 0x176e78
 const WHITE = new THREE.Color(0xffffff)
 /** When Highway 24 opened as a freeway through town. */
 const FREEWAY_YEAR = 1957
@@ -136,6 +135,7 @@ export class World {
   lamps: StreetLamps | null = null
   /** What they, the shop windows and the headlamps light up. */
   readonly lamplight: Lamplight
+  readonly glints = new Glints()
   /** Glare that goes on and off with the street lamps. */
   private readonly glare: Halos[] = []
   /** Lights in the boulevard's trees around the holidays. */
@@ -203,8 +203,9 @@ export class World {
   private readonly bushMat: THREE.Material
   private reedMat: THREE.Material
   private reservoir: THREE.Mesh | null = null
-  private reflective: WaterMesh | null = null
-  private readonly sunDir = new THREE.Vector3(0.2, 0.8, 0.3)
+  private reflective: MirrorLake | null = null
+  /** The reservoir is close by and has no mirror of its own, so it needs the last picture. */
+  lakeside = false
   private readonly paperMat: THREE.Material
   /** One material for each skin a downtown building can wear. */
   private readonly skinMats: Record<SkinName, THREE.Material>
@@ -290,7 +291,7 @@ export class World {
       turf: pavingMaterial('grass', 0.95, 0.42),
     }
     this.paverMat = paverMaterial()
-    this.waterMat = waterMaterial(textures.waterNormals)
+    this.waterMat = waterMaterial()
     this.streetMats = { asphalt: streetMaterial(), concrete: flatworkMaterial(), brick: this.paverMat }
     this.roofMat = pavingMaterial('concrete', 0.92, 0.25)
     this.walkMat = pavingMaterial('concrete', 0.92, 0.3)
@@ -344,7 +345,7 @@ export class World {
     this.lamplight.kindle(bart.station.shines)
     this.glare.push(bart.station.halos)
     yield
-    const { lid, plugs } = bart.concourse((poly, top) => this.blockers.add('concourse', poly, top, BART_YEAR), this.decks)
+    const { lid, plugs } = bart.concourse((poly, top) => this.blockers.add('concourse', poly, top, BART_YEAR), (poly, top) => this.blockers.cover('concourse', poly, top, BART_YEAR), this.decks)
     this.root.add(lid, plugs)
     this.tagSpan(plugs, null, BART_YEAR - 1)
     this.bart = bart
@@ -406,7 +407,7 @@ export class World {
     for (const pole of wires.poles) this.poles.push({ x: pole.x, z: pole.z, r: 0.85 })
     yield
     const fixtures = new Fixtures(file, this.height, (x, z, max) => this.nearestRoad(x, z, max))
-    yield* fixtures.build((poly, top, since) => this.blockers.add('fixtures', poly, top, since))
+    yield* fixtures.build((poly, top, since) => this.blockers.add('fixtures', poly, top, since), (poly, top, since) => this.blockers.cover('fixtures', poly, top, since))
     this.tagSpan(fixtures.stops, BUSES_SINCE, null)
     this.finished.push(fixtures.root)
     this.fixtures = fixtures
@@ -594,6 +595,12 @@ export class World {
     return this.posts?.signals ?? []
   }
 
+  /** Start on the streaks that lamps leave on a wet street, with everything that never moves. */
+  glisten(eye: THREE.Vector3, ahead: THREE.Vector3, lit: number, show: number, time: number): void {
+    this.glints.begin(eye, ahead, lit, show)
+    if (show && this.posts?.root.visible) this.posts.lenses.shining(time, eye, 150, (...spark) => this.glints.offer(...spark))
+  }
+
   /** Where traffic halts for a sign, and the way it is going. */
   halts(): readonly { x: number; z: number; dx: number; dz: number }[] {
     return this.posts?.stops ?? []
@@ -665,6 +672,13 @@ export class World {
     const road = this.highway(x, z) ?? over
     if (road === null) return ground
     return (refY === null ? road <= ground + 2.4 : refY > road - 2.1) ? road : ground
+  }
+
+  /** Where a raindrop ends: on the street, a roof, a bridge or the water. */
+  topAt(x: number, z: number): { y: number; water: boolean } {
+    const y = Math.max(this.surface(x, z, Infinity), this.blockers.lidAt(x, z))
+    const water = this.memoryFloor === null && y < this.waterline && (this.height.flag(x, z) & F_WATER) !== 0
+    return { y: water ? this.waterline : y, water }
   }
 
   /** Asphalt under someone at height `y`, on the ground or on a bridge. */
@@ -988,62 +1002,31 @@ export class World {
     return (this.height.flag(x, z) & F_WATER) !== 0 && this.height.sample(x, z) < this.waterLevel - 0.6 && this.deckAt(x, z) === -Infinity
   }
 
-  /** Where the light that glitters on the water comes from, and how bright it is. */
-  setSun(dir: THREE.Vector3, strength: number): void {
-    this.sunDir.copy(dir)
-    if (!this.reflective) return
-    this.reflective.sunDirection.value.copy(dir)
-    this.reflective.sunColor.value.set(0xfff1dd).multiplyScalar(strength)
-    // The color from below the surface is daylight coming back up, and the mesh knows nothing of the light.
-    this.reflective.waterColor.value.set(WATER_COLOR).multiplyScalar(1 - gradeNight.value * 0.96)
-  }
-
-  useReflections(normals: THREE.Texture, scale: number): void {
-    const mesh = this.reservoir
-    if (!mesh) return
-    if (this.reflective) {
-      this.reflective.resolutionScale = scale
-      return
-    }
-    const water = new WaterMesh(mesh.geometry, {
-      waterNormals: normals,
-      sunColor: 0xfff1dd,
-      waterColor: WATER_COLOR,
-      distortionScale: 2.4,
-      alpha: 0.94,
-      size: 0.35,
-      sunDirection: this.sunDir,
-    })
-    water.position.copy(mesh.position)
-    water.rotation.copy(mesh.rotation)
-    water.resolutionScale = scale
-    mesh.parent?.add(water)
-    water.visible = false
-    this.reflective = water
+  useReflections(scale: number): void {
+    if (!this.reservoir || this.reflective) return
+    this.reflective = new MirrorLake(this.reservoir, scale)
+    this.reflective.visible = false
+    this.reservoir.parent?.add(this.reflective)
   }
 
   /** The mirror draws the scene a second time, so it only runs beside the reservoir. */
   private pickWater(eye: THREE.Vector3): void {
     const mesh = this.reservoir
-    if (!mesh || !this.reflective) return
+    if (!mesh) return
     mesh.geometry.boundingSphere ?? mesh.geometry.computeBoundingSphere()
     const ball = mesh.geometry.boundingSphere
     const near = ball !== null && Math.hypot(eye.x - ball.center.x, eye.z + ball.center.y) < ball.radius + 120 && eye.y < mesh.position.y + 90
+    this.lakeside = near && !this.reflective
+    if (!this.reflective) return
     this.reflective.visible = near
     mesh.visible = !near
   }
 
-  /** Drop the reservoir reflector and put the flat water mesh back. */
+  /** Drop the mirror and put the plain water back. */
   clearReflections(): void {
-    const water = this.reflective
-    const mesh = this.reservoir
-    if (!water || !mesh) return
-    mesh.visible = true
-    water.removeFromParent()
-    const material = water.material
-    if (Array.isArray(material)) material.forEach((item) => item.dispose())
-    else material.dispose()
+    this.reflective?.dispose()
     this.reflective = null
+    if (this.reservoir) this.reservoir.visible = true
   }
 
   /** True when the tile under this point is already built, or there is no tile to build. */
@@ -1342,6 +1325,7 @@ export class World {
         widest = body.p.length
         this.reservoir = mesh
         wetBank(level, rim)
+        sound(level, rim, this.height)
       }
       group.add(mesh)
     }
@@ -1380,6 +1364,7 @@ export class World {
     this.lamps = new StreetLamps(this.root, posts.lamps, this.height, this.lampMat)
     this.glare.push(this.lamps.halos)
     this.lamplight.kindle(this.lamps.shines())
+    this.glints.stand(this.lamps.shines(), (x, z) => this.height.sample(x, z))
     for (const lamp of posts.lamps) if (!lamp.hung) this.poles.push({ x: lamp.x, z: lamp.z, r: lamp.acorn ? 0.5 : 0.8 })
     yield* posts.build(file, this.height)
     this.root.add(posts.root)
@@ -1426,6 +1411,7 @@ export class World {
       text: lettering,
       ground,
       block: (poly, top) => this.blockers.add(key, poly, top, null),
+      cover: (poly, top) => this.blockers.cover(key, poly, top),
       // The survey already has every tree in town, in its own spot.
       bush: (x, y, z, wide, tall, tint) => bushes.push({ x, y, z, wide, tall, tint }),
       clump: (x, y, z, wide, tall, tint) => clumps.push({ x, y, z, wide, tall, tint }),

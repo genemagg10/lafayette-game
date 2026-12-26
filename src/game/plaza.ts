@@ -459,6 +459,8 @@ function pioneer(site: Site): void {
   f.gable('shingle', 3.4, 21.6, -18.4, -13.6, 4.6, 1.55, slate, { axis: 's', trim: white, over: 0.35, wall: 'siding', wallColor: hex(CLAP) })
   porch(f, -1, 12.6, 2.75, 2.5, 5, hex(0xe6dcc6), slate)
   porch(f, 23, w + 0.4, 2.8, 1.9, 3, hex(0xe6dcc6), slate)
+  site.cover(f.plot(-1.2, 12.8, 0, 2.5), f.y + 3.1)
+  site.cover(f.plot(22.8, w + 0.6, 0, 1.9), f.y + 3.1)
   f.window(8.5, 9.7, 4.6, 5.5, 0.02, 0.44, white, { cols: 2, rows: 1, floor: 3.3 })
   write(site, f, 0, 4.6, 4.2, 5.2, 0.04, words('SIDEBOARD', { ink: '#33291f', font: SERIF, size: 0.72 }), 0.5)
   write(site, f, 6.4, 11.8, 3.62, 4.3, 0.04, words('PIONEER STORE', { ink: '#6b2620', font: SERIF, size: 0.76 }), 0.4)

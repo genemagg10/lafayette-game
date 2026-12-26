@@ -230,7 +230,7 @@ export class Fixtures {
   }
 
   /** `solid` hears about everything too wide to be a post: an outline, the height of its top, and the year it came. */
-  *build(solid: (poly: number[], top: number, since?: number) => void): Work {
+  *build(solid: (poly: number[], top: number, since?: number) => void, cover: (poly: number[], top: number, since?: number) => void): Work {
     const { file, height } = this
     const paint = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, vertexColors: true })
     this.hydrants = new Instances(hydrant(), paint, 80)
@@ -282,9 +282,12 @@ export class Fixtures {
         // Behind the sign as the bus comes, its back to the shops. The front door opens at the sign.
         const spot = new THREE.Matrix4().makeRotationY(-turn).setPosition(x - ox * 3.1 - Math.sin(turn) * 0.7, y, z - oz * 3.1 + Math.cos(turn) * 0.7)
         shelter(parts, glass, spot)
-        for (const [ax, az, bx, bz] of [[-1.9, 1.42, 1.9, 1.5], [-1.9, 0, -1.8, 1.5], [1.8, 0, 1.9, 1.5]]) {
-          solid([[ax, az], [bx, az], [bx, bz], [ax, bz]].flatMap(([p, q]) => { const c = new THREE.Vector3(p, 0, q).applyMatrix4(spot); return [c.x, c.z] }), y + 2.5, BUSES_SINCE)
-        }
+        const plot = ([ax, az, bx, bz]: number[]) => [[ax, az], [bx, az], [bx, bz], [ax, bz]].flatMap(([p, q]) => {
+          const c = new THREE.Vector3(p, 0, q).applyMatrix4(spot)
+          return [c.x, c.z]
+        })
+        for (const wall of [[-1.9, 1.42, 1.9, 1.5], [-1.9, 0, -1.8, 1.5], [1.8, 0, 1.9, 1.5]]) solid(plot(wall), y + 2.5, BUSES_SINCE)
+        cover(plot([-2.1, -0.37, 2.1, 1.62]), y + 2.56, BUSES_SINCE)
       } else if (kind & 2) bench(parts, new THREE.Matrix4().makeRotationY(-turn).setPosition(x - ox * 1.7, y, z - oz * 1.7))
       if (i % 6 === 5) yield
     }

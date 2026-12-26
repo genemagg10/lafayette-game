@@ -3,6 +3,7 @@ import { float, max, min, mix, positionWorld, smoothstep, step, texture, uniform
 import { loadKtx } from './ktx.ts'
 import { broadGrain, fineNoise, grain, hillDry, macroNoise, turn, type SurfaceName } from './materials.ts'
 import { unpack } from './unpack.ts'
+import { dampened } from './wet.ts'
 
 /**
  * The ground's own colour, from two public aerial surveys with the trees, roofs, cars and shadows
@@ -90,7 +91,7 @@ export function groundMaterial(): MeshStandardNodeMaterial {
   const above = positionWorld.y.sub(lake.level)
   const beside = step(lake.box.x, xz.x).mul(step(lake.box.y, xz.y)).mul(step(xz.x, lake.box.z)).mul(step(xz.y, lake.box.w))
   const damp = smoothstep(0.8, 0.1, above.add(fineNoise(xz.mul(0.31)).sub(0.5).mul(0.7))).mul(beside)
-  mat.colorNode = mix(dry, vec3(0.05, 0.04, 0.026).mul(macro.mul(0.5).add(0.75)), damp.mul(0.9)) as never
+  mat.colorNode = dampened(mix(dry, vec3(0.05, 0.04, 0.026).mul(macro.mul(0.5).add(0.75)), damp.mul(0.9)) as unknown as Vec3) as never
   mat.roughnessNode = mix(float(0.97), float(0.5), damp.mul(damp)) as never
   return mat
 }

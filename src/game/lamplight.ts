@@ -6,6 +6,7 @@ import { ROOM_H, ROOM_W } from './facades.ts'
 import type { Blockers, MeshBuilder } from './geom.ts'
 import type { Heightfield } from './height.ts'
 import type { Work } from './slices.ts'
+import { WetMaterial, wetness } from './wet.ts'
 
 /** Something that shines after dark. `y` is where the light itself is. */
 export interface Shine {
@@ -375,7 +376,7 @@ export class Lamplight extends THREE.Light {
         if (across <= 0) continue
         const near = Math.min(1, (ahead + 0.5) / 2.6)
         const left = 1 - ahead / long
-        const e = power * near * left * left * across * across * (2.2 + 2 / (1 + ((ahead - 7) / 6) ** 2))
+        const e = power * near * left * left * across * across * (1.6 + 1.3 / (1 + ((ahead - 7) / 6) ** 2))
         const k = (j * BEAMS + i) * 4
         beamSum[k] += e
         beamSum[k + 1] += e * sin
@@ -409,8 +410,28 @@ export class Lamplight extends THREE.Light {
     this.beamMap.needsUpdate = true
   }
 
-  /** Give the point being shaded what falls on it, and its shine. */
-  fall({ irradiance, reflectedLight }: Gathered): void {
+  /** The light that passes a point in the air, for rain to catch. */
+  passing(p: Vec3): Vec3 {
+    const uv = p.xz.sub(this.corner).div(SPAN)
+    const level = texture(this.fineMap, vec2(uv.x.mul(0.5), uv.y)).level(float(0))
+    const from = texture(this.fineMap, vec2(uv.x.mul(0.5).add(0.5), uv.y)).level(float(0))
+    const tall = from.z.sub(level.w).max(0.5)
+    const v = vec3(from.x, from.z.sub(p.y.sub(FLOOR)), from.y)
+    const d2 = v.dot(v).add(0.6)
+    const r2 = from.xy.dot(from.xy).add(tall.mul(tall)).add(0.6)
+    const under = smoothstep(-0.5, 0.2, v.y.div(d2.sqrt()))
+    const rim = uv.min(uv.oneMinus())
+    const lamps = level.rgb.div(tall.div(r2.sqrt()).max(0.09)).mul(r2.div(d2).min(6)).mul(under).mul(smoothstep(0.004, 0.11, rim.x.min(rim.y)))
+    const lane = p.xz.sub(this.beamCorner).div(BEAM_SPAN)
+    const side = lane.min(lane.oneMinus())
+    const beam = texture(this.beamMap, lane).level(float(0))
+    const high = p.y.sub(beam.w.mul(63.75).add(this.beamFloor))
+    const lit = beam.x.mul(beam.x).mul(MOST).mul(smoothstep(2.2, 0.6, high)).mul(smoothstep(0.004, 0.02, side.x.min(side.y)))
+    return lamps.add(vec3(1, 0.95, 0.85).mul(lit)).mul(this.power) as Vec3
+  }
+
+  /** Give the point being shaded what falls on it, and its shine. On `wet` ground lamps leave streaks instead, which glints.ts sees to. */
+  fall({ irradiance, reflectedLight }: Gathered, wet: boolean): void {
     const { power, height } = this
     If(power.greaterThan(0.002), () => {
       const [p, n] = [positionWorld, normalWorld]
@@ -455,11 +476,13 @@ export class Lamplight extends THREE.Light {
         const cut = smoothstep(3.4, 0.7, high).mul(0.75).add(smoothstep(1.3, 0.6, high).mul(0.25)).mul(smoothstep(-2, -0.8, high))
         const light = vec3(1, 0.95, 0.85).mul(beam.x.mul(beam.x).mul(MOST)).mul(cut).toVar()
         sum.addAssign(light.mul(n.y.max(0).mul(0.9).add(onto.mul(2.1))))
-        shine.addAssign(gloss(light.mul(2), vec3(toward.x.negate(), 0.05, toward.y.negate()).normalize(), eye))
+        // Where the beams of two cars meet head on, there is no one way the light comes from.
+        const one = smoothstep(0.35, 0.8, toward.length())
+        shine.addAssign(gloss(light.mul(2).mul(one), vec3(toward.x.negate(), 0.05, toward.y.negate()).normalize(), eye))
       })
       sum.addAssign(hallLight(p, n).mul(this.station))
       irradiance.addAssign(sum.mul(power))
-      reflectedLight.directSpecular.addAssign(shine.mul(power))
+      reflectedLight.directSpecular.addAssign(shine.mul(wet ? power.mul(smoothstep(0, 0.4, wetness).oneMinus()) : power))
     })
   }
 }
@@ -565,7 +588,7 @@ class LamplightNode extends AnalyticLightNode<Lamplight> {
   }
 
   setup(builder: NodeBuilder): undefined {
-    this.light!.fall(builder.context as unknown as Gathered)
+    this.light!.fall(builder.context as unknown as Gathered, (builder as unknown as { material: unknown }).material instanceof WetMaterial)
     return undefined
   }
 }

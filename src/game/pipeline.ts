@@ -8,10 +8,12 @@ import {
   UnsignedByteType,
   WebGPURenderer,
   type Camera,
+  type DepthTexture,
   type DirectionalLight,
   type LightShadow,
   type Object3D,
   type PassNode,
+  type PerspectiveCamera,
   type RenderTarget,
 } from 'three/webgpu'
 import {
@@ -45,6 +47,7 @@ import { camPos, camWorld, invProj, overcastShade, shaftColor, shaftGain, sunCli
 import GTAONode from 'three/addons/tsl/display/GTAONode.js'
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
 import { blurAmount, eraFilm, gradeGolden, gradeNight } from './materials.ts'
+import { Mirror } from './mirror.ts'
 import type { Sky } from './sky.ts'
 
 export type Quality = 'low' | 'medium' | 'high'
@@ -113,6 +116,8 @@ export class Picture {
   economy = false
   /** Frames that actually presented. Compile hitches before the first one do not count. */
   presented = 0
+  /** The streets are wet, and look for themselves in the last picture. */
+  wet = false
   /** Run the game without drawing it. */
   held = false
   /** Stop the frame loop. The backend is not safe to render. */
@@ -146,6 +151,7 @@ export class Picture {
    * new one per chain, whatever was being compiled for the old one came to nothing.
    */
   private canvasPass: PassNode | null = null
+  private mirror: Mirror | null = null
   /** When the device was lost, in the last few minutes. */
   private losses: number[] = []
   /** Frames in a row that threw. */
@@ -371,6 +377,8 @@ export class Picture {
     this.chain = []
     this.canvasPass?.dispose()
     this.canvasPass = null
+    this.mirror?.dispose()
+    this.mirror = null
     try {
       this.env?.dispose()
     } catch (err) {
@@ -711,11 +719,19 @@ export class Picture {
     if (this.maybeLose()) return
     try {
       this.pipeline.render()
+      this.reflect()
       this.presented += 1
       this.stumbles = 0
     } catch (err) {
       this.stumble(err)
     }
+  }
+
+  /** Keep this picture for the next one, as long as there is a wet street to see it in. */
+  private reflect(): void {
+    const drawn = this.canvasPass?.renderTarget
+    if (!this.wet || !this.readsDepth || !drawn?.depthTexture) this.mirror?.forget()
+    else (this.mirror ??= new Mirror(drawn.texture, drawn.depthTexture as DepthTexture)).keep(this.renderer, this.camera as PerspectiveCamera)
   }
 
   /**

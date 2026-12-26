@@ -318,7 +318,7 @@ export class Traffic {
     this.world = world
     this.camera = camera
     this.shade = new GroundPatches(scene)
-    this.fleet = new Fleet(scene, base, this.shade, world.lamplight)
+    this.fleet = new Fleet(scene, base, this.shade, world.lamplight, world.glints)
     this.flow = world.freeway ? new Flow(world.freeway) : null
     if (this.flow) this.flow.onHorn = (distance) => this.onHorn?.(distance)
     const drive = chain(roads.filter((r) => r.d === 0 && r.b === 0 && r.w >= 6 && /primary|secondary|tertiary|residential|unclassified/.test(r.t)))

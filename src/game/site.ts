@@ -20,6 +20,8 @@ export interface Site {
   ground(x: number, z: number): number
   /** A wall you bump into. `top` is a height in the world. */
   block(poly: number[], top: number): void
+  /** A canopy or a porch roof. You walk under it, and it keeps the rain off. */
+  cover(poly: number[], top: number): void
   /** A clump of leaves: a shrub, a vine, a hedge. Middle, then how wide and tall it is. */
   bush(x: number, y: number, z: number, wide: number, tall: number, tint?: number): void
   /** A low mound of leaves without a shadow of its own, for beds that take hundreds. */

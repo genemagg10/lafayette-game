@@ -50,6 +50,7 @@ function canopy(site: Site, f: Frame, { wide, long, eave, rise, roof, cover }: C
   for (let i = 0; i < m; i++) for (let j = 0; j < n; j++) f.face('stucco', [lay(i, j + 1), lay(i + 1, j + 1), lay(i + 1, j), lay(i, j)], pad)
   // A level fascia all round, and the pitched roof standing on it.
   const base = eave - 0.62
+  site.cover(f.plot(-w, w, -l, l), f.y + eave + rise / 2)
   f.box('trim', -w + 0.12, w - 0.12, base, eave - 0.1, -l + 0.12, l - 0.12, cream, 't')
   f.gable(cover, -w, w, -l, l, eave - 0.16, rise, hex(roof), { over: 0, wall: 'stucco', wallColor: cream, trim: hex(CREAM, 0.86) })
   for (const [y0, y1] of [[base - 0.02, base + 0.08]]) f.box('trim', -w + 0.08, w - 0.08, y0, y1, -l + 0.08, l - 0.08, hex(band), 't')

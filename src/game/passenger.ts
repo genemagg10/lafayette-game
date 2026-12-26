@@ -10,6 +10,7 @@ const HINT = 1.6
 export class BusSeat extends Vehicle {
   readonly kind = 'car' as const
   readonly long = 12.1
+  override readonly roof = { wide: 2.6, long: 12.1, high: 3.1 }
   bus: Bus | null = null
   /** Whoever sits here has rung the bell. */
   rung = false

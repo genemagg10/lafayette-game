@@ -6,7 +6,6 @@ import {
   ClampToEdgeWrapping,
   DataTexture,
   DoubleSide,
-  LinearSRGBColorSpace,
   MeshStandardNodeMaterial,
   type Node,
   RepeatWrapping,
@@ -55,9 +54,10 @@ import { hash01 } from './math.ts'
 import { town } from './palette.ts'
 import { ROOM_H, ROOM_W } from './facades.ts'
 import { noiseTexture } from './sky.ts'
-import { canopySway, sunDirShade, swayFromHeight, swayFromTip, windStrength, windTime } from './wind.ts'
-import { raised, sunk } from './sink.ts'
+import { canopySway, sunDirShade, swayFromHeight, swayFromTip } from './wind.ts'
+import { raised } from './sink.ts'
 import { SHEET } from './paint.ts'
+import { WetMaterial, dampened, soak, wetness } from './wet.ts'
 
 /** A 1×1 stand-in, so a surface is plain until its map lands. White for a colour map, or three plain numbers. */
 function blank(...data: number[]): DataTexture {
@@ -198,8 +198,6 @@ export function leafCardTexture(): CanvasTexture {
   return leafCard
 }
 
-/** 0 dry, 1 soaked. */
-export const wetness = uniform(0)
 export const gradeGolden = uniform(0)
 export const gradeNight = uniform(0)
 export const blurAmount = uniform(0)
@@ -274,46 +272,7 @@ export function createTextures() {
     ]
     for (const [x, y, w, h] of panes) g.fillRect(x, y, w, h)
   })
-  const soft = canvasTex((g, s) => {
-    const grd = g.createRadialGradient(s / 2, s / 2, 8, s / 2, s / 2, s / 2)
-    grd.addColorStop(0, 'rgba(255,255,255,0.95)')
-    grd.addColorStop(1, 'rgba(255,255,255,0)')
-    g.fillStyle = grd
-    g.fillRect(0, 0, s, s)
-  }, 128)
-  soft.wrapS = ClampToEdgeWrapping
-  soft.wrapT = ClampToEdgeWrapping
-  const waterNormals = canvasTex((g, s) => {
-    const img = g.createImageData(s, s)
-    const waves = Array.from({ length: 22 }, (_, i) => {
-      const angle = hash01(i * 7 + 1) * Math.PI * 2
-      const crests = 2 + hash01(i * 13 + 5) * 13
-      return [Math.round(Math.cos(angle) * crests) || 1, Math.round(Math.sin(angle) * crests), hash01(i * 3) * 6.3]
-    })
-    for (let y = 0; y < s; y++) {
-      for (let x = 0; x < s; x++) {
-        let sx = 0
-        let sy = 0
-        for (const [kx, ky, phase] of waves) {
-          // Slope of a crest that repeats a whole number of times across the tile.
-          const slope = Math.cos(((x * kx + y * ky) / s) * Math.PI * 2 + phase) / Math.hypot(kx, ky) ** 0.35
-          sx += (slope * kx) / Math.hypot(kx, ky)
-          sy += (slope * ky) / Math.hypot(kx, ky)
-        }
-        const i = (y * s + x) * 4
-        img.data[i] = 128 + sx * 21
-        img.data[i + 1] = 128 + sy * 21
-        img.data[i + 2] = 230
-        img.data[i + 3] = 255
-      }
-    }
-    g.putImageData(img, 0, 0)
-  }, 128)
-  waterNormals.generateMipmaps = true
-  waterNormals.colorSpace = LinearSRGBColorSpace
-  waterNormals.wrapS = RepeatWrapping
-  waterNormals.wrapT = RepeatWrapping
-  return { wall, store, windows: windowsEmissive, soft, waterNormals }
+  return { wall, store, windows: windowsEmissive }
 }
 
 export type Textures = ReturnType<typeof createTextures>
@@ -525,8 +484,8 @@ export function houseRoofMaterial(): MeshStandardNodeMaterial {
   const rib = fract(along.div(0.42))
   const seams = smoothstep(0.93, 0.96, rib).mul(0.35).sub(smoothstep(0.02, 0.09, rib).oneMinus().mul(0.3)).mul(closeUp(90)).add(1)
   const look = shingle.mul(patchy).mul(finish(0)).add(tile.mul(patchy).mul(finish(1))).add(speck.mul(finish(2))).add(seams.mul(finish(3)))
-  material.colorNode = paintTint().mul(look) as never
-  material.roughnessNode = float(0.95).sub(finish(3).mul(0.5)).sub(finish(1).mul(0.12)) as never
+  material.colorNode = dampened(paintTint().mul(look) as Node<'vec3'>) as never
+  material.roughnessNode = float(0.95).sub(finish(3).mul(0.5)).sub(finish(1).mul(0.12)).mul(wetness.mul(0.4).oneMinus()) as never
   return material
 }
 
@@ -547,10 +506,11 @@ export function paintMaterial(): MeshStandardNodeMaterial {
 
 /** Driveways, walks and steps. */
 export function concreteMaterial(): MeshStandardNodeMaterial {
-  const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.93, metalness: 0 })
+  const material = new WetMaterial({ color: 0xffffff, roughness: 0.93, metalness: 0 })
   // Laid flat on top, and along the wall on the sides of a step.
   const flat = mix(wallMetres(), vec2(positionWorld.x, positionWorld.z), step(0.5, normalWorldGeometry.y))
-  material.colorNode = vec3(0.5, 0.48, 0.44).mul(grain('concrete', flat.mul(0.3), 0.6)).mul(noiseAt(flat.mul(0.13)).g.mul(0.35).add(0.8)) as never
+  const color = vec3(0.5, 0.48, 0.44).mul(grain('concrete', flat.mul(0.3), 0.6)).mul(noiseAt(flat.mul(0.13)).g.mul(0.35).add(0.8)) as Node<'vec3'>
+  soak(material, { color, roughness: materialRoughness, drink: 0.5, film: 0.19, pools: 0.6 })
   return material
 }
 
@@ -610,33 +570,6 @@ export function glassMaterial(world = false): MeshStandardNodeMaterial {
 
 const ROOM_D = 4
 
-/**
- * Reservoir and ponds. Three layers of the same ripple slide over each other, and the
- * sky in the reflection probe does the rest, so it costs one draw on any device.
- */
-export function waterMaterial(ripples: Texture): MeshStandardNodeMaterial {
-  const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.07, metalness: 0, envMapIntensity: 1.35 })
-  const xz = vec2(positionWorld.x, positionWorld.z)
-  const map = texture(ripples)
-  const slope = (at: unknown) => {
-    const t = map.sample(at as never)
-    return vec2(t.r, t.g).mul(2).sub(1)
-  }
-  const reach = positionWorld.sub(cameraPosition).length()
-  // Far ripples are smaller than a pixel. Flatten them instead of letting them sparkle.
-  const calm = float(60).div(reach.add(60))
-  const near = slope(xz.mul(0.21).add(windTime.mul(vec2(0.021, 0.013)))).add(slope(xz.mul(0.13).yx.add(windTime.mul(vec2(-0.012, 0.017)))))
-  const swell = slope(xz.mul(0.019).add(windTime.mul(0.004)))
-  const n = near.mul(calm).mul(0.16).add(swell.mul(0.05)).mul(windStrength.mul(0.9).add(0.55))
-  material.normalNode = cameraViewMatrix.transformDirection(vec3(n.x, 1, n.y).normalize()) as never
-  const down = positionWorld.sub(cameraPosition).normalize().y.negate().clamp(0, 1)
-  const gust = noiseAt(xz.mul(0.0031).add(windTime.mul(0.0008))).r
-  material.colorNode = mix(vec3(0.03, 0.085, 0.1), vec3(0.045, 0.125, 0.11), down.mul(0.6).add(gust.mul(0.4))) as never
-  // The bank gives way with distance, so the water has to give way as much, or it would climb.
-  material.vertexNode = sunk(vec3(0, 1, 0)) as never
-  return material
-}
-
 /** 24 m of road, repeating. Red: sealed cracks. Green: patches, paler above one half and fresher below. Blue: stains. */
 const wearMap = texture(blank(0, 128, 128))
 
@@ -656,7 +589,7 @@ export async function loadWear(base: string): Promise<void> {
  * Asphalt that has been driven on: tar over the cracks where it is old, squared-off patches, stains.
  * `tone` 1 is an ordinary street, and `old` runs from 0, freshly laid, to 1.
  */
-function driven(material: MeshStandardNodeMaterial, tone: Node<'float'>, old: Node<'float'>): Node<'vec3'> {
+function driven(tone: Node<'float'>, old: Node<'float'>): { color: Node<'vec3'>; roughness: Node<'float'> } {
   const xz = vec2(positionWorld.x, positionWorld.z)
   const turned = turn(xz)
   const cloud = noiseAt(turned.mul(0.037)).r.sub(0.5)
@@ -670,30 +603,31 @@ function driven(material: MeshStandardNodeMaterial, tone: Node<'float'>, old: No
   const tar = smoothstep(0.25, 0.7, worn.r).mul(old.mul(0.62).add(0.06)).mul(seen)
   // Two sizes of the same stones, turned against each other, so the repeat never lines up.
   const stones = mix(grain('asphalt', xz.div(2.4)), grain('asphalt', turned.div(5.3)), float(0.35))
-  const pool = smoothstep(0.5, 0.34, noiseAt(xz.mul(0.021)).r).mul(wetness)
-  material.roughnessNode = mix(materialRoughness.sub(tar.mul(0.3)), float(0.05), pool) as never
-  return mix(materialColor.mul(stones).mul(shade), vec3(0.028, 0.028, 0.03), tar.mul(0.72)) as Node<'vec3'>
+  return {
+    color: mix(materialColor.mul(stones).mul(shade), vec3(0.028, 0.028, 0.03), tar.mul(0.72)) as Node<'vec3'>,
+    roughness: materialRoughness.sub(tar.mul(0.3)) as Node<'float'>,
+  }
 }
 
 /** Asphalt nobody has photographed, light and dark by chance. */
 export function roadMaterial(): MeshStandardNodeMaterial {
-  const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0, vertexColors: true })
+  const material = new WetMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0, vertexColors: true })
   const old = smoothstep(0.4, 0.6, noiseAt(vec2(positionWorld.x, positionWorld.z).mul(0.0043)).r)
-  material.colorNode = driven(material, mix(float(0.84), float(1.08), old), old) as never
+  soak(material, driven(mix(float(0.84), float(1.08), old), old))
   return material
 }
 
 /** Asphalt as light or dark as the aerial survey saw it. Without a curb it frays into the dirt at its edge. */
 export function streetMaterial(): MeshStandardNodeMaterial {
-  const material = new MeshStandardNodeMaterial({ color: town.asphalt, roughness: 0.92, metalness: 0 })
+  const material = new WetMaterial({ color: town.asphalt, roughness: 0.92, metalness: 0 })
   const look = attribute<'vec4'>('look', 'vec4')
   const light = look.x.mul(255 / 128)
   const xz = vec2(positionWorld.x, positionWorld.z)
-  const street = driven(material, light.pow(1.5), smoothstep(0.86, 1.1, light))
+  const street = driven(light.pow(1.5), smoothstep(0.86, 1.1, light))
   const ragged = look.y.mul(12.75).add(noiseAt(xz.mul(0.33)).g.sub(0.5).mul(0.5)).add(noiseAt(xz.mul(1.9)).r.sub(0.5).mul(0.22))
   const frayed = smoothstep(0.42, 0.1, ragged).mul(smoothstep(0.35, 0.1, look.z))
   const litter = vec3(0.17, 0.135, 0.09).mul(noiseAt(xz.mul(0.9)).g.mul(0.7).add(0.6))
-  material.colorNode = mix(street, litter, frayed.mul(0.85)) as never
+  soak(material, { ...street, color: mix(street.color, litter, frayed.mul(0.85)) as Node<'vec3'> })
   return material
 }
 
@@ -709,7 +643,7 @@ function joint(at: Node<'float'>, every: number, width: number): Node<'float'> {
  * gutter. Below 1 it is the curb and its pan, and from 1 up it is the sidewalk.
  */
 export function flatworkMaterial(): MeshStandardNodeMaterial {
-  const material = new MeshStandardNodeMaterial({ color: town.sidewalk, roughness: 0.9, metalness: 0 })
+  const material = new WetMaterial({ color: town.sidewalk, roughness: 0.9, metalness: 0 })
   const [along, out] = [uv().x, uv().y]
   const xz = vec2(positionWorld.x, positionWorld.z)
   const flat = step(0.9, out)
@@ -720,9 +654,7 @@ export function flatworkMaterial(): MeshStandardNodeMaterial {
   const silt = smoothstep(-0.34, -0.02, out).mul(step(out, 0.02)).mul(noiseAt(xz.mul(0.31)).g.mul(0.5).add(0.18))
   const cut = mix(joint(along, 3, 0.012), joint(along, 1.5, 0.014).max(joint(out.sub(1), 1.5, 0.014)), flat)
   const tone = poured.add(stain).add(1).mul(mix(float(1.12), float(1), flat)).mul(silt.oneMinus()).mul(cut.mul(0.55).oneMinus())
-  material.colorNode = materialColor.mul(grain('concrete', xz.mul(0.42))).mul(tone) as never
-  const pool = smoothstep(0.5, 0.34, noiseAt(xz.mul(0.021)).r).mul(wetness)
-  material.roughnessNode = mix(materialRoughness, float(0.05), pool) as never
+  soak(material, { color: materialColor.mul(grain('concrete', xz.mul(0.42))).mul(tone) as Node<'vec3'>, roughness: materialRoughness, drink: 0.5, film: 0.17, pools: 0.7 })
   return material
 }
 
@@ -732,7 +664,7 @@ export function flatworkMaterial(): MeshStandardNodeMaterial {
  * the words and arrows.
  */
 export function roadPaintMaterial(sheet: Texture): MeshStandardNodeMaterial {
-  const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.6, metalness: 0 })
+  const material = new WetMaterial({ color: 0xffffff, roughness: 0.6, metalness: 0 })
   material.transparent = true
   material.depthWrite = false
   const side = attribute<'vec2'>('side', 'vec2')
@@ -749,7 +681,6 @@ export function roadPaintMaterial(sheet: Texture): MeshStandardNodeMaterial {
   const spare = float(0.9).div(pixels.max(0.25))
   material.positionNode = positionGeometry.add(beside.mul(run.x).mul(spare)) as never
   material.vertexNode = raised() as never
-  material.normalNode = transformNormalToView(vec3(0, 1, 0)) as never
   const across = varying(run.x.mul(shape.y.div(100).add(spare)))
   const along = varying(run.y)
   const [inner, outer, period, dash] = [shape.x.div(100), shape.y.div(100), shape.z.div(10), shape.w.div(10)].map((v) => varying(v))
@@ -777,7 +708,8 @@ export function roadPaintMaterial(sheet: Texture): MeshStandardNodeMaterial {
   const paver = step(1.5, tint)
   material.opacityNode = cover.mul(mix(kept, float(0.9), paver)).clamp(0, 1) as never
   const paint = mix(color(town.laneWhite), color(town.laneYellow), step(0.5, tint))
-  material.colorNode = mix(paint.mul(wear.mul(0.24).add(0.84)), color(town.paver).mul(wear.mul(0.5).add(0.72)), paver) as never
+  const laidOn = mix(paint.mul(wear.mul(0.24).add(0.84)), color(town.paver).mul(wear.mul(0.5).add(0.72)), paver) as Node<'vec3'>
+  soak(material, { color: laidOn, roughness: materialRoughness, drink: 0.24, flat: true })
   return material
 }
 
@@ -842,15 +774,15 @@ export function ballastMaterial(): MeshStandardNodeMaterial {
   return material
 }
 
-/** Asphalt or paving in world space, so the grain never stretches along a ribbon. Rain pools in the low noise. */
+/** Paving, a flat roof or turf in world space, so the grain never stretches along a ribbon. */
 export function pavingMaterial(map: SurfaceName, roughness: number, scale: number): MeshStandardNodeMaterial {
-  const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness, metalness: 0, vertexColors: true })
+  const material = new WetMaterial({ color: 0xffffff, roughness, metalness: 0, vertexColors: true })
   const xz = vec2(positionWorld.x, positionWorld.z)
   const wear = noiseAt(xz.mul(0.021)).r
   const patch = noiseAt(xz.mul(0.13)).g
-  material.colorNode = materialColor.mul(grain(map, xz.mul(scale))).mul(wear.mul(0.5).add(patch.mul(0.24)).add(0.64)) as never
-  const pool = smoothstep(0.5, 0.34, wear).mul(wetness)
-  material.roughnessNode = mix(materialRoughness, float(0.05), pool) as never
+  const color = materialColor.mul(grain(map, xz.mul(scale))).mul(wear.mul(0.5).add(patch.mul(0.24)).add(0.64)) as Node<'vec3'>
+  if (map === 'grass') material.colorNode = dampened(color, 0.2) as never
+  else soak(material, { color, roughness: materialRoughness, drink: 0.52, film: 0.16, pools: 0.8 })
   return material
 }
 

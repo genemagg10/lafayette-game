@@ -5,6 +5,7 @@ import { carLamps, carMaterial, glassMaterial } from './carpaint.ts'
 import { SHADOW_LAYER } from './forest.ts'
 import { Instances } from './instances.ts'
 import { Halos, glareMaterial } from './halos.ts'
+import type { Glints } from './glints.ts'
 import type { Lamplight } from './lamplight.ts'
 import type { GroundPatches } from './shade.ts'
 
@@ -64,6 +65,36 @@ const models = new Map<CarKind, Promise<CarModel>>()
 /** Somebody to sit in the ones that are moving. Comes with the sedan. */
 let driver: THREE.BufferGeometry | null = null
 
+/** Where a pair of lamps is: out from the middle of the car, up from the road, and ahead of the middle or behind it. */
+interface Lamps {
+  out: number
+  up: number
+  along: number
+}
+
+/** The headlamps and the tail lamps of each model that is here. */
+const LAMPS = new Map<CarKind, [Lamps, Lamps]>()
+const MIDDLING: [Lamps, Lamps] = [{ out: 0.68, up: 0.7, along: 2.2 }, { out: 0.76, up: 0.93, along: -2.2 }]
+
+/** A model marks every lamp with how it lights up: 1 for a headlamp's beam, a quarter for a tail lamp. */
+function lampsOf(body: THREE.BufferGeometry): [Lamps, Lamps] {
+  const at = body.getAttribute('position')
+  const surf = body.getAttribute('_surf')
+  const middle = (least: number, most: number, other: Lamps): Lamps => {
+    let [n, out, up, along] = [0, 0, 0, 0]
+    for (let i = 0; i < at.count; i++) {
+      const mark = surf.getZ(i)
+      if (mark < least || mark > most) continue
+      n += 1
+      out += Math.abs(at.getX(i))
+      up += at.getY(i)
+      along -= at.getZ(i)
+    }
+    return n ? { out: out / n, up: up / n, along: along / n } : other
+  }
+  return [middle(0.95, 1, MIDDLING[0]), middle(0.2, 0.3, MIDDLING[1])]
+}
+
 /** Places are stored as 16-bit steps, and directions with a spare fourth number that WebGPU has no use for. */
 function unpack(geo: THREE.BufferGeometry, span: number): THREE.BufferGeometry {
   for (const [name, scale] of [['position', span], ['normal', 1]] as const) {
@@ -95,7 +126,9 @@ export function loadCar(base: string, kind: CarKind): Promise<CarModel> {
     found = open(`${base}assets/cars/${kind}.glb`).then(({ part, has, sizes }) => {
       if (has('driver')) driver = part('driver')
       const { radius, track, front, rear, long, wide, seat } = sizes as unknown as CarModel
-      return { body: part('body'), glass: part('glass'), wheel: part('wheel'), mid: part('mid'), far: part('far'), low: part('low'), radius, track, front, rear, long, wide, seat }
+      const body = part('body')
+      LAMPS.set(kind, lampsOf(body))
+      return { body, glass: part('glass'), wheel: part('wheel'), mid: part('mid'), far: part('far'), low: part('low'), radius, track, front, rear, long, wide, seat }
     })
     // Try again the next time somebody asks.
     found.catch(() => models.delete(kind))
@@ -193,6 +226,7 @@ export class Fleet {
   private readonly close: { car: CarState; d: number }[] = []
   private readonly shade: GroundPatches
   private readonly lamplight: Lamplight
+  private readonly glints: Glints
   private readonly halos = new Halos(900, glareMaterial(() => carLamps), true)
   private readonly frame = new THREE.Object3D()
   private readonly axle = new THREE.Object3D()
@@ -202,9 +236,10 @@ export class Fleet {
   private readonly spot = new THREE.Vector3()
   private reach = REACH.high
 
-  constructor(scene: THREE.Scene, base: string, shade: GroundPatches, lamplight: Lamplight) {
+  constructor(scene: THREE.Scene, base: string, shade: GroundPatches, lamplight: Lamplight, glints: Glints) {
     this.shade = shade
     this.lamplight = lamplight
+    this.glints = glints
     scene.add(this.halos.mesh)
     this.frame.rotation.order = 'YXZ'
     this.axle.rotation.order = 'YXZ'
@@ -325,16 +360,18 @@ export class Fleet {
   private glare(car: CarState, eye: THREE.Vector3, d: number): void {
     const [sin, cos] = [Math.sin(car.heading), -Math.cos(car.heading)]
     const facing = ((eye.x - car.x) * sin + (eye.z - car.z) * cos) / Math.max(1, d)
-    const [long, wide] = this.half(car.kind)
     const ahead = facing > 0
+    const lamps = (LAMPS.get(car.kind) ?? MIDDLING)[ahead ? 0 : 1]
     const power = Math.min(1, Math.abs(facing) * 1.6) * (ahead ? 1 : car.brake ? 1.5 : 0.7)
     if (power < 0.05) return
-    const reach = (ahead ? long : -long) * 1.01
+    carGlints(this.glints, car, eye, car.kind, car.brake > 0)
+    // Just off the glass, or half the glare would be inside the car.
+    const reach = lamps.along * 1.02
     const [x, z] = [car.x + sin * reach, car.z + cos * reach]
-    const y = car.y + (ahead ? 0.68 : 0.86) + Math.sin(car.pitch) * reach
+    const y = car.y + lamps.up + Math.sin(car.pitch) * reach
     const pair = d < 160
     for (const side of pair ? [-1, 1] : [0]) {
-      const out = side * (wide - 0.24)
+      const out = side * lamps.out
       const k = pair ? power : power * 1.6
       if (ahead) this.halos.put(x - cos * out, y, z + sin * out, 0.5, k * 1.25, k * 1.18, k * 1.05)
       else this.halos.put(x - cos * out, y, z + sin * out, 0.34, k * 1.1, k * 0.05, k * 0.025)
@@ -399,6 +436,24 @@ const TRAIL_PAINTS = [0xb9a27c, 0x4c5a3d, 0xd1531f, 0x8fa3a8, 0xe9eaea, 0x17181a
 const FLEET_PAINTS = [0xe9eaea, 0xe9eaea, 0xe9eaea, 0x24425e, 0xb8bbbd]
 /** The share of each kind on the street, adding up to 1. */
 const MIX: [CarKind, number][] = [['suv', 0.32], ['sedan', 0.17], ['ev', 0.14], ['hatch', 0.1], ['pickup', 0.09], ['minivan', 0.08], ['offroad', 0.06], ['van', 0.04]]
+
+/** The streaks its lamps leave on a wet street: white from ahead, red from behind. */
+export function carGlints(glints: Glints, car: { x: number; y: number; z: number; heading: number }, eye: THREE.Vector3, kind: CarKind, brake: boolean): void {
+  if (carLamps.value < 0.02) return
+  const [sin, cos] = [Math.sin(car.heading), -Math.cos(car.heading)]
+  const d = Math.max(1, Math.hypot(eye.x - car.x, eye.z - car.z))
+  const facing = ((eye.x - car.x) * sin + (eye.z - car.z) * cos) / d
+  const ahead = facing > 0
+  const power = Math.min(1, Math.abs(facing) * 1.6) * carLamps.value * (ahead ? 15 : brake ? 9 : 4)
+  const lamps = (LAMPS.get(kind) ?? MIDDLING)[ahead ? 0 : 1]
+  const [x, z] = [car.x + sin * lamps.along, car.z + cos * lamps.along]
+  const pair = d < 45
+  for (const side of pair ? [-1, 1] : [0]) {
+    const out = side * lamps.out
+    const k = pair ? power : power * 2
+    glints.offer(x - cos * out, car.y + lamps.up, z + sin * out, k, k * (ahead ? 0.94 : 0.045), k * (ahead ? 0.84 : 0.02))
+  }
+}
 
 /** What a car's headlamps light up. `nose` is how far its front is from its middle. */
 export function headlamps(lamplight: Lamplight, car: { x: number; y: number; z: number; heading: number }, nose = 2.3): void {
