@@ -4,9 +4,10 @@
     python3 scripts/streets/clear.py           # safe to run again after any change to streets or trees
 
 A lane that was measured, or guessed from the width of its street, can run over a curb where the street
-narrows. Each point of it moves sideways by as little as puts a car's width of asphalt around it. A trunk or
-a pole in the way of a car, or of a bike on a trail, steps to the nearest free ground. In `roads.json` only
-`l` changes, so the list of walked streets stays good.
+narrows. Each point of it moves sideways by as little as puts a car's width of asphalt around it, and the whole
+lane stays on one side of a median. A trunk or a pole in the way of a car, or of a bike on a trail, steps to
+the nearest free ground, and so does one that stands on asphalt where an island used to be. In `roads.json`
+only `l` changes, so the list of walked streets stays good.
 """
 import gzip
 import json
@@ -59,6 +60,26 @@ def guess(row):
     return [min(3.1, max(1.55, row["w"] * 0.25))] * 4
 
 
+def through(spots, d, at):
+    """The cheapest way along a street, one spot at each point. It drives over no median and through no house."""
+    total, back = spots[0][:, 1], []
+    for i in range(1, len(spots)):
+        u, v = spots[i - 1][:, 0], spots[i][:, 0]
+        t = np.array([0.2, 0.35, 0.5, 0.65, 0.8])
+        middle, right = at(d[i - 1] + (d[i] - d[i - 1]) * t)
+        off = u[:, None, None] * (1 - t) + v[None, :, None] * t
+        q = middle + right * off[..., None]
+        over = (town.off_street(q[..., 0], q[..., 1], open_air=True) > -0.8) & on_map(q)
+        ways = total[:, None] + 0.3 * abs(u[:, None] - v[None]) + 6 * over.mean(-1)
+        back.append(ways.argmin(0))
+        total = ways.min(0) + spots[i][:, 1]
+    k = int(total.argmin())
+    path = [k]
+    for step in back[::-1]:
+        path.append(int(step[path[-1]]))
+    return np.array([spots[i][k, 0] for i, k in enumerate(path[::-1])])
+
+
 def keep_lanes(row, line):
     length, at = along(line)
     if length < 12:
@@ -71,32 +92,36 @@ def keep_lanes(row, line):
     else:
         lanes = np.repeat(np.array(guess(row), float)[:, None], len(d), 1)
     before = lanes.copy()
-    # Across the street, and a little before and after each point.
+    # Across the street, and halfway to the points before and after.
     across = np.arange(-15, 15.01, 0.25)
     room = np.full((len(d), len(across)), np.inf)
-    for ahead in (-4, -2, 0, 2, 4):
+    for ahead in range(-5, 6):
         spot, right = at(np.clip(d + ahead, 0, length))
         q = spot[:, None] + right[:, None] * across[None, :, None]
-        room = np.minimum(room, np.where(on_map(q), -town.off_street(q[..., 0], q[..., 1]), 9))
+        room = np.minimum(room, np.where(on_map(q), -town.off_street(q[..., 0], q[..., 1], open_air=True), 9))
+    spans = []
     for i in range(len(d)):
         paved = room[i] > 0.1
         starts = np.where(np.diff(np.r_[0, paved.astype(int)]) == 1)[0]
         ends = np.where(np.diff(np.r_[paved.astype(int), 0]) == -1)[0]
-        spans = [(across[a], across[b]) for a, b in zip(starts, ends) if across[b] - across[a] > 1.5]
-        if not spans:
-            continue
-        for way in range(ways):
-            side = 1 if way < 2 else -1
+        spans.append([(across[a], across[b]) for a, b in zip(starts, ends) if across[b] - across[a] > 1.5])
+    for way in range(ways):
+        side = 1 if way < 2 else -1
+        # Where it could go at each point, and what that costs: a step aside, or a change of road.
+        spots = []
+        for i in range(len(d)):
             want = lanes[way, i] * side
-            here = int(np.argmin(abs(across - want)))
-            if room[i, here] >= CLEAR - 0.35:
-                continue
+            free = room[i, int(np.argmin(abs(across - want)))] >= CLEAR - 0.2
             # Far off its own street, a measured lane means nothing.
-            if abs(want) > row["w"] / 2 + 3:
+            if not free and abs(want) > row["w"] / 2 + 3:
                 want = guess(row)[way] * side
-            a, b = min(spans, key=lambda s: max(s[0] - want, want - s[1], 0) + 0.2 * max(s[0], -s[1], 0))
-            a, b = a + CLEAR, b - CLEAR
-            lanes[way, i] = side * ((a + b) / 2 if a > b else min(max(want, a), b))
+            here = []
+            for s0, s1 in spans[i]:
+                a, b = s0 + CLEAR, s1 - CLEAR
+                spot = want if free and s0 <= want <= s1 else (a + b) / 2 if a > b else min(max(want, a), b)
+                here.append((spot, abs(spot - want) + 0.2 * max(s0, -s1, 0)))
+            spots.append(np.array(here or [(want, 0)]))
+        lanes[way] = through(spots, d, at) * side
     if np.abs(lanes - before).max() < 0.2:
         return False
     row["l"] = [int(v) for v in np.round(lanes * 10).ravel()]
@@ -157,9 +182,11 @@ class Way:
                 best = np.minimum(best, np.hypot(np.asarray(x)[..., None] - q[:, 0], np.asarray(z)[..., None] - q[:, 1]).min(-1) - need)
         return best
 
-    def step(self, x, z, r, reach=4.5, snap=None):
-        """The nearest free place for something `r` across its middle, the same place if it is free, or nothing."""
-        if self.room(np.array([x]), np.array([z]))[0] >= r:
+    def step(self, x, z, r, reach=4.5, snap=None, dry=False):
+        """The nearest free place for something `r` across its middle, the same place if it is free, or nothing.
+
+        With `dry` no asphalt is free, lane or not."""
+        if self.room(np.array([x]), np.array([z]))[0] >= r and not (dry and town.off_street(x, z) < -0.3):
             return x, z
         turn = np.linspace(0, 2 * np.pi, 32, endpoint=False)
         for out in np.arange(0.25, reach, 0.25):
@@ -189,9 +216,10 @@ def clear_trees(way):
     for i in np.where(trunk > 0)[0]:
         # Kept in quarter metres from the corner of its own square.
         snap = lambda u, v: (west[i] + np.clip(np.round((u - west[i]) / step), 0, 255) * step, north[i] + np.clip(np.round((v - north[i]) / step), 0, 255) * step)  # noqa: B023, E731
-        spot = way.step(x[i], z[i], trunk[i], snap=snap)
+        spot = way.step(x[i], z[i], trunk[i], snap=snap, dry=True)
         if spot is None:
-            gone[i] = True
+            # Far out on a parking lot it stays, if nobody drives there.
+            gone[i] = way.step(x[i], z[i], trunk[i], reach=0) is None
         elif spot != (x[i], z[i]):
             kept[0, i], kept[1, i] = round((spot[0] - west[i]) / step), round((spot[1] - north[i]) / step)
             moved += 1
@@ -203,7 +231,7 @@ def clear_trees(way):
 
 def clear_posts(way):
     moved = 0
-    places = {"posts": (("stops", 0, 1), ("corners", 0, 1), ("lamps", 0, 1)), "fixtures": (("lines", 0, 3), ("grid", 0, 3), ("hydrants", 0, 2))}
+    places = {"posts": (("signals", 0, 1), ("stops", 0, 1), ("corners", 0, 1), ("lamps", 0, 1)), "fixtures": (("lines", 0, 3), ("grid", 0, 3), ("hydrants", 0, 2))}
     for name, lists in places.items():
         file = DATA / f"{name}.json"
         text = file.read_text()
@@ -212,10 +240,16 @@ def clear_posts(way):
             flat = not isinstance(held[what][0], list)
             for item in [held[what]] if flat else held[what]:
                 for k in range(first, len(item), stride) if name == "fixtures" else [first]:
-                    spot = way.step(item[k], item[k + 1], 0.2, reach=9)
+                    # Lamps may stand out on a parking lot, but not in a gutter.
+                    dry = what != "lamps" or town.off_street(item[k], item[k + 1]) > -1.5
+                    spot = way.step(item[k], item[k + 1], 0.2, reach=20 if what == "hydrants" else 9, dry=dry)
                     if spot is None:
                         print("no room for", what, item[k : k + 2])
                     elif spot != (item[k], item[k + 1]):
+                        if what == "signals":
+                            # The arm reaches out to the left of the traffic, to where it did before.
+                            turn = np.radians(item[2])
+                            item[3] = round(max(3.0, item[3] - (item[0] - spot[0]) * np.cos(turn) - (item[1] - spot[1]) * np.sin(turn)), 1)
                         item[k], item[k + 1] = round(spot[0], 1), round(spot[1], 1)
                         moved += 1
         file.write_text(json.dumps(held, separators=(",", ":"), ensure_ascii=False) + "\n" * text.endswith("\n"))
