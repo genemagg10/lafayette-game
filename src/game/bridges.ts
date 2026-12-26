@@ -107,6 +107,8 @@ const [IN, OUT] = [0.28, 0.3]
 /** Undersides, below the street. */
 const SOFFIT = -0.64
 const BEAM = -0.8
+/** From the ground up to the top of a deck, where there is just enough room to stand under it. */
+const ROOM = 2.3
 
 const CONCRETE = hex(0xb7b0a2)
 const SHADE = hex(0x6f6b62)
@@ -225,6 +227,34 @@ function railing(f: Frame, feet: P[], kind: Rail, below = 0): void {
 function boxAround(points: Point[], more: number): [number, number, number, number] {
   const [x, z] = [points.map((p) => p[0]), points.map((p) => p[1])]
   return [Math.min(...x) - more, Math.min(...z) - more, Math.max(...x) + more, Math.max(...z) + more]
+}
+
+/** A straight piece of deck, told in metres along it and right of its middle. */
+interface Stretch {
+  from: number
+  to: number
+  place(s: number, c: number): Point
+  sides(s: number): [left: number, right: number]
+  level(s: number): number
+}
+
+/** Shut off what lies under a deck where nobody can stand, so that people who walk along the creek keep to the middle. */
+function shutLow(site: Site, height: Heightfield, { from, to, place, sides, level }: Stretch): void {
+  const [left, right] = sides((from + to) / 2)
+  const rows = Math.max(1, Math.round((right - left) / 1.8))
+  const steps = Math.ceil((to - from) / 0.5)
+  const at = (k: number) => lerp(from, to, k / steps)
+  const spot = (s: number, i: number) => place(s, lerp(...sides(s), i / rows))
+  for (let i = 0; i < rows; i++) {
+    const low = (k: number) => level(at(k + 0.5)) - height.sample(...spot(at(k + 0.5), i + 0.5)) < ROOM
+    for (let k = 0; k < steps; k++) {
+      if (!low(k)) continue
+      const [first, start] = [k, at(k)]
+      while (k + 1 < steps && low(k + 1)) k++
+      const end = at(k + 1)
+      site.block([spot(start, i), spot(start, i + 1), spot(end, i + 1), spot(end, i)].flat(), Math.min(level(at(first)), level(end)) - 1.4)
+    }
+  }
 }
 
 /** A street on a concrete deck. Everything about it is told in metres along the street and right of its middle. */
@@ -369,6 +399,14 @@ class StreetBridge implements Bridge, Span {
     this.side(f, this.row.left, -1)
     this.side(f, this.row.right, 1)
     this.underside(f)
+    const cuts = this.slices(1, 0)
+    shutLow(site, this.height, {
+      from: cuts[0].s,
+      to: cuts[cuts.length - 1].s,
+      place: (s, c) => this.place(s, c),
+      sides: (s) => [along(this.row.left, s), along(this.row.right, s)],
+      level: (s) => this.level(s),
+    })
   }
 
   /** The curb, the face of the deck, the railing and the walls at both corners. */
@@ -535,6 +573,8 @@ class Footbridge implements Bridge, Span {
         else this.timber(f, long, y)
       }
       this.seats(f, long, y, ends)
+      const c = this.row.wide / 2
+      shutLow(site, this.height, { from: 0, to: long, place: (s, off) => [f.world([s, 0, off])[0], f.world([s, 0, off])[2]], sides: () => [-c, c], level: y })
     })
   }
 

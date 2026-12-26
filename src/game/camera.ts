@@ -180,9 +180,9 @@ export class ChaseCamera {
         ty = target.y + tall + (dy - tall) * t
       }
     }
-    // A memory is off the map, where the terrain answers with its lowest point, high above the room.
-    const floor = (world.memoryFloor ?? world.height.sample(tx, tz)) + 0.4
-    if (ty < floor) ty = floor
+    // On a bridge with whoever it follows, or under it with them.
+    ty = Math.min(ty, world.soffit(target.x, target.z, target.y) - 0.35, world.soffit(tx, tz, target.y) - 0.35)
+    ty = Math.max(ty, world.surface(tx, tz, target.y + 0.5) + 0.4)
 
     // Going faster must not leave the ride behind.
     const lambda = cine ? 2.1 : 8.5 + pace * (aloft ? 0.6 : 0.3)

@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
 import { uniform } from 'three/tsl'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { Blockers, MeshBuilder, drapePath, pointInPoly, tint } from './geom.ts'
+import { Blockers, MeshBuilder, Outlines, drapePath, tint } from './geom.ts'
 import { Heightfield, F_BUILDING, F_WATER } from './height.ts'
 import { facadeMaterial, foliageMaterial, glassMaterial, pavingMaterial, hillDry, roadMaterial, roadPaintMaterial, flatworkMaterial, streetMaterial, streetNameTexture, structureMaterial, townLeafMaterial, type Textures } from './materials.ts'
 import { dressTown } from './dress.ts'
@@ -195,7 +195,9 @@ export class World {
   wires: Wires | null = null
   private fixtures: Fixtures | null = null
   private readonly poles: { x: number; z: number; r: number }[] = []
-  private readonly drivePolys: number[][] = []
+  private readonly drives = new Outlines()
+  /** Paths to the front doors. */
+  private readonly walks = new Outlines()
   /** Where traffic drives, a point every few metres, x and z in turn. */
   private wheels = new Map<string, number[]>()
   /** Beds, lawns and paving laid by hand, tile by tile, each with the box around it as west, north, east, south. */
@@ -203,8 +205,7 @@ export class World {
   /** Squares of `STAND` metres with what stands in or near them, and what they were worked out from. */
   private readonly stood = new Map<number, Upright[]>()
   private stoodFor: unknown[] = []
-  private readonly driveGrid = new Map<string, number[]>()
-  /** Tiles whose driveways are in `drivePolys`. */
+  /** Tiles whose driveways and front paths are known. */
   private readonly driven = new Set<string>()
   readonly homes: Homes
   /** Downtown, as measured. */
@@ -233,7 +234,7 @@ export class World {
   private readonly paverMat: MeshStandardNodeMaterial
   private readonly streetMats: PavingMaterials
   private readonly paintMat = roadPaintMaterial(symbolSheet(UI_FONT))
-  private readonly edging: Edging = { bricked: inPaved, drive: (x, z) => this.onDrive(x, z) }
+  private readonly edging: Edging = { bricked: inPaved, drive: (x, z) => this.drives.has(x, z) }
   private readonly waterMat: MeshStandardNodeMaterial
   private eraBits: { obj: THREE.Object3D; startYear: number | null; endYear: number | null }[] = []
 
@@ -334,7 +335,7 @@ export class World {
       access: (x, z, max) => this.access(x, z, max),
       onStreet: (x, z) => this.pavement.asphalt(x, z) !== null,
       onTrail: (x, z) => this.onTrail(x, z),
-      inCreek: (x, z) => (this.creeks?.shore(x, z) ?? 9) < 0.6,
+      inCreek: (x, z) => (this.creeks?.shore(x, z) ?? 9) < 0.6 || this.height.filled(x, z) - this.height.sample(x, z) > 0.3,
     }
     this.homes = new Homes(homes.filter(([x, z]) => !onTank(x, z)), height, neighborhood, this.finished)
   }
@@ -729,6 +730,12 @@ export class World {
     return (refY === null ? road <= ground + 2.4 : refY > road - 2.1) ? road : ground
   }
 
+  /** The underside of a small bridge over someone at height `y`, or Infinity in the open. */
+  soffit(x: number, z: number, y: number): number {
+    const floor = this.memoryFloor === null ? this.height.span(x, z) : null
+    return floor !== null && y < floor - HEADROOM ? floor - 0.8 : Infinity
+  }
+
   /** Where a raindrop ends: on the street, a roof, a bridge or the water. */
   topAt(x: number, z: number): { y: number; water: boolean } {
     const y = Math.max(this.surface(x, z, Infinity), this.blockers.lidAt(x, z))
@@ -771,16 +778,18 @@ export class World {
     return this.closestRoad(x, z, max, 2, () => true)
   }
 
-  /** Where something from a house joins the street, which is not on a bridge. */
+  /** Where something from a house joins the street, which is not on a bridge or beside the walls at its ends. */
   private access(x: number, z: number, max: number): ReturnType<World['nearestRoad']> {
     const road = this.nearestRoad(x, z, max)
-    if (!road || this.height.span(road.x, road.z) === null) return road
+    if (!road) return null
+    const bridge = (d: number) => this.height.span(road.x + road.dx * d, road.z + road.dz * d) !== null
+    if (![-5, -2.5, 0, 2.5, 5].some(bridge)) return road
     let best = road
     let least = Infinity
     for (const way of [-1, 1]) {
-      let d = 1
-      while (d < 40 && this.height.span(road.x + road.dx * way * d, road.z + road.dz * way * d) !== null) d++
-      const at = this.nearestRoad(road.x + road.dx * way * (d + 3), road.z + road.dz * way * (d + 3), 6)
+      let d = 0
+      for (let ahead = 0; ahead < 45; ahead++) if (bridge(way * ahead)) d = ahead + 6
+      const at = this.nearestRoad(road.x + road.dx * way * d, road.z + road.dz * way * d, 6)
       const far = at ? Math.hypot(at.x - x, at.z - z) : Infinity
       if (at && far < least) [best, least] = [at, far]
     }
@@ -934,9 +943,9 @@ export class World {
     return { x: hit.x, z: hit.z }
   }
 
-  /** Asphalt, a sidewalk, a house driveway or the freeway. Grass tufts stay off these. */
+  /** Asphalt, a sidewalk, the paving of a house, the freeway or a creek. Grass tufts stay off these. */
   paved(x: number, z: number): boolean {
-    return this.pavement.at(x, z) !== null || this.onDrive(x, z) || this.highway(x, z) !== null || this.height.before(x, z) !== null || this.height.span(x, z) !== null || (this.creeks?.shore(x, z) ?? 1) < 0.2
+    return this.pavement.at(x, z) !== null || this.drives.has(x, z) || this.walks.has(x, z) || this.highway(x, z) !== null || this.height.before(x, z) !== null || this.height.span(x, z) !== null || (this.creeks?.shore(x, z) ?? 1) < 0.2
   }
 
   /** On a bed, a lawn or paving that was laid by hand. */
@@ -944,48 +953,6 @@ export class World {
     const i = Math.floor((x - this.tileset.originX) / this.tileset.tileMeters)
     const j = Math.floor((z - this.tileset.originZ) / this.tileset.tileMeters)
     return this.laid.get(`${i},${j}`)?.some(({ ring, box }) => x > box[0] && x < box[2] && z > box[1] && z < box[3] && within(ring, x, z)) ?? false
-  }
-
-  noteDrives(polys: number[][]): void {
-    for (const poly of polys) {
-      if (poly.length < 6) continue
-      const index = this.drivePolys.length
-      this.drivePolys.push(poly)
-      let minX = Infinity
-      let maxX = -Infinity
-      let minZ = Infinity
-      let maxZ = -Infinity
-      for (let i = 0; i < poly.length; i += 2) {
-        minX = Math.min(minX, poly[i])
-        maxX = Math.max(maxX, poly[i])
-        minZ = Math.min(minZ, poly[i + 1])
-        maxZ = Math.max(maxZ, poly[i + 1])
-      }
-      const i0 = Math.floor(minX / 24)
-      const i1 = Math.floor(maxX / 24)
-      const j0 = Math.floor(minZ / 24)
-      const j1 = Math.floor(maxZ / 24)
-      for (let j = j0; j <= j1; j++) {
-        for (let i = i0; i <= i1; i++) {
-          const id = `${i},${j}`
-          let list = this.driveGrid.get(id)
-          if (!list) {
-            list = []
-            this.driveGrid.set(id, list)
-          }
-          list.push(index)
-        }
-      }
-    }
-  }
-
-  private onDrive(x: number, z: number): boolean {
-    const list = this.driveGrid.get(`${Math.floor(x / 24)},${Math.floor(z / 24)}`)
-    if (!list) return false
-    for (const index of list) {
-      if (pointInPoly(x, z, this.drivePolys[index])) return true
-    }
-    return false
   }
 
   private roadClear(x: number, z: number): boolean {
@@ -1229,7 +1196,7 @@ export class World {
     return best
   }
 
-  /** Last step of the rig: never render from inside a wall or a pole. */
+  /** Last step of the rig: never render from inside a wall or a pole, or from under the floor. */
   escapeRig(x: number, y: number, z: number): { x: number; y: number; z: number } {
     let px = x
     let pz = z
@@ -1257,7 +1224,7 @@ export class World {
         for (const trunk of this.forest?.trunks(px, pz, 0.6) ?? []) if (y < trunk.y + 5) keep(trunk.x, trunk.z, trunk.r + 0.6)
       }
     }
-    const floor = (this.memoryFloor ?? this.height.sample(px, pz)) + 0.55
+    const floor = this.surface(px, pz, y) + 0.55
     return { x: px, y: y < floor ? floor : y, z: pz }
   }
 
@@ -1645,7 +1612,7 @@ export class World {
     this.lamplight.redo(left, near, left + side, near + side)
   }
 
-  /** What a tile owes its houses: solid walls, driveways, cars and garden trees. The houses themselves are in `homes`. */
+  /** What a tile owes its houses: solid walls, driveways, front paths and cars. The houses themselves are in `homes`. */
   private *settle(group: THREE.Group, key: string): Work {
     const { center } = group.userData as { center: { x: number; z: number } }
     const half = this.tileset.tileMeters / 2
@@ -1656,8 +1623,11 @@ export class World {
       if (++count % 8 === 0) yield
     }
     yield
-    const { drives, cars } = yield* this.homes.gardens(...area, 0)
-    if (!this.driven.has(key)) this.noteDrives(drives)
+    const { drives, walks, cars } = yield* this.homes.gardens(...area)
+    if (!this.driven.has(key)) {
+      for (const outline of drives) this.drives.add(outline)
+      for (const outline of walks) this.walks.add(outline)
+    }
     this.driven.add(key)
     const [tx, tz] = key.split(',').map(Number)
     const seen = this.pavement.paint(tx, tz)?.cars.map(([x, z, h]) => ({ x: area[0] + x / 100, z: area[1] + z / 100, heading: (h * Math.PI) / 180 })) ?? []

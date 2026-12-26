@@ -1,6 +1,6 @@
 import { BufferAttribute, BufferGeometry, Mesh, type Group, type Material } from 'three/webgpu'
 import { Floor } from './floor.ts'
-import type { Heightfield } from './height.ts'
+import type { Heightfield, Span } from './height.ts'
 import type { PaintFile } from './paint.ts'
 import { area, faces, shred, type Ring } from './paving.ts'
 import type { Work } from './slices.ts'
@@ -664,8 +664,24 @@ function joints(x: Float32Array, z: Float32Array, rings: Uint16Array, flags: Uin
   return inside
 }
 
+/** The triangles of a tile, without the ones where a path goes over a creek on planks. */
+function offPlanks(index: Uint16Array, x: Float32Array, y: Float32Array, z: Float32Array, spans: Span[]): Uint16Array {
+  const on = (px: number, pz: number) => spans.some((span) => span.floor(px, pz) !== null)
+  const keep: number[] = []
+  for (let i = 0; i < index.length; i += 3) {
+    const at = index.subarray(i, i + 3)
+    const [a, b, c] = at
+    if (on((x[a] + x[b] + x[c]) / 3, (z[a] + z[b] + z[c]) / 3)) continue
+    // One that reaches past the side of the deck would hang down to the creek.
+    if (Math.max(y[a], y[b], y[c]) - Math.min(y[a], y[b], y[c]) > 1 && at.some((k) => on(x[k], z[k]))) continue
+    keep.push(a, b, c)
+  }
+  return Uint16Array.from(keep)
+}
+
 function read(buffer: ArrayBuffer, x0: number, z0: number, height: Heightfield): Tile {
-  const { x, z, rings, edge, curb, tone, flags, index, paint } = open(buffer, x0, z0)
+  const file = open(buffer, x0, z0)
+  const { x, z, rings, edge, curb, tone, flags, paint } = file
   for (const k of joints(x, z, rings, flags, x0, z0)) edge[k] = JOINT * 20
   const n = x.length
   const y = new Float32Array(n)
@@ -680,5 +696,7 @@ function read(buffer: ArrayBuffer, x0: number, z0: number, height: Heightfield):
     look[k * 4 + 2] = curb[k] * 17
     look[k * 4 + 3] = 255
   }
+  const planks = height.footbridges(x0, z0, x0 + SIDE, z0 + SIDE)
+  const index = planks.length ? offPlanks(file.index, x, y, z, planks) : file.index
   return { x0, z0, x, y, z, sunk, look, index, rings, flags, asphalt: new Floor(x0, z0, SIDE, SIDE, x, y, z, index), walks: null, paint, mended: false }
 }

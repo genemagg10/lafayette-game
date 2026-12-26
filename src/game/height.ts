@@ -124,6 +124,12 @@ export class Heightfield {
     return null
   }
 
+  /** Bridges with a floor of their own, and not the asphalt's, that reach into a box. */
+  footbridges(x0: number, z0: number, x1: number, z1: number): Span[] {
+    const all = new Set([...this.spans.values()].flat())
+    return [...all].filter(({ hides, box }) => hides && box[0] < x1 && box[2] > x0 && box[1] < z1 && box[3] > z0)
+  }
+
   /** What a street lies on, and whatever stands beside it: a bridge, or the ground as it was before a creek was dug out. */
   top(x: number, z: number, asphalt = false): number {
     const here = this.spans.get(spanKey(Math.floor(x / SPAN_CELL), Math.floor(z / SPAN_CELL)))
