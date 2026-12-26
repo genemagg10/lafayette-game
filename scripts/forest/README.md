@@ -30,5 +30,6 @@ Trunks that fell inside a wall or a road are moved to its edge. When the streets
 (`scripts/streets`), 2,346 more were moved off the asphalt and 368 dropped, which leaves 85,518.
 The survey skipped whatever stood over a road, so `gaps.py` then went back for the medians and downtown's
 sidewalks, and added 430: 85,940 with the few vines, umbrellas and flags taken out that had passed for trees.
+`scripts/streets/clear.py` then moved 230 trunks off lanes and trails and dropped 5.
 `points.py` fetches the scan's points over any part of town.
 Anything planted since 2018 is missing.
