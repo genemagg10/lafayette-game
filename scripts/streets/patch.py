@@ -141,9 +141,9 @@ class Tile:
         self.rings = [r for r, h in zip(self.rings, hit) if not h] + fresh
         self.changed = True
 
-    def save(self):
-        """Meshes the asphalt inside its edges again. Its inner points stay where they are."""
-        if not self.changed:
+    def save(self, more=()):
+        """Meshes the asphalt inside its edges again. Its inner points stay where they are, and these places on the map join them."""
+        if not self.changed and not len(more):
             return False
         t, org = self.t, self.org
         rim, flags, curb = (np.concatenate(q) for q in zip(*self.rings))
@@ -154,7 +154,7 @@ class Tile:
         after[first + lens - 1] = first
         shapes = self.shapes()
         road = self.road()
-        inner = t['v'][int(t['lens'].sum()):]
+        inner = np.vstack([t['v'][int(t['lens'].sum()):], *(np.round((q - org) * 50) / 50 for q in more)])
         inner = inner[distance(points(inner + org), road) < 1e-6]
         inner = inner[distance(points(inner + org), boundary(road)) > 0.3]
         # A point in every island: in its ring, on no asphalt.
