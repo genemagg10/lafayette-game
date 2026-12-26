@@ -42,7 +42,7 @@
 -697.7 -174.5 | flats
 -734.8 -164.5 | flats
 -755.1 78 | flats
--561.8 -128.1 | clay | Traffic Bar ; Kelly-Moore Paints ; India Palace
+-561.8 -128.1 | clay | Traffic Bar ; Marks Paint
 -523 -103.8 | flats
 -534.9 -75.3 | flats
 -604.8 -94.3 | office
@@ -138,7 +138,7 @@
 1236.6 -557 | shops
 1279.8 -568.2 | chapel | Sinai Memorial Chapel
 1248.7 -623.9 | barbecue | Headlands Brewing
-1235.6 -616.6 | barbecue | Horn Barbecue
+1235.6 -616.6 | barbecue | Mt. Diablo BBQ
 1274.8 -632 | shops | Color Me Kim
 1261.6 -643.9 | shops | SHARP Barber Shop
 1259.9 -667.4 | shops | Locanda Positano
@@ -312,6 +312,17 @@
 
 # The Brant, up since the scan: the lot is a building site in the photograph of 2021
 -307 -325 -276 -335 20 11.5 | brant | The Brant
+
+# Woodbury Highlands, 99 homes up since the scan: the hill is a building site in it and in the photograph of 2021. Two- and
+# three-story rows with garages, flats with covered balconies and a clubhouse are known. Their number and places are a guess.
+-710.5 -292.6 -680.9 -297.3 9 9.3 | rows
+-671.3 -305.2 -637.4 -317.4 9 9.3 | rows
+-626.5 -320 -592.3 -331.3 9 9.3 | rows
+-553.9 -275.4 -543.7 -303.6 9 9.3 | rows
+-722.4 -265.2 -680.9 -271.8 15 9.3 | condos
+-640.6 -290.5 -600.1 -301.5 15 9.3 | condos
+-647.5 -253.6 -606.5 -262.7 15 9.3 | condos
+-581.3 -255 -567.1 -271.8 13 7.2 | clubhouse
 
 # Lumps that the lines above replace: only taken out of homes.json.
 -1503.6 -1859.4 | gone

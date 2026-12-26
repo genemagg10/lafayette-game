@@ -19,7 +19,7 @@ town does not need: the painted ground, the names of places, and the house numbe
 
 ## Where the rest comes from
 
-- **Places:** `places.txt`, 155 of them, picked by hand from the 1,500 or so that Overture Maps lists here
+- **Places:** `places.txt`, 152 of them, picked by hand from the 1,500 or so that Overture Maps lists here
   (CDLA Permissive 2.0; Apache 2.0 for the records from Foursquare). Edit that file to add or move one, then run
   `atlas.py`. A place without coordinates stands where the game puts its sign.
 - **Parks, fields, school grounds:** Overture Maps land use, from OpenStreetMap (ODbL).

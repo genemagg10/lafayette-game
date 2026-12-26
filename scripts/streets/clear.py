@@ -1,4 +1,4 @@
-"""Keeps the way clear: lanes on the asphalt, and trunks and poles out of lanes and trails.
+"""Keeps the way clear: lanes on the asphalt, and trunks and poles out of lanes, trails and walls.
 
     pip install numpy opencv-python-headless shapely
     python3 scripts/streets/clear.py           # safe to run again after any change to streets or trees
@@ -7,7 +7,8 @@ A lane that was measured, or guessed from the width of its street, can run over 
 narrows. Each point of it moves sideways by as little as puts a car's width of asphalt around it, and the whole
 lane stays on one side of a median. A trunk or a pole in the way of a car, or of a bike on a trail, steps to
 the nearest free ground, and so does one that stands on asphalt where an island used to be, on the freeway, or
-under a bridge that it is too tall for. In `roads.json` only `l` changes, so the list of walked streets stays good.
+under a bridge that it is too tall for. The scan saw a tree by its top, and a top can lean over a roof: a trunk that
+came up in a house steps out of it. In `roads.json` only `l` changes, so the list of walked streets stays good.
 """
 import gzip
 import json
@@ -197,17 +198,20 @@ class Way:
         """The nearest free place for something `r` across its middle, the same place if it is free, or nothing.
 
         With `dry` no asphalt is free, lane or not."""
-        if self.room(np.array([x]), np.array([z]))[0] >= r and not (dry and town.off_street(x, z) < -0.3) and not self.shut(x, z, tall):
+        inside = bool(town.indoors(x, z))
+        if self.room(np.array([x]), np.array([z]))[0] >= r and not (dry and town.off_street(x, z) < -0.3) and not inside and not self.shut(x, z, tall):
             return x, z
         turn = np.linspace(0, 2 * np.pi, 32, endpoint=False)
-        for out in np.arange(0.25, reach, 0.25):
-            u, v = x + np.sin(turn) * out, z - np.cos(turn) * out
-            if snap:
-                u, v = snap(u, v)
-            ok = (self.room(u, v) >= r) & (town.off_street(u, v) > min(r, 0.4)) & ~town.indoors(u, v) & ~self.shut(u, v, tall)
-            if ok.any():
-                k = int(np.argmax(np.where(ok, town.off_street(u, v), -np.inf)))
-                return float(u[k]), float(v[k])
+        # With some air to the curb and to the wall. Out of a house, anywhere between the two.
+        for curb, wall in ((min(r, 0.4), r + 0.2), (0, 0))[: 1 + inside]:
+            for out in np.arange(0.25, reach, 0.25):
+                u, v = x + np.sin(turn) * out, z - np.cos(turn) * out
+                if snap:
+                    u, v = snap(u, v)
+                ok = (self.room(u, v) >= r) & (town.off_street(u, v) > curb) & (town.off_walls(u, v) > wall) & ~self.shut(u, v, tall)
+                if ok.any():
+                    k = int(np.argmax(np.where(ok, town.off_street(u, v), -np.inf)))
+                    return float(u[k]), float(v[k])
         return None
 
 
@@ -221,13 +225,15 @@ def clear_trees(way):
     home = np.repeat(np.arange(cols * rows), each)
     west, north = town.WEST + home % cols * square, town.NORTH + home // cols * square
     x, z = west + kept[0] * step, north + kept[1] * step
-    trunk = TRUNK[kept[4] >> 5] * kept[3] * 0.08
+    crown = kept[3] * 0.08
+    trunk = TRUNK[kept[4] >> 5] * crown
+    walled = town.indoors(x, z)
     gone = np.zeros(count, bool)
     moved = 0
-    for i in np.where(trunk > 0)[0]:
+    for i in np.where((trunk > 0) | walled)[0]:
         # Kept in quarter metres from the corner of its own square.
         snap = lambda u, v: (west[i] + np.clip(np.round((u - west[i]) / step), 0, 255) * step, north[i] + np.clip(np.round((v - north[i]) / step), 0, 255) * step)  # noqa: B023, E731
-        spot = way.step(x[i], z[i], trunk[i], snap=snap, dry=True)
+        spot = way.step(x[i], z[i], trunk[i], reach=max(4.5, crown[i]) if walled[i] else 4.5, snap=snap, dry=True)
         if spot is None:
             # Far out on a parking lot it stays, if nobody drives there.
             gone[i] = way.step(x[i], z[i], trunk[i], reach=0) is None

@@ -131,29 +131,43 @@ def walls(houses=True):
     return seen
 
 
-def indoors(x, z):
-    seen = walls()
-    i = np.clip(((np.asarray(x) - WEST) / CELL).astype(int), 0, seen.shape[1] - 1)
-    j = np.clip(((np.asarray(z) - NORTH) / CELL).astype(int), 0, seen.shape[0] - 1)
-    return seen[j, i] > 0
+def _seen(picture, x, z):
+    i = np.clip(((np.asarray(x) - WEST) / CELL).astype(int), 0, picture.shape[1] - 1)
+    j = np.clip(((np.asarray(z) - NORTH) / CELL).astype(int), 0, picture.shape[0] - 1)
+    return picture[j, i]
 
 
-@lru_cache(2)
-def _clearance(open_air=False):
+def _edge(seen):
+    """How many metres each pixel is from what a picture shows, less than nothing on it."""
     import cv2
 
-    seen = np.where(walls() > 0, np.uint8(0), asphalt()) if open_air else asphalt()
     far = (cv2.distanceTransform(255 - seen, cv2.DIST_L2, 5) - cv2.distanceTransform(seen, cv2.DIST_L2, 5)) * CELL
     # That goes from the middle of one pixel to the middle of another, and the edge is halfway.
     return far - np.sign(far) * CELL / 2
 
 
+def indoors(x, z):
+    return _seen(walls(), x, z) > 0
+
+
+@lru_cache(1)
+def _outdoors():
+    return _edge(walls())
+
+
+def off_walls(x, z):
+    """Metres to the eaves of the nearest building, less than nothing under them."""
+    return _seen(_outdoors(), x, z)
+
+
+@lru_cache(2)
+def _clearance(open_air=False):
+    return _edge(np.where(walls() > 0, np.uint8(0), asphalt()) if open_air else asphalt())
+
+
 def off_street(x, z, open_air=False):
     """Metres to the nearest asphalt, less than nothing when standing on it. In the `open_air`, what lies under a roof does not count."""
-    d = _clearance(open_air)
-    i = np.clip(((np.asarray(x) - WEST) / CELL).astype(int), 0, d.shape[1] - 1)
-    j = np.clip(((np.asarray(z) - NORTH) / CELL).astype(int), 0, d.shape[0] - 1)
-    return d[j, i]
+    return _seen(_clearance(open_air), x, z)
 
 
 def step_off(x, z, room):

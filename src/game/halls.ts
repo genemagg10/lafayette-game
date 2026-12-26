@@ -1,5 +1,6 @@
 import type { Look } from './blocks.ts'
 import type { Front } from './facades.ts'
+import { HIGHLANDS, raiseHighlands } from './highlands.ts'
 import { Frame, type Skins } from './kit.ts'
 import { place } from './massing.ts'
 import { hash01 } from './math.ts'
@@ -134,7 +135,6 @@ const INK: Record<string, [paper: string | null, ink: string]> = {
   'Wells Fargo': ['#b41e26', '#f7d04a'],
   'U.S. Post Office': ['#f4f2ec', '#25437c'],
   'Post Office Annex': ['#f4f2ec', '#25437c'],
-  'Round Table Pizza': ['#7a1f24', '#f3e3b5'],
   'Johnny’s Donuts': ['#f6e7ec', '#b0346a'],
   Verizon: ['#1b1b1b', '#f4f4f4'],
   'Jack in the Box': ['#c3252d', '#ffffff'],
@@ -183,6 +183,7 @@ function streetSide(row: ShopRow, { street }: Roads): [number, number] | null {
 export function raiseHall(site: Site, row: HallRow, glazing: Pick<Skins, 'trim' | 'glass' | 'cloth'>, roads: Roads): Front[] {
   if (row.look === 'solar') return sunRoof(site, row), []
   if (row.look === 'tank') return tank(site, row), []
+  if (HIGHLANDS.has(row.look)) return raiseHighlands(site, row, glazing, roads), []
   const salt = saltOf(row)
   const look = lookOf(row, salt)
   if (!look.faces) {
