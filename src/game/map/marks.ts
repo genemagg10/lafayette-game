@@ -64,8 +64,26 @@ export function dot(g: CanvasRenderingContext2D, { kind, done }: Spot, x: number
   g.stroke()
 }
 
+/** Pictures of the bus board by size. Setting a font takes longer than all the rest of the round map. */
+const boards = new Map<number, HTMLCanvasElement>()
+
 /** A bus on its way: a green board with the number of its route. */
 export function board(g: CanvasRenderingContext2D, x: number, y: number, size: number): void {
+  let made = boards.get(size)
+  const side = Math.ceil(size * 1.18) + 6
+  if (!made) {
+    made = document.createElement('canvas')
+    made.width = made.height = side * 3
+    const pen = made.getContext('2d')!
+    pen.scale(3, 3)
+    drawBoard(pen, side / 2, side / 2, size)
+    // Until the font is there the number would stay in another one.
+    if (document.fonts.check(pen.font)) boards.set(size, made)
+  }
+  g.drawImage(made, x - side / 2, y - side / 2, side, side)
+}
+
+function drawBoard(g: CanvasRenderingContext2D, x: number, y: number, size: number): void {
   const [w, h] = [size * 1.18, size * 0.86]
   const plate = (grow: number) => {
     g.beginPath()

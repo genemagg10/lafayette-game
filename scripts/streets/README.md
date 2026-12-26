@@ -35,6 +35,9 @@ Nothing is taken from Google or Apple.
    height of the road surface shows them, `lanes.py` moved the traffic beside them into the painted lanes, and
    `deck.py` took the parking deck on Golden Gate Way out of the bare ground. All three change the files below in
    place and were run once, in that order.
+10. **Clear lanes.** `clear.py` moves lanes that strayed off the asphalt back onto it, then moves trunks, signs,
+   poles and hydrants out of the lanes and off the trails: 184 streets, 230 trees and about 70 posts, poles and hydrants. It can be run
+   again after any change to the streets. Bake the bus line of `fixtures.json` again after it.
 
 ## The files
 
