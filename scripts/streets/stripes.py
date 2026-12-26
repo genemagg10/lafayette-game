@@ -6,7 +6,7 @@ The first survey read the paint from aerial photographs. On the pale concrete of
 it took worn yellow ones for white, and where it had lost a line it sometimes wandered half a lane before it found the
 next. The lanes of this road are 3.73 metres wide from one end of town to the other, and a line keeps its distance from
 the yellow one along the median. So this takes out what runs down the middle of a lane, and draws every other line
-through to where it goes on.
+through to where it goes on. It also paints the crossings where a sidewalk meets a ramp.
 """
 import gzip
 import json
@@ -16,8 +16,13 @@ import shapely
 from scipy.ndimage import gaussian_filter1d, maximum_filter1d
 from spans import CORNER, FILE, Way, areas, even, points, runs, sheet, steps, thin
 
-WHITE, DASHED, YELLOW = 1, 9, 10
+LADDER, DASHED, YELLOW = 7, 9, 10
 """How a line is painted, as in paint.ts."""
+CROSSINGS = [
+    ((-2586.3, -562), (-2581, -558.2)), ((751.5, -704.1), (752.5, -681.2)), ((2505.1, -1191.1), (2507.9, -1197.5)),
+    ((2549.2, -1180), (2555, -1178.2)), ((2539.3, -972), (2545, -969.3)), ((2587.5, -984.4), (2592, -987.3)),
+]
+"""From one end to the other along the middle of each, where the laser hit the white bars."""
 LANE = 3.73
 SIDE = 14.3
 """Metres from the yellow line to where shoulders and ramps begin."""
@@ -137,11 +142,15 @@ def pack(style, p):
 def main():
     file = json.loads(gzip.decompress(FILE.read_bytes()))
     ways = [Way(points(way), 9) for way in file['ways']]
-    faces = [shapely.polygons(np.cumsum(np.reshape(part['v'], (-1, 3)), 0)[np.cumsum(part['t']).reshape(-1, 3)][:, :, :2].astype(float)) for tile in file['tiles'] for part in tile['parts']]
+    faces = []
+    for part in (part for tile in file['tiles'] for part in tile['parts']):
+        v = np.cumsum(np.reshape(part['v'], (-1, 3)), 0)[:, :2].astype(float)
+        faces.append(shapely.polygons(v[np.cumsum(part['t']).reshape(-1, 3)]))
     road = areas(shapely.union_all(np.concatenate(faces), grid_size=1)).buffer(-10)
     shapely.prepare(road)
-    traced = [(row, trace(row, ways)) for row in file['lines']]
+    traced = [(row, trace(row, ways)) for row in file['lines'] if row[0] != LADDER]
     file['lines'] = [row for row, line in traced if not line] + mend([part for _, line in traced if line for part in steady(line)], road)
+    file['lines'] += [pack(LADDER, np.array(ends)) for ends in CROSSINGS]
     FILE.write_bytes(gzip.compress(json.dumps(file, separators=(',', ':')).encode(), 9, mtime=0))
 
 

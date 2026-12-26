@@ -1,6 +1,6 @@
 import type { Forest } from '../forest.ts'
-import { trace as unroll, type FreewayFile } from '../freeway.ts'
-import { STYLES, YELLOW } from '../paint.ts'
+import { CROSSWALK, trace as unroll, type FreewayFile } from '../freeway.ts'
+import { LADDER, STYLES, YELLOW } from '../paint.ts'
 import type { StreetAtlas } from '../streets.ts'
 import type { Road, WaterFile } from '../types.ts'
 import type { AtlasFile } from './atlas.ts'
@@ -185,13 +185,14 @@ export class Chart {
     for (let k = north.length - 2; k >= 0; k -= 2) this.platform.push(north[k], north[k + 1])
     this.decks = file.tiles.map((parts) => ({ parts, path: null, box: { x0: x0 + parts.i * 512, z0: z0 + parts.j * 512, x1: x0 + (parts.i + 1) * 512, z1: z0 + (parts.j + 1) * 512 } }))
     this.stripes = file.lines.map((line) => {
-      const { outer, tint, period = 0, dash = 0, mode } = STYLES[line[0] & 15]
+      const { outer, tint, period = 0, dash = 0, mode } = STYLES[line[0]]
+      const ladder = line[0] === LADDER
       const path = new Path2D()
       const points: number[] = []
       let [x, z] = [0, 0]
       for (let k = 1; k < line.length; k += 2) points.push(x0 + (x += line[k]) / 100, z0 + (z += line[k + 1]) / 100)
       follow(path, points)
-      return { box: boxOf(points, 1), stroke: { path, color: tint === YELLOW ? INKS.yellow : INKS.white, width: Math.min(outer / 50, 0.34), dash: period && !mode ? [dash / 10, (period - dash) / 10] : undefined } }
+      return { box: boxOf(points, 1), stroke: { path, color: tint === YELLOW ? INKS.yellow : INKS.white, width: ladder ? CROSSWALK / 50 : Math.min(outer / 50, 0.34), dash: period && (ladder || !mode) ? [dash / 10, (period - dash) / 10] : undefined } }
     })
   }
 

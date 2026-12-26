@@ -17,7 +17,7 @@ import { Bart } from './bart.ts'
 import { spanVisible } from './eras.ts'
 import { BUSES_SINCE } from './buses.ts'
 import { Fixtures, type FixturesFile } from './fixtures.ts'
-import { Freeway, type FreewayFile } from './freeway.ts'
+import { Freeway, GIRDERS, type FreewayFile } from './freeway.ts'
 import { dressFifties } from './period.ts'
 import { clamp, forwardFromHeading, hash01, headingFromForward, lerp, wrapAngle } from './math.ts'
 import { Homes, type HomeRow, type Neighborhood } from './homes.ts'
@@ -127,8 +127,9 @@ const LANE_CELL = 32
 /** Side of a square of `World.deckGrid`, in metres. */
 const DECK_CELL = 32
 const NO_DECKS: Deck[] = []
-/** Whoever is this far below a bridge, in metres, walks under it. */
+/** Whoever is this far below a bridge, in metres, walks under it. The freeway's have girders. */
 const HEADROOM = 1.7
+const BELOW = 2.1
 /** As steep as a parked car stands. Where it would be more, the stall was traced over a bank or a curb. */
 const STEEP = 0.26
 
@@ -382,6 +383,9 @@ export class World {
     this.root.add(lid, plugs)
     this.tagSpan(plugs, null, BART_YEAR - 1)
     this.bart = bart
+    const shut = (since: number) => (poly: number[], top: number) => this.blockers.add('freeway', poly, top, since)
+    yield* freeway.shut(shut(FREEWAY_YEAR))
+    yield* bart.shut(shut(BART_YEAR))
   }
 
   plant(forest: Forest, quality: Quality): void {
@@ -734,13 +738,17 @@ export class World {
     if (over !== null && this.eraYear < BART_YEAR) ground = over
     const road = this.highway(x, z) ?? over
     if (road === null) return ground
-    return (refY === null ? road <= ground + 2.4 : refY > road - 2.1) ? Math.max(road, deck) : ground
+    return (refY === null ? road <= ground + 2.4 : refY > road - BELOW) ? Math.max(road, deck) : ground
   }
 
-  /** The underside of a small bridge over someone at height `y`, or Infinity in the open. */
+  /** The underside of a bridge over someone at height `y`, or Infinity in the open. */
   soffit(x: number, z: number, y: number): number {
-    const floor = this.memoryFloor === null ? this.height.span(x, z) : null
-    return floor !== null && y < floor - HEADROOM ? floor - 0.8 : Infinity
+    if (this.memoryFloor !== null) return Infinity
+    const deck = this.height.span(x, z)
+    if (deck !== null && y < deck - HEADROOM) return deck - 0.8
+    const road = this.overhead(x, z)
+    // Where the road lies on the ground, nobody is under it.
+    return road !== null && Math.max(y, this.height.sample(x, z)) < road - BELOW ? road - GIRDERS : Infinity
   }
 
   /** Where a raindrop ends: on the street, a roof, a bridge or the water. */
@@ -769,10 +777,16 @@ export class World {
     return this.eraYear >= FREEWAY_YEAR && this.memoryFloor === null
   }
 
-  /** Height of the freeway or the station platform at a place, in the years it was there. */
+  /** Height of the freeway, a bridge of BART or the station platform at a place, in the years it was there. */
   private highway(x: number, z: number): number | null {
     if (this.eraYear < FREEWAY_YEAR) return null
     return (this.eraYear < BART_YEAR ? null : this.bart?.at(x, z)) ?? this.freeway?.at(x, z) ?? null
+  }
+
+  /** The same without the platform, which has a ceiling of its own below it. */
+  private overhead(x: number, z: number): number | null {
+    if (this.eraYear < FREEWAY_YEAR) return null
+    return this.freeway?.at(x, z) ?? (this.eraYear < BART_YEAR ? null : this.bart?.decks.at(x, z)) ?? null
   }
 
   /** On the freeway or the tracks, or right under them, where no animal goes. */

@@ -619,7 +619,8 @@ def girders(bridge, north, south, ground):
     back = np.minimum(LEAN / wide, 0.17)
     made = Concrete()
     # From the top of the south edge, around below, to the top of the north edge.
-    around = [down(across(t, 1), -0.02), down(across(t, 1), LIP), down(across(t, 1 - back), DEPTH), down(across(t, back), DEPTH), down(across(t, 0), LIP), down(across(t, 0), -0.02)]
+    around = [(1, -0.02), (1, LIP), (1 - back, DEPTH), (back, DEPTH), (0, LIP), (0, -0.02)]
+    around = [down(across(t, f), by) for f, by in around]
     for a, b in zip(around, around[1:]):
         made.strip(a, b)
     for end in (0, 1):

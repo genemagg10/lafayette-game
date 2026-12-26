@@ -1,13 +1,13 @@
 """Keeps the way clear: lanes on the asphalt, and trunks and poles out of lanes and trails.
 
-    pip install numpy opencv-python-headless
+    pip install numpy opencv-python-headless shapely
     python3 scripts/streets/clear.py           # safe to run again after any change to streets or trees
 
 A lane that was measured, or guessed from the width of its street, can run over a curb where the street
 narrows. Each point of it moves sideways by as little as puts a car's width of asphalt around it, and the whole
 lane stays on one side of a median. A trunk or a pole in the way of a car, or of a bike on a trail, steps to
-the nearest free ground, and so does one that stands on asphalt where an island used to be. In `roads.json`
-only `l` changes, so the list of walked streets stays good.
+the nearest free ground, and so does one that stands on asphalt where an island used to be, on the freeway, or
+under a bridge that it is too tall for. In `roads.json` only `l` changes, so the list of walked streets stays good.
 """
 import gzip
 import json
@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import shapely
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 import town  # noqa: E402
@@ -160,7 +161,7 @@ def ways(rows):
 
 
 class Way:
-    """Metres from the middle of the nearest lane or trail, less what goes along it needs."""
+    """Metres from the middle of the nearest lane or trail, less what goes along it needs, and where nothing can stand."""
 
     def __init__(self, car, bike):
         import cv2
@@ -168,6 +169,8 @@ class Way:
         self.cell = 0.125
         self.cv2 = cv2
         self.sets = [(self.sort(car), CAR), (self.sort(bike), BIKE)]
+        self.road, self.over = (shape.buffer(0.5) for shape in town.freeway())
+        shapely.prepare([self.road, self.over])
 
     @staticmethod
     def sort(points):
@@ -186,18 +189,22 @@ class Way:
                 best = np.minimum(best, np.hypot(np.asarray(x)[..., None] - q[:, 0], np.asarray(z)[..., None] - q[:, 1]).min(-1) - need)
         return best
 
-    def step(self, x, z, r, reach=4.5, snap=None, dry=False):
+    def shut(self, x, z, tall):
+        """Whether a place is on the freeway, or under one of its bridges and too low for something tall."""
+        return shapely.contains_xy(self.road, x, z) | tall & shapely.contains_xy(self.over, x, z)
+
+    def step(self, x, z, r, reach=4.5, snap=None, dry=False, tall=True):
         """The nearest free place for something `r` across its middle, the same place if it is free, or nothing.
 
         With `dry` no asphalt is free, lane or not."""
-        if self.room(np.array([x]), np.array([z]))[0] >= r and not (dry and town.off_street(x, z) < -0.3):
+        if self.room(np.array([x]), np.array([z]))[0] >= r and not (dry and town.off_street(x, z) < -0.3) and not self.shut(x, z, tall):
             return x, z
         turn = np.linspace(0, 2 * np.pi, 32, endpoint=False)
         for out in np.arange(0.25, reach, 0.25):
             u, v = x + np.sin(turn) * out, z - np.cos(turn) * out
             if snap:
                 u, v = snap(u, v)
-            ok = (self.room(u, v) >= r) & (town.off_street(u, v) > min(r, 0.4)) & ~town.indoors(u, v)
+            ok = (self.room(u, v) >= r) & (town.off_street(u, v) > min(r, 0.4)) & ~town.indoors(u, v) & ~self.shut(u, v, tall)
             if ok.any():
                 k = int(np.argmax(np.where(ok, town.off_street(u, v), -np.inf)))
                 return float(u[k]), float(v[k])
@@ -246,7 +253,8 @@ def clear_posts(way):
                 for k in range(first, len(item), stride) if name == "fixtures" else [first]:
                     # Lamps may stand out on a parking lot, but not in a gutter.
                     dry = what != "lamps" or town.off_street(item[k], item[k + 1]) > -1.5
-                    spot = way.step(item[k], item[k + 1], 0.2, reach=20 if what == "hydrants" else 9, dry=dry)
+                    tall = what not in ("stops", "corners", "hydrants")
+                    spot = way.step(item[k], item[k + 1], 0.2, reach=20 if what == "hydrants" else 9, dry=dry, tall=tall)
                     if spot is None:
                         print("no room for", what, item[k : k + 2])
                     elif spot != (item[k], item[k + 1]):

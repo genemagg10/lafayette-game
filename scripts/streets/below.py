@@ -19,7 +19,7 @@ from scipy.interpolate import PchipInterpolator
 from scipy.ndimage import gaussian_filter1d
 from scipy.spatial import cKDTree
 from shapely import contains_xy, simplify, unary_union
-from shapely.geometry import LineString, MultiLineString, Polygon
+from shapely.geometry import LineString, Polygon
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'forest'))
@@ -31,7 +31,7 @@ from points import fetch  # noqa: E402
 from spans import Surface, even  # noqa: E402
 
 ROADS = town.PUBLIC / 'data/roads.json'
-YELLOW, THIN, WHITE, DASHES, LADDER = 0, 1, 2, 3, 7
+YELLOW, THIN, WHITE, DASHES, STOP = 0, 1, 2, 3, 5
 """Styles of paint, as in paint.ts."""
 LEFT, RIGHT, AHEAD = 11, 12, 13
 """Arrows, as in paint.ts."""
@@ -41,12 +41,13 @@ WALK = CURB | 4 << 5
 """A curb with a sidewalk of 2.25 m right behind it."""
 BESIDE = 9
 """What lies this many metres beside a street belongs to its old edge, and goes."""
-GROUND = 17
-"""The scan's class 2 is ground, and 17 is bridge deck."""
+GROUND = 2
+"""What the scan calls a hit on the ground."""
 
 # Each street has a line down its middle, from north to south, on the map. Everything else is measured along it: how
 # many metres down that line, and how many to its right, which is west. `lanes` are the rows of roads.json, with the
-# left and the right lane of traffic that goes the way of the row, and then of traffic that goes the other way.
+# left and the right lane of traffic that goes the way of the row, and then of traffic that goes the other way. Old
+# lines and arrows go from the strip called `wipe`, and stop bars where nobody has to stop from those called `bars`.
 STREETS = [
     dict(
         name='First Street',
@@ -108,8 +109,10 @@ STREETS = [
                (DASHES, (100, -2.4), (124, -2.7), (150, -2.9), (186, -3.2), (212, -3.8), (227, -4.5))],
         wipe=(16, 228, -4.8, 5.8),
         marks=[(AHEAD, 213, 3, -1), (RIGHT, 212, 6.8, -1)],
-        lanes={1033: ([(80, -0.5), (100, -0.4), (124, -0.7), (150, -1), (186, -1.2), (222, -2)], [(80, -4.3), (100, -4.2), (124, -4.8), (150, -5.2), (186, -5.4), (222, -6.3)],
-                      [(80, 4.7), (100, 3.7), (124, 3.4), (150, 3.1), (186, 2.9), (222, 2.8)], [(80, 4.7), (100, 3.7), (124, 3.4), (150, 3.1), (186, 2.9), (222, 2.8)])},
+        lanes={1033: ([(80, -0.5), (100, -0.4), (124, -0.7), (150, -1), (186, -1.2), (222, -2)],
+                      [(80, -4.3), (100, -4.2), (124, -4.8), (150, -5.2), (186, -5.4), (222, -6.3)],
+                      [(80, 4.7), (100, 3.7), (124, 3.4), (150, 3.1), (186, 2.9), (222, 2.8)],
+                      [(80, 4.7), (100, 3.7), (124, 3.4), (150, 3.1), (186, 2.9), (222, 2.8)])},
     ),
     dict(
         name='Brown Avenue',
@@ -127,7 +130,8 @@ STREETS = [
               (346, -18.5), (354, -20.3), (361, -21.9)],
         west=[(242, 11.9), (258, 11.8), (269, 11.8), (282, 12.3), (295, 12.7), (313, 13), (324, 12.8), (333, 12.5)],
         rim=WALK,
-        isles=[([(240, -0.9), (247, -2), (260, -1.8), (271, -1.6), (287, -1.5), (314, -1.7), (330, -2), (336, -2.9), (342, -3.6), (348, -3.4), (354, -2.6), (357, -1.4)],
+        isles=[([(240, -0.9), (247, -2), (260, -1.8), (271, -1.6), (287, -1.5), (314, -1.7), (330, -2), (336, -2.9), (342, -3.6), (348, -3.4),
+                 (354, -2.6), (357, -1.4)],
                 [(240, -0.2), (247, 0.9), (260, 1.2), (271, 1.4), (287, 1.5), (314, 1.7), (330, 1.7), (342, 1.5), (348, 1.4), (354, 1.1), (357, 0.2)])],
         lines=[(YELLOW, (3, -3.3), (100, -3.3), (180, -3.3), (205, -3.1), (222, -2.4), (238, -1.1)),
                (YELLOW, (3, -1.4), (100, -1.3), (180, -1.2), (205, -1), (222, -0.5), (238, 0)),
@@ -138,6 +142,7 @@ STREETS = [
                (YELLOW, (352, -5.6), (365, -6.8), (384, -6.9), (400, -5.8), (412, -3.2)),
                (YELLOW, (352, 1), (365, 1), (384, 1.9), (400, 3.2), (412, 4.3))],
         wipe=(0, 362, -13, 6),
+        bars=[(380, 392, -6, 14)],
         lanes={1690: ([(30, -5.1), (200, -5), (228, -4.3), (256, -3.7), (290, -3.5), (318, -3.8), (336, -5.8), (352, -8), (366, -9.4), (400, -8.2)],
                       [(30, -8.7), (200, -8.6), (228, -8), (256, -7.3), (290, -7.1), (318, -7.5), (336, -9.4), (352, -12), (366, -13.9), (400, -12.2)]),
                1696: ([(30, 0.6), (200, 0.8), (228, 1.6), (256, 3.1), (290, 3.4), (318, 3.4), (336, 3.2), (366, 3), (384, 3.8), (400, 5.4)],
@@ -170,6 +175,11 @@ class Middle:
         x, z, u, v = (np.interp(s, k, a) for a in (*self.p.T, *self.t.T))
         size = np.hypot(u, v)
         return np.column_stack([x - v / size * c, z + u / size * c])
+
+    def strip(self, first, last, left, right):
+        """The shape between two places along it and two across."""
+        s = np.arange(first, last + 1.0)
+        return Polygon(np.vstack([self.back(s, np.full(len(s), left)), self.back(s, np.full(len(s), right))[::-1]]))
 
     def draw(self, line, step=3.0):
         """A smooth line on the map through places given along and across."""
@@ -250,13 +260,12 @@ def paint(street, middle, tiles):
     """Its lines and arrows, in the place of what the first survey saw there. Gives back the tiles that changed."""
     if 'wipe' not in street:
         return []
-    first, last, left, right = street['wipe']
-    s = np.arange(first, last + 1.0)
-    zone = Polygon(np.vstack([middle.back(s, np.full(len(s), left)), middle.back(s, np.full(len(s), right))[::-1]]))
+    zone = middle.strip(*street['wipe'])
+    bars = [middle.strip(*spot) for spot in street.get('bars', ())]
     lines = [(style, simplify(LineString(middle.draw(q, 1.5)), 0.01)) for style, *q in street['lines']]
     done = []
     for tile in tiles:
-        if not tile.frame.intersects(zone):
+        if not any(tile.frame.intersects(shape) for shape in (zone, *bars)):
             continue
         new = dict(lines=[], marks=[])
         for style, whole in lines:
@@ -273,6 +282,8 @@ def paint(street, middle, tiles):
             # What it drew the last time goes first, because some of it reaches out of that shape.
             held[kind] = [r for r in held[kind] if r not in new[kind]]
         wipe(tile, zone, (YELLOW, THIN, WHITE, DASHES), (LEFT, RIGHT, AHEAD))
+        for shape in bars:
+            wipe(tile, shape, (STOP,), ())
         for kind in new:
             held[kind] += new[kind]
         if json.dumps(held) != before:
@@ -304,7 +315,7 @@ def settle(street, middle, ground):
     edge = [np.array(street[side], float).T for side in ('east', 'west')]
     q = middle.back(np.array([s0 - 14, s1 + 14, s0 - 14, s1 + 14]), np.array([-22, -22, 22, 22]))
     cloud = fetch(*q.min(0), *q.max(0))
-    cloud = cloud[cloud[:, 3] == 2]
+    cloud = cloud[cloud[:, 3] == GROUND]
     s, c = middle.to(cloud)
     east, west = (np.interp(s, *e) for e in edge)
     on = (s > s0 - 12) & (s < s1 + 12) & (c > east + 0.6) & (c < west - 0.6)

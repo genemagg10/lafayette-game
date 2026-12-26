@@ -617,13 +617,16 @@ export function roadMaterial(): MeshStandardNodeMaterial {
   return material
 }
 
-/** Asphalt as light or dark as the aerial survey saw it. Without a curb it frays into the dirt at its edge. */
+/**
+ * Asphalt as light or dark as the aerial survey saw it. Without a curb it frays into the dirt at its edge. On a
+ * bridge it is concrete, and nobody pours tar into that.
+ */
 export function streetMaterial(): MeshStandardNodeMaterial {
   const material = new WetMaterial({ color: town.asphalt, roughness: 0.92, metalness: 0 })
   const look = attribute<'vec4'>('look', 'vec4')
   const light = look.x.mul(255 / 128)
   const xz = vec2(positionWorld.x, positionWorld.z)
-  const street = driven(light.pow(1.5), smoothstep(0.86, 1.1, light))
+  const street = driven(light.pow(1.5), smoothstep(0.86, 1.1, light).mul(look.z.oneMinus()))
   const ragged = look.y.mul(12.75).add(noiseAt(xz.mul(0.33)).g.sub(0.5).mul(0.5)).add(noiseAt(xz.mul(1.9)).r.sub(0.5).mul(0.22))
   const frayed = smoothstep(0.42, 0.1, ragged).mul(smoothstep(0.35, 0.1, look.z))
   const litter = vec3(0.17, 0.135, 0.09).mul(noiseAt(xz.mul(0.9)).g.mul(0.7).add(0.6))

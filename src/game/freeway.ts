@@ -2,7 +2,7 @@ import { BufferAttribute, BufferGeometry, Group, Mesh, type Material } from 'thr
 import { Floor } from './floor.ts'
 import { Guard } from './guard.ts'
 import type { Heightfield } from './height.ts'
-import { Coat, STYLES, closer } from './paint.ts'
+import { Coat, LADDER, STYLES, closer, crossing } from './paint.ts'
 import type { Work } from './slices.ts'
 import { unpack } from './unpack.ts'
 
@@ -47,6 +47,11 @@ const BARRIER = 1
 const PARAPET = 2
 const RAIL = 3
 export const LEDGE = 4
+/** How far the girders of a bridge reach below the road, and how much room it takes to stand under them. */
+export const GIRDERS = 1.75
+const ROOM = 2.3
+/** Half the width of a crossing over a ramp, in centimetres. */
+export const CROSSWALK = 200
 /** Columns under the tracks are this thick, in centimetres. The freeway's are thinner. */
 export const BART_COLUMN = 80
 
@@ -302,6 +307,11 @@ export class Freeway {
     return this.floor.at(x, z)
   }
 
+  /** Shut the banks under its bridges where there is no room to stand. */
+  shut(block: (poly: number[], top: number) => void): Work {
+    return shutBanks(this.file.under, this.floor, this.height, block)
+  }
+
   /** Lay it, a piece at a time. */
   *build(root: Group, mats: FreewayMaterials): Work {
     for (const { position, look, index } of this.pieces.splice(0)) {
@@ -330,6 +340,7 @@ export class Freeway {
     const coats = new Map<string, Coat>()
     const floor = (x: number, z: number) => this.at(x, z) ?? this.height.sample(x, z)
     for (const line of this.file.lines) {
+      const style = line[0] === LADDER ? crossing(LADDER, CROSSWALK) : STYLES[line[0]]
       let [x, z] = [0, 0]
       const points: number[] = []
       for (let k = 1; k < line.length; k += 2) {
@@ -348,7 +359,7 @@ export class Freeway {
         let coat = coats.get(key)
         if (!coat) coats.set(key, (coat = new Coat(floor)))
         const part = close.slice(from * 2, to * 2 + 2)
-        coat.ribbon(part, STYLES[line[0]], along)
+        coat.ribbon(part, style, along)
         for (let k = 2; k < part.length; k += 2) along += Math.hypot(part[k] - part[k - 2], part[k + 1] - part[k - 1])
         from = to
       }
@@ -358,6 +369,32 @@ export class Freeway {
       coat.dry(root, material)
       yield
     }
+  }
+}
+
+/**
+ * Strips a metre wide where the ground comes too close to a bridge to stand under it, each shut up to just below
+ * the road. Whoever climbed the bank any farther would come out on top.
+ */
+export function* shutBanks(shapes: Shape[], floor: Floor, height: Heightfield, block: (poly: number[], top: number) => void): Work {
+  for (const { v } of shapes) {
+    const { x, z } = trace(v, height.originX, height.originZ)
+    const [x0, x1, z0, z1] = [Math.min(...x), Math.max(...x), Math.min(...z), Math.max(...z)].map(Math.round)
+    for (let i = x0; i < x1; i++) {
+      let [from, top] = [z0, Infinity]
+      for (let j = z0; j <= z1; j++) {
+        const road = floor.at(i + 0.5, j + 0.5) ?? Infinity
+        const room = road - height.sample(i + 0.5, j + 0.5)
+        if (room > 0.5 && room < ROOM) {
+          if (top === Infinity) from = j
+          top = Math.min(top, road - 1.4)
+        } else if (top < Infinity) {
+          block([i, from, i + 1, from, i + 1, j, i, j], top)
+          top = Infinity
+        }
+      }
+    }
+    yield
   }
 }
 
