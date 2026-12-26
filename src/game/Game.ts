@@ -37,7 +37,6 @@ import { streamSurfaces } from './cc0.ts'
 import { loadCover, loadGround } from './ground.ts'
 import { digConcourse } from './concourse.ts'
 import { loadFreeway } from './freeway.ts'
-import { addBanners } from './banners.ts'
 import { projectSun, shaftGain, valleyFog } from './wind.ts'
 import { Feel } from './feel.ts'
 import { Garage, CAR_NAMES } from './garage.ts'
@@ -502,9 +501,6 @@ export class Game {
   private furnish(height: Heightfield): void {
     const { world } = this
     world.furnish()
-    world.later((stage) => {
-      addBanners(stage, height)
-    })
     world.later((stage) => {
       this.meadow = new Meadow(stage, height, this.quality)
       this.meadow.keepOff = (x, z) => world.paved(x, z) || world.planted(x, z)

@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { F_BUILDING, F_PARKING, F_ROAD, F_WATER, type Heightfield } from './height.ts'
-import { Cover, groundColour, seasonal } from './ground.ts'
+import { Cover, groundColour, seasonal, soaked } from './ground.ts'
 import { grassMaterial, flowerMaterial, meadowReach } from './materials.ts'
 import { hash01 } from './math.ts'
 import type { Work } from './slices.ts'
@@ -193,9 +193,11 @@ export class Meadow {
     const cover = this.cover?.(x, z) ?? Cover.straw
     if (cover === Cover.paved || (cover === Cover.litter && hash01(seed + 5) > 0.22)) return 0
     const h = this.height
+    const y = h.sample(x, z)
+    if (soaked(x, y, z)) return 0
     SLOPE.set(h.sample(x - 1, z) - h.sample(x + 1, z), 2, h.sample(x, z - 1) - h.sample(x, z + 1)).normalize()
     frame.quaternion.setFromUnitVectors(UP, SLOPE).multiply(SPIN.setFromAxisAngle(UP, n * 40))
-    frame.position.set(x, h.sample(x, z) - 0.02, z)
+    frame.position.set(x, y - 0.02, z)
     const lawn = cover === Cover.lawn
     const tall = lawn ? 0.3 + n * 0.16 : 0.6 + hash01(seed + 3) * 0.75
     frame.scale.set(0.85 + n * 0.45, tall, 0.85 + n * 0.45)
