@@ -45,7 +45,8 @@ export function fences(file: FreewayFile, height: Heightfield): Fence[] {
       for (; ahead < len; ahead += POST) {
         const [px, pz] = [x[k - 1] + (dx * ahead - dz * AWAY * side) / len, z[k - 1] + (dz * ahead + dx * AWAY * side) / len]
         line.x.push(px)
-        line.y.push(height.sample(px, pz))
+        // Over the station's hall it stands on the hall's roof, not on its floor.
+        line.y.push(height.before(px, pz) ?? height.sample(px, pz))
         line.z.push(pz)
       }
       ahead -= len
