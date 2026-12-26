@@ -103,8 +103,7 @@ function eyes(beast: Flesh, [x, y, z]: Vec, r: number, joints: readonly Joint[],
 }
 
 /** A black-tailed deer, the kind that eats the roses here. */
-export function deer(kind: 'doe' | 'buck' | 'fawn'): Flesh {
-  const beast = new Flesh()
+export function deer(beast: Flesh, kind: 'doe' | 'buck' | 'fawn'): Flesh {
   const fur = Coat.fur + 0.45
   const [back, side, belly] = kind === 'fawn' ? [0x8a5a35, 0x9c6a40, 0xd8c3a2] : [0x6d543d, 0x8a6c4e, 0xbfa886]
   const [pale, dark] = [0xd9cab0, 0x2a1f18]
@@ -206,8 +205,7 @@ export interface Breed {
 }
 
 /** A dog about the size of a retriever. */
-export function dog({ fur: back, belly, shaggy, ear, collar, saddle = back, mask = back }: Breed): Flesh {
-  const beast = new Flesh()
+export function dog(beast: Flesh, { fur: back, belly, shaggy, ear, collar, saddle = back, mask = back }: Breed): Flesh {
   const fur = Coat.fur + 0.5
   const deep = shaggy * 0.03
   beast.tube([
@@ -297,8 +295,7 @@ export function dog({ fur: back, belly, shaggy, ear, collar, saddle = back, mask
 }
 
 /** A fox squirrel, rusty with a big tail. */
-export function squirrel(): Flesh {
-  const beast = new Flesh()
+export function squirrel(beast: Flesh): Flesh {
   const [back, belly] = [0x7b5a3c, 0xb9743f]
   const fur = Coat.fur + 0.55
   const sit = beast.hinge([0, 0.055, 0.045], Turn.nod, Paw.sit)

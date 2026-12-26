@@ -79,7 +79,7 @@ interface Kind {
   /** How often it repeats itself from one spot, and the seconds in between. */
   songs: Pair
   rest: Pair
-  from: 'tree' | 'ground' | 'sky' | 'afar'
+  from: 'tree' | 'ground' | 'afar'
 }
 
 const kind = (voice: Voice, home: Four, year: Three, loud: number, songs: Pair, rest: Pair, from: Kind['from'] = 'tree'): Kind => ({ voice, home, year, loud, songs, rest, from })
@@ -95,7 +95,6 @@ const BY_DAY: readonly Kind[] = [
   kind('wrentit', [0, 0.3, 3, 1], [1, 0.8, 1.3], 0.14, [3, 6], [6, 13], 'ground'),
   kind('acorn', [0.2, 1, 4, 1.5], [1, 1, 1], 0.19, [2, 5], [3, 8]),
   kind('quail', [0, 0.6, 2.5, 1], [0.8, 0.2, 1.5], 0.19, [2, 5], [3, 8], 'ground'),
-  kind('hawk', [0.4, 0.6, 2, 1.2], [1, 0.8, 1], 0.5, [1, 3], [6, 14], 'sky'),
   kind('redwing', [0, 0, 0, 6], [0.5, 0.4, 1.8], 0.17, [4, 9], [3, 8]),
   kind('robin', [1, 2, 1, 1], [0.3, 1, 1.3], 0.14, [3, 6], [3, 8]),
   kind('whitecrown', [1, 2, 1.5, 1], [0, 1.4, 0.6], 0.14, [4, 8], [5, 11], 'ground'),
@@ -549,7 +548,7 @@ export class Ambience {
       const { kind, at } = singer
       const d = flat(at, you)
       // Come too close and it slips away.
-      if (!here || (d < 6 && kind.from !== 'sky') || (d > 150 && kind.from !== 'afar') || singer.songs <= 0) {
+      if (!here || d < 6 || (d > 150 && kind.from !== 'afar') || singer.songs <= 0) {
         singers.splice(singers.indexOf(singer), 1)
         continue
       }
@@ -589,7 +588,6 @@ export class Ambience {
       const [x, z] = [ear.x + Math.cos(turn) * r, ear.z + Math.sin(turn) * r]
       return { x, y: town.floor(x, z) + up, z }
     }
-    if (from === 'sky') return off(40 + Math.random() * 70, 45 + Math.random() * 40)
     if (from === 'afar') return voice === 'coyotes' ? off(280 + Math.random() * 200, 4) : off(60 + Math.random() * 110, 0.5)
     if (from === 'ground') return off(12 + Math.random() * 34, 0.4)
     const tree = town.perch(ear.x, ear.z, 10, 62)

@@ -88,6 +88,12 @@ export class Flesh {
   private readonly index: number[] = []
   /** Set while a mirrored copy is made. */
   private flip = 1
+  /** Made with few corners, to be seen from afar. */
+  private readonly lite: boolean
+
+  constructor(lite = false) {
+    this.lite = lite
+  }
 
   hinge(at: Vec, turn: TurnKind, pose: number): Joint {
     this.hinges.push(new Vector4(...at, turn * 16 + pose))
@@ -130,8 +136,9 @@ export class Flesh {
   }
 
   /** A tube through some rings, rounded off at both ends. */
-  tube(rings: readonly Ring[], { joints = [], twin, trunk, coat = 0, sides = 10, between = 2 }: Way = {}): this {
-    const slices = smooth(rings, between, joints.length)
+  tube(rings: readonly Ring[], { joints = [], twin, trunk, coat = 0, sides: around = 10, between = 2 }: Way = {}): this {
+    const sides = this.lite ? Math.max(5, Math.round(around * 0.55)) : around
+    const slices = smooth(rings, this.lite ? 0 : between, joints.length)
     const [head, foot] = [rings[0], rings[rings.length - 1]]
     // Keeps the back on top, whether the tube runs forward or back.
     const right = foot.z - head.z > Math.abs(foot.y - head.y) * 0.5 ? -1 : 1

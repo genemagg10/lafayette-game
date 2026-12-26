@@ -170,8 +170,7 @@ function tail(bird: Flesh, { root, length, wide, count, spread, bands, drop, coa
 }
 
 /** A wild turkey. Rio Grande birds, like all of them here: bronze, with buff tips on the tail. */
-export function turkey(tom: boolean): Flesh {
-  const bird = new Flesh()
+export function turkey(bird: Flesh, tom: boolean): Flesh {
   const bronze = tom ? 0x523a26 : 0x64503b
   const dark = tom ? 0x33231a : 0x4c3b2c
   const puff = bird.hinge([0, 0.5, 0.04], Turn.grow, Wing.puff)
@@ -291,11 +290,11 @@ interface Plumage {
 }
 
 /** A mallard, afloat with the water at y = 0. On land its feet are `DUCK_LEGS` below that. */
-export function mallard(drake: boolean): Flesh {
+export function mallard(bird: Flesh, drake: boolean): Flesh {
   const c: Plumage = drake
     ? { head: 0x1b6b3f, ring: 0xe9e6dc, chest: 0x5a3224, flank: 0xb7b3aa, back: 0x8d8578, belly: 0xc3bfb6, rump: 0x14171a, tail: 0xe4e1d8, wing: 0x92897b, patch: 0x3552b0, bill: 0xc2b13e, feet: 0xd2712d, gleam: 0.85 }
     : { head: 0xa48b67, crown: 0x5d4a35, chest: 0x7e6243, flank: 0x957856, back: 0x6d5439, belly: 0xac9472, rump: 0x6d5439, tail: 0xb39f80, wing: 0x735b40, patch: 0x3552b0, bill: 0xb56f36, feet: 0xd2712d }
-  return waterfowl(c, {
+  return waterfowl(bird, c, {
     neck: [[0.055, -0.115, 0.05, 0.052], [0.1, -0.142, 0.034, 0.036], [0.145, -0.152, 0.027, 0.03], [0.185, -0.158, 0.026, 0.03]],
     head: [0.197, -0.163, 0.0295],
     bill: 0.056,
@@ -304,8 +303,9 @@ export function mallard(drake: boolean): Flesh {
 }
 
 /** A Canada goose, afloat with the water at y = 0. */
-export function goose(): Flesh {
+export function goose(bird: Flesh): Flesh {
   return waterfowl(
+    bird,
     { head: 0x15120f, chest: 0xa99a82, flank: 0x86735d, back: 0x66543f, belly: 0xb7a88f, rump: 0xe8e4d8, tail: 0x15120f, wing: 0x705d48, bill: 0x15120f, feet: 0x1c1916, cheek: 0xece7db },
     { neck: [[0.06, -0.12, 0.052, 0.056], [0.115, -0.158, 0.03, 0.034], [0.18, -0.166, 0.0215, 0.0235], [0.245, -0.168, 0.0195, 0.021], [0.292, -0.176, 0.0205, 0.022]], head: [0.304, -0.186, 0.0245], bill: 0.036, long: 1.02 },
     false,
@@ -315,8 +315,7 @@ export function goose(): Flesh {
 /** How far a duck's feet are below its waterline, in its own size. */
 export const DUCK_LEGS = 0.068
 
-function waterfowl(c: Plumage, { neck: way, head: [hy, hz, hr], bill, long }: { neck: readonly (readonly [y: number, z: number, w: number, h: number])[]; head: readonly [number, number, number]; bill: number; long: number }, curl: boolean): Flesh {
-  const bird = new Flesh()
+function waterfowl(bird: Flesh, c: Plumage, { neck: way, head: [hy, hz, hr], bill, long }: { neck: readonly (readonly [y: number, z: number, w: number, h: number])[]; head: readonly [number, number, number]; bill: number; long: number }, curl: boolean): Flesh {
   const feathers = Coat.feathers + 0.5
   const puff = bird.hinge([0, 0.04, 0.03], Turn.grow, Wing.puff)
   const z = (at: number) => at * long
@@ -389,8 +388,7 @@ function waterfowl(c: Plumage, { neck: way, head: [hy, hz, hr], bill, long }: { 
 }
 
 /** A duckling, afloat. */
-export function duckling(): Flesh {
-  const bird = new Flesh()
+export function duckling(bird: Flesh): Flesh {
   const [down, dark] = [0xe0bd55, 0x6b5330]
   bird.tube([
     { y: 0.018, z: -0.046, w: 0.012, h: 0.013, top: down },
@@ -440,8 +438,7 @@ interface Perching {
 }
 
 /** A crow, a pigeon or any small bird, 1 metre long. It is drawn at its own size. */
-export function perching(c: Perching): Flesh {
-  const bird = new Flesh()
+export function perching(bird: Flesh, c: Perching): Flesh {
   const stout = c.stout ?? 1
   const big = c.big ?? 1
   const coat = Coat.feathers + 0.2
@@ -496,8 +493,7 @@ export function perching(c: Perching): Flesh {
 }
 
 /** A bird of prey, 1 metre from wing tip to wing tip, with the wing at y = 0. */
-export function raptor(kind: 'hawk' | 'vulture'): Flesh {
-  const bird = new Flesh()
+export function raptor(bird: Flesh, kind: 'hawk' | 'vulture'): Flesh {
   const hawk = kind === 'hawk'
   const back = hawk ? 0x5b4431 : 0x211b18
   const belly = hawk ? 0xd8c8ab : 0x1b1614

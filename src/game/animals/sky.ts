@@ -11,17 +11,25 @@ export class Soarers implements Band {
   z: number
   private readonly rings: { r: number; up: number; a: number; way: 1 | -1; v: number; flap: number }[]
   private readonly ground: number
+  /** Seconds until one of them is heard. Vultures have nothing to say. */
+  private cry: number
 
   constructor(members: Animal[], at: { x: number; z: number }, land: Country) {
     this.members = members
     this.x = at.x
     this.z = at.z
     this.ground = land.floor(at.x, at.z, null)
+    this.cry = members[0].kind === 'hawk' ? between(3, 14) : Infinity
     const way = Math.random() < 0.5 ? 1 : -1
     this.rings = members.map((bird, i) => ({ r: between(17, 34), up: 38 + i * between(9, 16), a: between(0, 6.28), way, v: bird.kind === 'hawk' ? between(9, 11) : between(10, 12.5), flap: 0 }))
   }
 
-  update(dt: number, { time }: Now): void {
+  update(dt: number, { time }: Now, land: Country): void {
+    this.cry -= dt
+    if (this.cry < 0) {
+      this.cry = between(11, 34)
+      land.call('hawk', pick(this.members), 0.5)
+    }
     // The bubble of warm air drifts with the breeze.
     this.x += dt * 0.7
     this.z += dt * 0.25

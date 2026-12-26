@@ -1,4 +1,4 @@
-import { Color, Group, Vector3, type Camera } from 'three'
+import { Color, Frustum, Group, Matrix4, Sphere, Vector3, type Camera } from 'three'
 import { Cover } from '../ground.ts'
 import { F_WATER } from '../height.ts'
 import { hash01 } from '../math.ts'
@@ -65,6 +65,9 @@ export class Fauna implements Country {
   private evening = between(6, 25)
   private readonly at = { x: Infinity, z: Infinity }
   private readonly gaze = new Vector3()
+  private readonly frustum = new Frustum()
+  private readonly lens = new Matrix4()
+  private readonly ball = new Sphere()
 
   constructor(world: World, camera: Camera, speak: (voice: Voice, at: { x: number; y: number; z: number }, loud: number) => unknown) {
     this.world = world
@@ -78,9 +81,9 @@ export class Fauna implements Country {
   /** Model every kind, one at a time. */
   *build(): Work {
     for (const [name, kind] of Object.entries(KINDS) as [KindName, (typeof KINDS)[KindName]][]) {
-      const herd = new Herd(name, kind.shape(), 26, 'fine' in kind ? kind.fine : 1)
+      const herd = new Herd(name, kind.shape, 26, 'fine' in kind ? kind.fine : 1)
       this.herds.set(name, herd)
-      this.root.add(herd)
+      this.root.add(...herd.parts)
       yield
     }
   }
@@ -390,12 +393,19 @@ export class Fauna implements Country {
   }
 
   private draw(): void {
-    const { position } = this.camera
+    const { camera, frustum, ball } = this
+    const { position } = camera
     for (const herd of this.herds.values()) herd.begin()
+    frustum.setFromProjectionMatrix(this.lens.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem, camera.reversedDepth)
     for (const { band } of this.bands) {
-      const far = Math.hypot(band.x - position.x, band.z - position.z)
-      if (far > band.leave + 40) continue
-      for (const animal of band.members) this.herds.get(animal.kind)?.put(animal, animal.tint)
+      if (Math.hypot(band.x - position.x, band.z - position.z) > band.leave + 40) continue
+      for (const animal of band.members) {
+        const { x, y, z, kind } = animal
+        const d = Math.hypot(x - position.x, y - position.y, z - position.z)
+        // The shadow of one just out of the picture can still fall into it.
+        if (d > 12 && !frustum.intersectsSphere(ball.set(this.gaze.set(x, y + 0.5, z), 1.6))) continue
+        this.herds.get(kind)?.put(animal, animal.tint, d > KINDS[kind].full)
+      }
     }
     for (const herd of this.herds.values()) herd.send()
     this.leashes.update(this.dogs)

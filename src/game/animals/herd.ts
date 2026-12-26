@@ -1,8 +1,8 @@
-import { DynamicDrawUsage, InstancedBufferGeometry, InstancedInterleavedBuffer, InterleavedBufferAttribute, Matrix4, Mesh, Vector4, type Color } from 'three'
+import { DynamicDrawUsage, InstancedBufferGeometry, type BufferGeometry, InstancedInterleavedBuffer, InterleavedBufferAttribute, Matrix4, Mesh, Vector4, type Color } from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { Fn, attribute, cos, cross, float, floor, fract, fwidth, mix, normalLocal, normalView, positionLocal, positionViewDirection, pow, select, sin, smoothstep, step, uniformArray, varying, vec2, vec3, vec4 } from 'three/tsl'
 import { fineNoise } from '../materials.ts'
-import { Coat, Turn, type Flesh } from './flesh.ts'
+import { Coat, Flesh, Turn } from './flesh.ts'
 
 /** Numbers that say how one animal holds itself. What each means is up to its kind. */
 export const POSE = 16
@@ -126,17 +126,41 @@ export interface Stance {
   pose: Float32Array
 }
 
-/** Animals of one kind, drawn at once. */
-export class Herd extends Mesh<InstancedBufferGeometry, MeshStandardNodeMaterial> {
-  readonly capacity: number
+/** Animals of one kind. The near ones are drawn in full and cast a shadow. The rest have few corners and none. */
+export class Herd {
+  readonly parts: readonly [near: Crowd, far: Crowd]
+
+  constructor(name: string, shape: (body: Flesh) => Flesh, capacity: number, fine = 1) {
+    const [full, lite] = [shape(new Flesh()), shape(new Flesh(true))]
+    const first = taken
+    if (first + full.hinges.length > hinges.length) throw new Error('too many hinges')
+    for (const hinge of full.hinges) hinges[taken++].copy(hinge)
+    this.parts = [new Crowd(name, full.done(first), capacity, fine, true), new Crowd(`${name} far off`, lite.done(first), capacity, fine, false)]
+  }
+
+  /** Start a new frame with nobody in it. */
+  begin(): void {
+    for (const part of this.parts) part.begin()
+  }
+
+  put(at: Stance, tint: Color, far: boolean): void {
+    this.parts[far ? 1 : 0].put(at, tint)
+  }
+
+  /** Send everybody to the graphics card. */
+  send(): void {
+    for (const part of this.parts) part.send()
+  }
+}
+
+/** Bodies of one shape, drawn at once. */
+class Crowd extends Mesh<InstancedBufferGeometry, MeshStandardNodeMaterial> {
+  private readonly capacity: number
   private readonly fine: number
   private readonly buffer: InstancedInterleavedBuffer
   private filled = 0
 
-  constructor(name: string, flesh: Flesh, capacity: number, fine = 1) {
-    if (taken + flesh.hinges.length > hinges.length) throw new Error('too many hinges')
-    const body = flesh.done(taken)
-    for (const hinge of flesh.hinges) hinges[taken++].copy(hinge)
+  constructor(name: string, body: BufferGeometry, capacity: number, fine: number, shadow: boolean) {
     const geometry = new InstancedBufferGeometry()
     geometry.index = body.index
     for (const [key, attr] of Object.entries(body.attributes)) geometry.setAttribute(key, attr)
@@ -150,14 +174,13 @@ export class Herd extends Mesh<InstancedBufferGeometry, MeshStandardNodeMaterial
     this.capacity = capacity
     this.fine = fine
     this.buffer = buffer
-    this.castShadow = true
+    this.castShadow = shadow
     this.receiveShadow = true
-    // They wander, and there are never many.
+    // Whoever is out of the picture is left out before this.
     this.frustumCulled = false
     this.visible = false
   }
 
-  /** Start a new frame with nobody in it. */
   begin(): void {
     this.filled = 0
   }
@@ -173,7 +196,6 @@ export class Herd extends Mesh<InstancedBufferGeometry, MeshStandardNodeMaterial
     ;(array as Float32Array).set(at.pose, o + 16)
   }
 
-  /** Send everybody to the graphics card. */
   send(): void {
     const { buffer, geometry, filled } = this
     if (!filled && !geometry.instanceCount) return

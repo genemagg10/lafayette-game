@@ -79,6 +79,8 @@ Keepsakes are optional and remembered in this browser: six brass medallions on t
 
 **Directions** start from any place on the map, or from a tap anywhere on it. They follow the lanes of the real streets, mind the one-way ones, take the freeway where that is quicker, and park a car or lean a bike where the last stretch is a path. Each way of getting there shows how long it takes in the game. Under way a green sign names the next turn, blue arrows lie on the road ahead, and a wrong turn just finds another way.
 
+**Neighbors.** Wild turkeys graze the front lawns of Happy Valley, black-tailed deer come down from the hills early and late, mallards and geese keep to the reservoir, pigeons to Plaza Park, and vultures and hawks ride the warm air. In spring the toms fan their tails and the ducks have ducklings, in summer the deer have fawns. Walk and they step aside, run and they scatter. Cars stop for them, and nothing is ever hit. A short note says who somebody is the first time you meet. Four people in town walk a dog, and each dog has a name. Press E to pet it.
+
 A glowing door stands at a landmark that has a splat capture. Walk up and the scan fades in against the mesh town, depth-tested so a wall in front of it still wins. Press E to step through. The street gives way to the photoreal capture, and the door behind you steps back out. The plaza door is a stand-in until a real Lafayette scan arrives: the lion there is not the fountain.
 
 ## Accuracy and playability
@@ -250,7 +252,7 @@ Every tier ends in the same colour grade, worked out in display space so the lig
 
 Computers start on Sharpest and phones on Balanced. If the frame rate drops, the game gives up sharpness first, then shadows and bloom, then a tier, and takes them back when the picture has been smooth for a while. A phone in low-power mode draws 30 frames a second whatever the game does, so it is left alone. Settings (F3) has the time of day, the weather, the hills and the picture, plus a list of places. The fps line and the WebGPU adapter dump stay behind `?debug`. `?gpu=webgl` starts on WebGL, `?gpu=lose` drops the device twice so recovery can be checked, and `?gpu=info` prints the adapter line.
 
-The sun follows the real Lafayette solar position. One wind bends the grass, the crowns, the boulevard flags, and Milo’s cape or Juniper’s scarf together. Summer hills go gold, winter hills go green, and spring adds flowers. The skyline is the real one, from Mt. Diablo to the bay, and fades with the distance. At dusk a V of geese crosses, the street lamps come on, and cars switch on their headlamps. Settings has a button for each season. The colors, lettering and pieces of the interface are described in [docs/interface.md](docs/interface.md).
+The sun follows the real Lafayette solar position. One wind bends the grass, the crowns, the boulevard flags, and Milo’s cape or Juniper’s scarf together. Summer hills go gold, winter hills go green, and spring adds flowers. The skyline is the real one, from Mt. Diablo to the bay, and fades with the distance. At dusk geese cross in a V, the street lamps come on, and cars switch on their headlamps. Settings has a button for each season. The colors, lettering and pieces of the interface are described in [docs/interface.md](docs/interface.md).
 
 ### Loading
 
@@ -270,6 +272,14 @@ Terrain is one heightfield. Buildings stream by tile. Cars, crowds, trees, lamps
 `scripts/forest` finds the town's trees in the laser scan and makes `public/assets/forest`: where each one stands (442 KB before packing), ten tree meshes in two sizes, their leaves, and pictures of each from 24 sides for the distance. [Its README](scripts/forest/README.md) says how. `src/game/forest.ts` draws them: whole trees close by, lighter ones further off, and pictures past that, faded from one to the next so nothing pops.
 
 `scripts/land` makes `public/assets/land`: `ground.py` the colors of the ground, `far.py` the hills beyond the map, `asphalt.py` the grain and the cracks of the roads. Each says at the top what it needs. `src/game/ground.ts` and `src/game/horizon.ts` draw them. In winter one rule in `ground.ts` turns whatever is straw-colored green, near and far.
+
+### Sound
+
+No recordings. `src/game/voices.ts` writes every bird, frog, cricket, bark, creek, train and stretch of traffic from scratch, in a worker, the first time it is needed. `src/game/ambience.ts` decides who is heard: birds sing from real trees, suited to the season and the hour, creeks and the freeway sound from the nearest point of the real ones, and a wall, a car's windows or a memory shuts them out. What you hear from an animal you can see comes from that animal.
+
+### Animals
+
+`src/game/animals` builds each body out of rounded tubes and thin sheets with hinges in them (`flesh.ts`, `birds.ts`, `beasts.ts`), so there is nothing to download, and bends it on the graphics card (`herd.ts`). `kinds.ts` lists them. `fauna.ts` says where each kind lives: every square of town either has a flock or not, the same one each time, and it is put there while you look elsewhere. `flock.ts`, `deer.ts`, `raft.ts`, `sky.ts`, `perched.ts`, `squirrel.ts` and `dog.ts` are how they behave.
 
 ### Models
 
