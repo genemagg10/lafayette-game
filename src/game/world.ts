@@ -33,7 +33,7 @@ import { SKINS, makeSkins, type SkinName, type Skins } from './kit.ts'
 import { landmarkAt, looseLandmarks } from './landmarks.ts'
 import { Pavement, type Edging, type PavingMaterials } from './pavement.ts'
 import { bends } from './roads.ts'
-import { area, drape, faces, heart, toEdge, within, type Ring } from './paving.ts'
+import { area, drape, faces, heart, share, toEdge, within, type Ring } from './paving.ts'
 import { plantIsland } from './planting.ts'
 import { layPaint, symbolSheet } from './paint.ts'
 import { layTrails, trailMaterial } from './trails.ts'
@@ -1540,8 +1540,8 @@ export class World {
     for (const rim of this.pavement.islands(tx, tz)) {
       // The plaza lays its own, and what stands under a station's canopy is no garden. A few islands were
       // measured where cars drive, so they stay bare.
-      const [x, z] = heart(rim)
-      if (laid.some(({ ring }) => within(ring, x, z)) || this.height.flag(x, z) & F_BUILDING || this.drivenOver(rim)) continue
+      const taken = (x: number, z: number) => laid.some(({ ring }) => within(ring, x, z)) || (this.height.flag(x, z) & F_BUILDING) !== 0
+      if (share(rim, taken) > 0.5 || this.drivenOver(rim)) continue
       plantIsland(site, rim)
       yield
     }

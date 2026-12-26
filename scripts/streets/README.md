@@ -4,7 +4,7 @@ What this folder is about: every patch of asphalt in Lafayette in the shape a pu
 its curbs, sidewalks and paint, the ground it lies on, Highway 24 with its bridges, and BART through the middle.
 
 The scripts that first measured it are working notes, not tidied yet, so this describes the steps and the files.
-Only step 9 has its scripts here. The game never runs them.
+Steps 9 and up have their scripts here. The game never runs them.
 
 ## Where it comes from
 
@@ -37,11 +37,29 @@ Nothing is taken from Google or Apple.
    place and were run once, in that order.
 10. **The dam.** The parking lot along the top of the reservoir's dam stopped at the edge of tile 3_4. `dam.py` drew
    the rest of it into tile 3_5 from the 2018 and 2021 aerials, and evened out the bank at the waterline, once.
-11. **Clear lanes.** `clear.py` moves lanes that strayed off the asphalt back onto it, then moves trunks, signs,
-   poles and hydrants out of the lanes and off the trails: 184 streets, 230 trees and about 70 posts, poles and hydrants. It can be run
-   again after any change to the streets. Bake the bus line of `fixtures.json` again after it.
+11. **Clear lanes.** `clear.py` moves lanes that strayed off the asphalt, over a median or through a house back onto
+   open road, each on its own side, then moves trunks, signs, signals, lamps, poles and hydrants out of the lanes and
+   off the trails. It can be run again after any change to the streets. Bake the bus line of `fixtures.json` again
+   after it.
 12. **Lamps in the lots.** `lots.py` puts 319 lamps at the heads of the stall rows, about 25 m apart. Neither the map
    nor the scan has them, so they are a guess, and it can be run again.
+
+13. **The boulevard by the Oakwood club.** The first survey had taken the long median there for the edge of the
+   street. `oakwood.py` put back the outer lane on both sides, with its lines and its traffic, once.
+14. **Islands and medians again.** The first survey measured them against the 3 m ground, so the crown of a narrow
+   street passed for one, and planted beds stood in the middle that nobody built. `islands.py` measures against the
+   asphalt around each spot and looks for a curb. 244 islands got the outline the scan saw, 133 are new, 255 stayed
+   and 187 went. What neither the scan nor the photographs deny stays.
+15. **Streets and ramps.** `patch.py` paves the slivers of bare ground between a street and a freeway ramp, drops
+   scraps of asphalt beside the freeway and puts in the island with the signals at the ramp to Pleasant Hill Road.
+   `ramps.py` takes away the curbs and the line of dirt that ran across the foot of a ramp.
+16. **Sidewalks.** `walks.py` compares each with two aerials: plants have a color, concrete has not. Walks of 3 to 5 m
+   in front of houses became narrower, and islands with plants on them became beds.
+17. **Middles.** `middles.py` gives narrow pavement points in its middle, so that not all of it counts as its edge.
+
+After any change to the streets run `islands.py`, `patch.py`, `walks.py`, `ramps.py`, `middles.py` and `clear.py`,
+in this order, then bake the bus line. All of them can be run again. How far a sidewalk really goes is settled in the game: `fit` in `pavement.ts` stops each one where
+the walk across from it begins, and paves small islands from curb to curb.
 
 ## The files
 
@@ -60,5 +78,6 @@ the rest as steps, in the order x, z, y. The rims have the outside on their left
 ## What is measured, and what is not
 
 Pavement, curbs, lines, stalls, bridges and tracks are where the scan saw them in 2018. Anything repaved,
-restriped or rebuilt since then is missing. Sidewalks that the scan shows poorly get an ordinary width. The
+restriped or rebuilt since then is missing. Sidewalks that the scan shows poorly get an ordinary width. Islands under
+thick trees, where the scan saw no curb, keep the rough outline of the first survey. The
 timing of the signals, the traffic, the trains and the lamps in parking lots are made up.

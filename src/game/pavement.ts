@@ -2,7 +2,7 @@ import { BufferAttribute, BufferGeometry, Mesh, type Group, type Material } from
 import { Floor } from './floor.ts'
 import type { Heightfield } from './height.ts'
 import type { PaintFile } from './paint.ts'
-import { area, faces, type Ring } from './paving.ts'
+import { area, faces, shred, type Ring } from './paving.ts'
 import type { Work } from './slices.ts'
 import { unpack } from './unpack.ts'
 
@@ -218,22 +218,48 @@ export class Pavement {
   }
 
   private *edges(tile: Tile, concrete: Strips, brick: Strips, floor: Strips, edging: Edging): Work {
+    const rings: Rim[][] = []
     let start = 0
-    let laid = 0
     for (const n of tile.rings) {
-      const ring = rim(tile, start, n, edging)
+      rings.push(rim(tile, start, n, edging))
       start += n
+    }
+    yield
+    const full = yield* fit(rings, tile.x0, tile.z0)
+    let laid = 0
+    for (const ring of rings) {
+      const paving = (p: Rim) => (edging.bricked(p.x, p.z) ? brick : concrete)
+      if (full.has(ring)) this.fill(ring, paving(ring[0]), floor)
       let along = 0
       for (let k = 0; k < ring.length; k++) {
         const a = ring[k]
         const b = ring[(k + 1) % ring.length]
         const step = Math.hypot(b.x - a.x, b.z - a.z)
         if (a.seam && b.seam) continue
-        if (step > 0.01) this.edge(a, b, along, step, concrete, edging.bricked(a.x, a.z) ? brick : concrete, floor)
+        if (step > 0.01) this.edge(a, b, along, step, concrete, paving(a), floor)
         along += step
         if (++laid % 240 === 0) yield
       }
     }
+  }
+
+  /** Pave an island from curb to curb. */
+  private fill(ring: Rim[], paving: Strips, floor: Strips): void {
+    const edge = ring.map((p): [number, number] => [p.x + p.nx * (p.curb ? BACK : 0), p.z + p.nz * (p.curb ? BACK : 0)])
+    // The slabs run with its longest side.
+    let [ux, uz, long] = [1, 0, 0]
+    ring.forEach((a, k) => {
+      const b = ring[(k + 1) % ring.length]
+      const len = Math.hypot(b.x - a.x, b.z - a.z)
+      if (len > long) [ux, uz, long] = [(b.x - a.x) / len, (b.z - a.z) / len, len]
+    })
+    const side = ([x, z]: number[]) => x * uz - z * ux
+    const first = Math.min(...edge.map(side)) - 1
+    const spot = ([x, z]: number[]): Spot => [x, this.height.sample(x, z) + 0.004, z]
+    const mark = (p: number[]) => [p[0] * ux + p[1] * uz, side(p) - first]
+    shred(edge, faces(edge), 2.6, (a, b, c) => {
+      for (const into of [paving, floor]) into.face([a, b, c].map(spot), [a, b, c].map(mark))
+    })
   }
 
   /** The gutter, the curb and the sidewalk between two points of the rim. */
@@ -261,7 +287,7 @@ export class Pavement {
       ramp(concrete)
       ramp(floor)
     }
-    if (!a.wide || !b.wide) return
+    if (!a.wide || !b.wide || a.wide + b.wide < 0.05) return
     const start = a.cut || b.cut ? RAMP : from
     const wide = Math.max(a.wide, b.wide)
     const rows = Math.max(1, Math.ceil(wide / 2.6))
@@ -336,9 +362,129 @@ function rim(tile: Tile, start: number, n: number, edging: Edging): Rim[] {
   return ring
 }
 
+/** Metres between the places on a rim that a sidewalk across from it looks at. */
+const LOOK = 0.7
+const CELL = 8
+
+/**
+ * Keep every sidewalk to its own side. Where the ground between two streets is narrow, or an island is small, the
+ * widths the survey gives would lay a walk over the one across from it and out into the traffic beyond. So a walk
+ * goes as far as the largest circle that touches its curb and no other, and at a corner halfway across. Gives back
+ * the islands that are all walk.
+ */
+function* fit(rings: Rim[][], x0: number, z0: number): Generator<void, Set<Rim[]>> {
+  // Places along all rims: x, z, the way out, whether there is a walk, which ring, and which side of it.
+  const at: number[] = []
+  const cells = new Map<number, number[]>()
+  const cell = (x: number, z: number) => Math.floor((x - x0) / CELL) + Math.floor((z - z0) / CELL) * 4096
+  rings.forEach((ring, r) => {
+    ring.forEach((a, k) => {
+      const b = ring[(k + 1) % ring.length]
+      const long = Math.hypot(b.x - a.x, b.z - a.z)
+      if (long < 0.01 || (a.seam && b.seam)) return
+      const [nx, nz] = [(b.z - a.z) / long, (a.x - b.x) / long]
+      const steps = Math.ceil(long / LOOK)
+      for (let s = 0; s < steps; s++) {
+        const [x, z] = [a.x + ((b.x - a.x) * s) / steps, a.z + ((b.z - a.z) * s) / steps]
+        const key = cell(x, z)
+        const here = cells.get(key)
+        if (here) here.push(at.length)
+        else cells.set(key, [at.length])
+        at.push(x, z, nx, nz, a.wide && b.wide ? 1 : 0, r, k)
+      }
+    })
+  })
+  const full = new Set<Rim[]>()
+  let seen = 0
+  for (let r = 0; r < rings.length; r++) {
+    const ring = rings[r]
+    const n = ring.length
+    // Everybody looks at the rims as they were surveyed, so the order makes no difference.
+    const room = ring.map((p, k) => (p.wide ? free(p, r, k, (k + n - 1) % n) : null))
+    const tight = room.filter(Boolean).length
+    if (tight > n * 0.6 && !ring.some((p) => p.seam) && area(ring.map((p) => [p.x, p.z])) < 0) {
+      full.add(ring)
+      for (const p of ring) p.wide = 0
+    } else if (tight) {
+      const more: Rim[] = []
+      ring.forEach((a, k) => {
+        const b = ring[(k + 1) % n]
+        more.push(a)
+        const long = Math.hypot(b.x - a.x, b.z - a.z)
+        // Between the ends of a long side there may be more room, or less.
+        const parts = Math.round(long / 1.5)
+        if (!a.wide || !b.wide || (a.seam && b.seam) || parts < 2 || (!room[k] && !room[(k + 1) % n])) return
+        // Where the rim bends, the far edge of the walk already lies this far along the side.
+        const lean = (p: Rim, found: Room | null) => ((p.nx * (b.x - a.x) + p.nz * (b.z - a.z)) / long) * (found?.room ?? p.back + p.wide) + 0.3
+        const [first, last] = [lean(a, room[k]), long + lean(b, room[(k + 1) % n]) - 0.6]
+        for (let s = 1; s < parts; s++) {
+          if ((long * s) / parts < first || (long * s) / parts > last) continue
+          const p = { ...blend(a, b, s / parts), nx: (b.z - a.z) / long, nz: (a.x - b.x) / long, cut: a.cut }
+          more.push(narrow(p, free(p, r, k, k)))
+        }
+      })
+      ring.forEach((p, k) => narrow(p, room[k]))
+      ring.splice(0, n, ...more)
+    }
+    seen += n
+    if (seen > 400) {
+      seen = 0
+      yield
+    }
+  }
+  return full
+
+  /** How far a walk can go from here, where that is less than it is wide, and whether another rim faces it. */
+  function free(p: Rim, r: number, side: number, before: number): Room | null {
+    const want = p.back + p.wide
+    const long = Math.hypot(p.nx, p.nz) || 1
+    const [ux, uz] = [p.nx / long, p.nz / long]
+    const corner = long > 1.08
+    const reach = want * long * 2
+    let room = want
+    let facing = false
+    for (let i = Math.floor((p.x - reach - x0) / CELL); i <= Math.floor((p.x + reach - x0) / CELL); i++) {
+      for (let j = Math.floor((p.z - reach - z0) / CELL); j <= Math.floor((p.z + reach - z0) / CELL); j++) {
+        for (const q of cells.get(i + j * 4096) ?? []) {
+          const [dx, dz] = [at[q] - p.x, at[q + 1] - p.z]
+          const ahead = dx * ux + dz * uz
+          if (ahead < 0.05) continue
+          // The sides that meet here are not across from it.
+          if (at[q + 5] === r && (at[q + 6] === side || at[q + 6] === before)) continue
+          // Nor is one that bends away a little.
+          const turned = at[q + 2] * ux + at[q + 3] * uz
+          if (turned > 0.5) continue
+          let most: number
+          if (at[q + 4] && !corner) most = (dx * dx + dz * dz) / (2 * ahead * long)
+          else if (Math.abs(dx * uz - dz * ux) < LOOK * 0.65) most = at[q + 4] ? ahead / long / 2 : ahead / long - BACK
+          else continue
+          if (most >= room) continue
+          room = most
+          facing = turned < -0.3
+        }
+      }
+    }
+    return room < want ? { room: Math.max(0, room), facing } : null
+  }
+}
+
+interface Room {
+  room: number
+  facing: boolean
+}
+
+function narrow(p: Rim, found: Room | null): Rim {
+  if (!found) return p
+  const least = Math.min(p.wide, 1.2)
+  // A strip of green between the curb and the walk goes first.
+  if (found.facing && found.room - p.back < least) p.back = Math.max(0, found.room - least)
+  p.wide = Math.max(0.01, found.room - p.back)
+  return p
+}
+
 function blend(a: Rim, b: Rim, t: number): Rim {
   const mix = (p: number, q: number) => p + (q - p) * t
-  return { ...(t < 0.5 ? a : b), x: mix(a.x, b.x), z: mix(a.z, b.z), nx: mix(a.nx, b.nx), nz: mix(a.nz, b.nz), sunk: mix(a.sunk, b.sunk), back: mix(a.back, b.back), wide: a.wide && b.wide ? mix(a.wide, b.wide) : 0, cut: 0 }
+  return { ...(t < 0.5 ? a : b), x: mix(a.x, b.x), z: mix(a.z, b.z), nx: mix(a.nx, b.nx), nz: mix(a.nz, b.nz), sunk: mix(a.sunk, b.sunk), back: mix(a.back, b.back), wide: a.wide && b.wide ? mix(a.wide, b.wide) : 0, seam: false, cut: 0 }
 }
 
 /** For each point of a ring, the way out of the pavement, long enough to keep corners square. */
@@ -369,6 +515,15 @@ export function outward(x: Float32Array, z: Float32Array, start: number, n: numb
   return out
 }
 
+/** The way a face looks whose sides, or diagonals, run from a to b and from c to d. */
+function facing(a: Spot, b: Spot, c: Spot, d: Spot): Spot {
+  const [ux, uy, uz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
+  const [vx, vy, vz] = [d[0] - c[0], d[1] - c[1], d[2] - c[2]]
+  const [nx, ny, nz] = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]
+  const len = Math.hypot(nx, ny, nz)
+  return len > 1e-9 ? [nx / len, ny / len, nz / len] : [0, 1, 0]
+}
+
 /** Ribbons with their own length and breadth as texture coordinates, in metres. */
 class Strips {
   private readonly position: number[] = []
@@ -381,16 +536,22 @@ class Strips {
     const o = this.position.length / 3
     this.position.push(...a, ...b, ...c, ...d)
     this.uv.push(along, t0, along + step, t0, along, t1, along + step, t1)
-    const [ux, uy, uz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
-    const [vx, vy, vz] = [c[0] - a[0], c[1] - a[1], c[2] - a[2]]
-    // The rim runs with the pavement on its left, so along × out points up, or back at the street.
-    let [nx, ny, nz] = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]
-    const len = Math.hypot(nx, ny, nz) || 1
-    nx /= len
-    ny /= len
-    nz /= len
-    for (let k = 0; k < 4; k++) this.normal.push(nx, ny, nz)
+    // The rim runs with the pavement on its left, so this points up, or back at the street.
+    const n = facing(a, d, b, c)
+    for (let k = 0; k < 4; k++) this.normal.push(...n)
     this.index.push(o, o + 1, o + 2, o + 1, o + 3, o + 2)
+  }
+
+  /** Three corners, in the order that looks up. */
+  face(corners: Spot[], uv: number[][]): void {
+    const o = this.position.length / 3
+    const n = facing(corners[0], corners[1], corners[0], corners[2])
+    corners.forEach((p, k) => {
+      this.position.push(...p)
+      this.uv.push(uv[k][0], uv[k][1])
+      this.normal.push(...n)
+      this.index.push(o + k)
+    })
   }
 
   geometry(): BufferGeometry | null {

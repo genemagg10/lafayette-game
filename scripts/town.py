@@ -68,6 +68,7 @@ def asphalt():
     import cv2
 
     seen = np.zeros((round(DEEP / CELL), round(WIDE / CELL)), np.uint8)
+    side, fine = round(TILE / CELL), 8
     for file in sorted((PUBLIC / "assets/streets").glob("*_*.lft")):
         i, j = map(int, file.stem.split("_"))
         raw = np.frombuffer(gzip.decompress(file.read_bytes()), np.uint8)
@@ -75,26 +76,29 @@ def asphalt():
         faces = struct.unpack("<I", raw[8:12].tobytes())[0]
         loops = struct.unpack("<H", raw[12:14].tobytes())[0]
         at = 16 + loops * 2
-        x = np.cumsum(_steps(raw[at:], n)) / 50 + i * TILE
-        z = np.cumsum(_steps(raw[at + n * 2 :], n)) / 50 + j * TILE
+        x = np.cumsum(_steps(raw[at:], n)) / 50
+        z = np.cumsum(_steps(raw[at + n * 2 :], n)) / 50
         at += n * 7 + rims
         a, b, c = (_steps(raw[at + faces * 2 * k :], faces) for k in range(3))
         a = np.cumsum(a)
         corner = np.stack([a, a + b, a + b + c], 1)
-        dots = np.round(np.stack([x, z], 1)[corner] / CELL * 16).astype(np.int32)
-        for face in dots:
-            cv2.fillConvexPoly(seen, face, 255, cv2.LINE_8, 4)
+        # OpenCV fills every pixel a triangle touches, so it draws a finer picture first.
+        near = np.zeros((side * fine,) * 2, np.uint8)
+        for face in np.round(np.stack([x, z], 1)[corner] / CELL * fine * 16 - 8).astype(np.int32):
+            cv2.fillConvexPoly(near, face, 255, cv2.LINE_8, 4)
+        here = seen[j * side : (j + 1) * side, i * side : (i + 1) * side]
+        here |= (cv2.resize(near, (side, side), interpolation=cv2.INTER_AREA)[: here.shape[0], : here.shape[1]] > 127).astype(np.uint8) * 255
     return seen
 
 
-@lru_cache(1)
-def walls():
-    """Every building with its eaves, as a picture like that of the asphalt."""
+@lru_cache(2)
+def walls(houses=True):
+    """Every building with its eaves, or only those that are not houses, as a picture like that of the asphalt."""
     import cv2
 
     seen = np.zeros((round(DEEP / CELL), round(WIDE / CELL)), np.uint8)
     plans = []
-    for row in json.loads((PUBLIC / "data/homes.json").read_text()):
+    for row in json.loads((PUBLIC / "data/homes.json").read_text()) if houses else []:
         plans.append((*row[:3], [[v / 10 for v in row[i : i + 4]] for i in range(5, len(row) - 6, 7)]))
     for name in ("halls", "shops"):
         plans += [(row["x"], row["z"], row["yaw"], [w[:4] for w in row["wings"]]) for row in json.loads((PUBLIC / f"data/{name}.json").read_text())]
@@ -114,17 +118,19 @@ def indoors(x, z):
     return seen[j, i] > 0
 
 
-@lru_cache(1)
-def _clearance():
+@lru_cache(2)
+def _clearance(open_air=False):
     import cv2
 
-    seen = asphalt()
-    return (cv2.distanceTransform(255 - seen, cv2.DIST_L2, 5) - cv2.distanceTransform(seen, cv2.DIST_L2, 5)) * CELL
+    seen = np.where(walls() > 0, np.uint8(0), asphalt()) if open_air else asphalt()
+    far = (cv2.distanceTransform(255 - seen, cv2.DIST_L2, 5) - cv2.distanceTransform(seen, cv2.DIST_L2, 5)) * CELL
+    # That goes from the middle of one pixel to the middle of another, and the edge is halfway.
+    return far - np.sign(far) * CELL / 2
 
 
-def off_street(x, z):
-    """Metres to the nearest asphalt, less than nothing when standing on it."""
-    d = _clearance()
+def off_street(x, z, open_air=False):
+    """Metres to the nearest asphalt, less than nothing when standing on it. In the `open_air`, what lies under a roof does not count."""
+    d = _clearance(open_air)
     i = np.clip(((np.asarray(x) - WEST) / CELL).astype(int), 0, d.shape[1] - 1)
     j = np.clip(((np.asarray(z) - NORTH) / CELL).astype(int), 0, d.shape[0] - 1)
     return d[j, i]

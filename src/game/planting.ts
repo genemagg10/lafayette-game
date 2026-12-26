@@ -67,7 +67,7 @@ export function bed(site: Site, ring: Ring, options: Parameters<typeof shrubs>[2
 export function plantIsland(site: Site, rim: Ring): void {
   const size = Math.abs(area(rim))
   const wide = (size * 2) / around(rim)
-  if (size > LARGEST) return
+  if (size > LARGEST && wide > 6) return
   const ring = inset(rim, CURB)
   if (Math.abs(area(ring)) < 0.4 || area(ring) > 0 !== area(rim) > 0) return
   if (wide > 2.6) site.lay('sod', ring, hex(BARK), { lift: 0.04 })
