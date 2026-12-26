@@ -156,7 +156,7 @@ export class Lamplight extends THREE.Light {
 
   private ground(x: number, z: number): number {
     // The hall under the station was dug out of the ground, and lamps stand on what is over it.
-    return this.height.before(x, z) ?? this.height.sample(x, z)
+    return this.height.before(x, z) ?? this.height.top(x, z)
   }
 
   /** Give the coarse sheet its heights. */

@@ -453,7 +453,7 @@ export class Discover {
       { id: 'gem-rim', name: 'Rim Trail high point', line: 'The ridge loop is in full sun, through brush and oaks, with the lake below.', lat: 37.8762, lon: -122.14384 },
       { id: 'gem-garden', name: 'Lafayette Community Garden', line: 'Raised beds of vegetables, across the boulevard from the reservoir.', lat: 37.889215, lon: -122.1415 },
       { id: 'gem-steps', name: 'John Kiefer Trail steps', line: 'A staircase up toward the Lafayette Ridge Trail.', lat: 37.9074, lon: -122.11553 },
-      { id: 'gem-jakovina', name: 'Petar Jakovina Trail footbridge', line: 'A footbridge on a neighborhood trail.', lat: 37.90115, lon: -122.11671 },
+      { id: 'gem-jakovina', name: 'Petar Jakovina Trail footbridge', line: 'A footbridge on a neighborhood trail.', lat: 37.901107, lon: -122.116706 },
       { id: 'gem-trail-bridge', name: 'Lafayette-Moraga Trail footbridge', line: 'A footbridge by Stanley on the electric railway line that ran from 1913 to 1957.', lat: 37.88793, lon: -122.11291 },
       { id: 'gem-leigh', name: 'Leigh Creekside Park', line: 'A small park on the creek, off the main road.', lat: 37.89118, lon: -122.11169 },
       { id: 'gem-mural', name: 'Unity in Diversity', line: 'A panther, a dragon and monarchs among flowers. Artists of 333 Arts painted the wall at Oak Hill Road in 2020 and 2021.', lat: 37.892051, lon: -122.12072 },

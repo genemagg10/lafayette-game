@@ -403,7 +403,7 @@ export class Posts {
   private stand(x: number, z: number, height: Heightfield, r: number): void {
     const key = `${Math.floor(x / 32)},${Math.floor(z / 32)}`
     const list = this.cells.get(key) ?? []
-    list.push({ x, z, y: height.sample(x, z), r })
+    list.push({ x, z, y: height.top(x, z), r })
     this.cells.set(key, list)
   }
 
@@ -458,7 +458,7 @@ export class Posts {
     }
     for (const [x, z, h, own, other] of file.stops) {
       const [dx, dz] = bearing(h)
-      const y = height.sample(x, z)
+      const y = height.top(x, z)
       const at = facing(x, y, z, dx, dz)
       signs.tube(at(0, -0.1, 0), at(0, 3.28, 0), 0.034, 0.034, 4, TIN)
       signs.plate(at, 0, 2.42, 0.04, 0.762, 0.762, halt, STOP_RED, EIGHT)
@@ -467,7 +467,7 @@ export class Posts {
       if (++n % 60 === 0) yield
     }
     for (const [x, z, h, own, other] of file.corners) {
-      const y = height.sample(x, z)
+      const y = height.top(x, z)
       signs.tube([x, y - 0.1, z], [x, y + 2.86, z], 0.034, 0.034, 4, TIN)
       names(x, y + 2.52, z, h, own, other)
       if (++n % 60 === 0) yield
@@ -484,7 +484,7 @@ export class Posts {
       const id = `${x},${z}`
       const first = !poles.has(id)
       poles.add(id)
-      this.signal(metal, lenses, facing(x, height.sample(x, z), z, dx, dz), reach, lanes, this.signals[i].start, first, ahead < 0 ? null : name(ahead, 50))
+      this.signal(metal, lenses, facing(x, height.top(x, z), z, dx, dz), reach, lanes, this.signals[i].start, first, ahead < 0 ? null : name(ahead, 50))
       if (i % 16 === 15) yield
     }
     yield

@@ -257,7 +257,7 @@ export class Buses {
     bus.spin = (bus.spin + (bus.v * dt) / WHEEL) % (Math.PI * 2)
     bus.steer = damp(bus.steer, clamp(wrapAngle(this.course(bus.at + 1, 1) - bus.heading), -0.7, 0.7), 9, dt)
     if (!near) {
-      bus.y = this.world.height.sample(bus.x, bus.z) + 0.1
+      bus.y = this.world.height.top(bus.x, bus.z) + 0.1
       return
     }
     const sin = Math.sin(bus.heading)

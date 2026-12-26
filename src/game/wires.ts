@@ -254,7 +254,7 @@ export class Wires {
           if (l > 0) [dx, dz] = [dx + (b[0] - a[0]) / l, dz + (b[1] - a[1]) / l]
         }
         const l = Math.hypot(dx, dz) || 1
-        into.push({ x, y: height.sample(x, z), z, h: at[i * 3 + 2], dx: dx / l, dz: dz / l, seed: hash01(x * 1.7 + z * 3.1) })
+        into.push({ x, y: height.top(x, z), z, h: at[i * 3 + 2], dx: dx / l, dz: dz / l, seed: hash01(x * 1.7 + z * 3.1) })
       }
     }
     for (const line of file.lines) {

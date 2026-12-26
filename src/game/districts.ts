@@ -80,18 +80,6 @@ function gemProps(group: THREE.Group, height: Heightfield): void {
     step.position.set(x, height.sample(x, z) + 0.1 + i * 0.16, z)
     group.add(step)
   }
-  const bridge = (x: number, z: number, rot: number) => {
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.16, 7), lit(0x6e5844, 0.8))
-    const y = height.sample(x, z) + 0.6
-    deck.position.set(x, y, z)
-    deck.rotation.y = rot
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.7, 7), lit(0x4a3a30, 0.8))
-    rail.position.set(x + Math.cos(rot) * 0.9, y + 0.45, z + Math.sin(rot) * 0.9)
-    rail.rotation.y = rot
-    group.add(deck, rail)
-  }
-  bridge(728.3, -1463.9, 0.4)
-  bridge(1062.2, 7.8, 0.2)
   const lawn = new THREE.Mesh(new THREE.CircleGeometry(7, 16), lit(0x6fbf4a, 0.95))
   lawn.rotation.x = -Math.PI / 2
   lawn.position.set(1169, height.sample(1169, -354) + 0.05, -354)

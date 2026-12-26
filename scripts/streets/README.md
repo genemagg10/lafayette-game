@@ -61,10 +61,13 @@ Nothing is taken from Google or Apple.
    follows the ground from the aisle to the first curb and paves 6,900 m2 that far. 255 stalls went: they climbed a
    bank, lay on the freeway or crossed another row. 610 parked cars stood on beds and sidewalks. They rolled back
    between the curbs, or went where there was no room.
+19. **Creeks.** Cells of 3 m, and trees too thick for the laser, had filled in 29% of the beds. `creeks.py` lets the
+   water only ever fall on its way downstream and digs the ground out below it, but not under a street, a trail or a
+   house. The game digs out the creeks under its bridges itself (`src/game/bridges.ts`).
 
 After any change to the streets run `stalls.py`, `islands.py`, `patch.py`, `walks.py`, `ramps.py`, `middles.py`,
 `stalls.py` without the heights, which only moves cars, and `clear.py`, in this order, then bake the bus line. All of
-them can be run again. How far a sidewalk really goes is settled in the game: `fit` in `pavement.ts` stops each one
+them can be run again, and so can `creeks.py`. How far a sidewalk really goes is settled in the game: `fit` in `pavement.ts` stops each one
 where the walk across from it begins, and paves small islands from curb to curb.
 
 ## The files

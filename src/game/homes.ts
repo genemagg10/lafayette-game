@@ -183,12 +183,30 @@ class Frame {
   }
 }
 
+/** What the houses want to know about the town around them. */
+export interface Neighborhood {
+  nearestRoad(x: number, z: number, max: number): RoadSpot | null
+  /** Where a drive or a path from a house comes out: the nearest road again, but beside a bridge and not on it. */
+  access(x: number, z: number, max: number): RoadSpot | null
+  /** True on asphalt, as surveyed. */
+  onStreet(x: number, z: number): boolean
+  onTrail(x: number, z: number): boolean
+  /** In a creek, or where the bank falls away to it beside a bridge. */
+  inCreek(x: number, z: number): boolean
+}
+
+/** A straight strip of concrete on the ground, from a to b. */
+interface Strip {
+  ax: number
+  az: number
+  bx: number
+  bz: number
+  w: number
+}
+
 export class Homes {
   private readonly height: Heightfield
-  private readonly nearestRoad: (x: number, z: number, max: number) => RoadSpot | null
-  /** True on asphalt, as surveyed. */
-  private readonly onStreet: (x: number, z: number) => boolean
-  private readonly onTrail: (x: number, z: number) => boolean
+  private readonly town: Neighborhood
   /** Built pieces go here, to be warmed up and shown. */
   private readonly finished: { push(piece: Group): unknown }
   private readonly homes: Home[]
@@ -206,15 +224,11 @@ export class Homes {
   constructor(
     rows: HomeRow[],
     height: Heightfield,
-    nearestRoad: (x: number, z: number, max: number) => RoadSpot | null,
-    onStreet: (x: number, z: number) => boolean,
-    onTrail: (x: number, z: number) => boolean,
+    town: Neighborhood,
     finished: { push(piece: Group): unknown },
   ) {
     this.height = height
-    this.nearestRoad = nearestRoad
-    this.onStreet = onStreet
-    this.onTrail = onTrail
+    this.town = town
     this.finished = finished
     this.homes = rows.map((row) => this.settle(row))
     for (const home of this.homes) {
@@ -449,46 +463,29 @@ export class Homes {
     return false
   }
 
-  /** Driveway outlines, a car on some of them, and where the garden trees stand, inside a rectangle of town. `lush` is the share of trees to plant. */
-  *gardens(x0: number, z0: number, x1: number, z1: number, lush: number): Generator<void, { drives: number[][]; cars: { x: number; z: number; heading: number; seed: number }[]; trees: { x: number; z: number; size: number }[] }, void> {
+  /** Outlines of driveways and front paths, and a car on some drives, inside a rectangle of town. */
+  *gardens(x0: number, z0: number, x1: number, z1: number): Generator<void, { drives: number[][]; walks: number[][]; cars: { x: number; z: number; heading: number; seed: number }[] }, void> {
     const drives: number[][] = []
+    const walks: number[][] = []
     const cars: { x: number; z: number; heading: number; seed: number }[] = []
-    const trees: { x: number; z: number; size: number }[] = []
     for (const home of this.within(x0, z0, x1, z1)) {
       yield
+      const walk = this.walk(home)
+      if (walk) walks.push(outline(walk, 0.15))
       const drive = this.driveway(home)
-      if (drive) {
-        const { ax, az, bx, bz, w } = drive
-        const len = Math.hypot(bx - ax, bz - az)
-        const nx = (-(bz - az) / len) * (w / 2 + 0.3)
-        const nz = ((bx - ax) / len) * (w / 2 + 0.3)
-        drives.push([ax + nx, az + nz, bx + nx, bz + nz, bx - nx, bz - nz, ax - nx, az - nz])
-        if (len > 6.5 && hash01(home.seed + 60) > 0.62) {
-          const side = w > 4 ? (hash01(home.seed + 61) > 0.5 ? 0.26 : -0.26) * w : 0
-          const t = 3.6 / len
-          const x = ax + (bx - ax) * t + (-(bz - az) / len) * side
-          const z = az + (bz - az) * t + ((bx - ax) / len) * side
-          const heading = Math.atan2(bx - ax, -(bz - az)) + (hash01(home.seed + 62) > 0.4 ? Math.PI : 0)
-          if (!this.onTrail(x, z)) cars.push({ x, z, heading, seed: home.seed })
-        }
-      }
-      if (home.style === Style.Shed) continue
-      const reach = home.wings.reduce((r, wing) => Math.max(r, Math.abs(wing.edge.x0), Math.abs(wing.edge.x1), Math.abs(wing.edge.z0), Math.abs(wing.edge.z1)), 0)
-      for (let i = 0; i < 6; i++) {
-        const n = (k: number) => hash01(home.seed + 400 + i * 19 + k)
-        if (n(0) > lush) continue
-        // Two in front, the others round the back.
-        const ang = i < 2 ? (n(1) - 0.5) * 2.2 : Math.PI + (n(1) - 0.5) * 3
-        const away = reach + 2.5 + n(2) * (i < 2 ? 7 : 15)
-        const [x, z] = place(home, Math.sin(ang) * away, Math.cos(ang) * away)
-        if (this.touches(x, z, 2.2)) continue
-        const road = this.nearestRoad(x, z, 14)
-        if (road && Math.hypot(road.x - x, road.z - z) < road.w / 2 + 2.2) continue
-        if (drive && gap(x, z, drive) < drive.w / 2 + 1) continue
-        trees.push({ x, z, size: 0.7 + n(3) * n(3) * 1.5 })
-      }
+      if (!drive) continue
+      drives.push(outline(drive, 0.3))
+      const { ax, az, bx, bz, w } = drive
+      const len = Math.hypot(bx - ax, bz - az)
+      if (len < 6.5 || hash01(home.seed + 60) < 0.62) continue
+      const side = w > 4 ? (hash01(home.seed + 61) > 0.5 ? 0.26 : -0.26) * w : 0
+      const t = 3.6 / len
+      const x = ax + (bx - ax) * t + (-(bz - az) / len) * side
+      const z = az + (bz - az) * t + ((bx - ax) / len) * side
+      const heading = Math.atan2(bx - ax, -(bz - az)) + (hash01(home.seed + 62) > 0.4 ? Math.PI : 0)
+      if (!this.town.onTrail(x, z)) cars.push({ x, z, heading, seed: home.seed })
     }
-    return { drives, cars, trees }
+    return { drives, walks, cars }
   }
 
   /** Straight runs of board fence round the back garden, as ax, az, bx, bz. One side stays open for a gate. */
@@ -504,8 +501,8 @@ export class Homes {
       const steps = Math.ceil(Math.hypot(bx - ax, bz - az) / 2)
       for (let i = 0; i <= steps; i++) {
         const [x, z] = [ax + ((bx - ax) * i) / steps, az + ((bz - az) * i) / steps]
-        if (this.touches(x, z, 0.5) || this.onTrail(x, z)) return false
-        const road = this.nearestRoad(x, z, 14)
+        if (this.touches(x, z, 0.5) || this.town.onTrail(x, z) || this.town.inCreek(x, z)) return false
+        const road = this.town.nearestRoad(x, z, 14)
         if (road && Math.hypot(road.x - x, road.z - z) < road.w / 2 + 2.4) return false
       }
       return true
@@ -519,13 +516,13 @@ export class Homes {
   }
 
   /** From the garage door to the edge of the street, or a short apron when the street is round a corner. */
-  private driveway(home: Home): { ax: number; az: number; bx: number; bz: number; w: number; y: number } | null {
+  private driveway(home: Home): (Strip & { y: number }) | null {
     const hole = this.openings(home).find((item) => item.kind === 'garage')
     if (!hole) return null
     const [ax, az] = this.spot(home, hole.face, hole.u, 0.02)
     const [fx, fz] = this.spot(home, hole.face, hole.u, 1.02)
     const w = Math.min(5.2, hole.w + 0.3)
-    const road = this.nearestRoad(ax, az, 60)
+    const road = this.town.access(ax, az, 60)
     let bx = ax + (fx - ax) * 7
     let bz = az + (fz - az) * 7
     if (road) {
@@ -540,7 +537,7 @@ export class Homes {
     let len = Math.hypot(bx - ax, bz - az)
     const [dx, dz] = [(bx - ax) / len, (bz - az) / len]
     // The road list only knows about where the street is. Its edge is wherever the asphalt begins.
-    const street = (d: number) => [-w / 2, 0, w / 2].some((side) => this.onStreet(ax + dx * d - dz * side, az + dz * d + dx * side))
+    const street = (d: number) => [-w / 2, 0, w / 2].some((side) => this.town.onStreet(ax + dx * d - dz * side, az + dz * d + dx * side))
     for (let d = 1.5; d < len + 6; d += 0.25) {
       if (!street(d)) continue
       len = d
@@ -548,9 +545,39 @@ export class Homes {
     }
     bx = ax + dx * len
     bz = az + dz * len
-    // Nobody drives through the neighbour's kitchen.
-    for (let d = 2.5; d < len; d += 2) if (this.touches(ax + ((bx - ax) * d) / len, az + ((bz - az) * d) / len, 1)) return null
-    return { ax, az, bx, bz, w, y: home.y + hole.y }
+    // Nobody drives through the neighbour's kitchen, or a creek.
+    return this.free(ax, az, bx, bz, 2.5, 1) ? { ax, az, bx, bz, w, y: home.y + hole.y } : null
+  }
+
+  /** From the front step out to the street, or over to the driveway where a neighbour or a creek is in the way. */
+  private walk(home: Home): Strip | null {
+    const entry = this.openings(home).find((hole) => hole.kind === 'door')
+    if (!entry) return null
+    const [ax, az] = this.spot(home, entry.face, entry.u, 1.9)
+    const to = (x: number, z: number, short: number, most: number): Strip | null => {
+      const dist = Math.hypot(x - ax, z - az)
+      const len = dist - short
+      if (len <= 1 || len >= most) return null
+      const [bx, bz] = [ax + ((x - ax) / dist) * len, az + ((z - az) / dist) * len]
+      return this.free(ax, az, bx, bz, 1, 0.4) ? { ax, az, bx, bz, w: 1.2 } : null
+    }
+    const road = this.town.access(ax, az, 40)
+    const out = road && to(road.x, road.z, road.w / 2 + (road.w > 5 ? 1.4 : 0), 26)
+    if (out || !road) return out
+    const drive = this.driveway(home)
+    if (!drive) return null
+    const { x, z } = nearestOn(ax, az, drive)
+    return to(x, z, drive.w / 2 - 0.1, 12)
+  }
+
+  /** Whether a strip of ground stays `pad` metres off every wall and out of the creeks, from `start` metres on. */
+  private free(ax: number, az: number, bx: number, bz: number, start: number, pad: number): boolean {
+    const len = Math.hypot(bx - ax, bz - az)
+    for (let d = start; d < len; d += 1.5) {
+      const [x, z] = [ax + ((bx - ax) * d) / len, az + ((bz - az) * d) / len]
+      if (this.touches(x, z, pad) || this.town.inCreek(x, z)) return false
+    }
+    return true
   }
 
   /** Build trim, doors and planting near a point, for about `ms` milliseconds, and drop what is far behind. */
@@ -613,7 +640,7 @@ export class Homes {
         this.trimOpening(home, hole, frame, paint, slab)
       }
       yield
-      this.pave(home, holes, slab, paint, mail)
+      this.pave(home, slab, paint, mail)
       this.plant(home, holes, hedge)
       const stain = pick(FENCE, hash01(home.seed + 301))
       for (const [ax, az, bx, bz] of this.fence(home)) {
@@ -809,7 +836,7 @@ export class Homes {
   }
 
   /** The driveway, laid over the ground in short slabs, a walk to the door, and a letterbox. */
-  private pave(home: Home, holes: Opening[], slab: Pile, paint: Pile, mail: Pile): void {
+  private pave(home: Home, slab: Pile, paint: Pile, mail: Pile): void {
     const m = new Matrix4()
     const strip = (ax: number, az: number, bx: number, bz: number, w: number, from: number | null) => {
       const len = Math.hypot(bx - ax, bz - az)
@@ -827,7 +854,7 @@ export class Homes {
         const [p, q, r, s] = [level(d0, -w / 2), level(d0, w / 2), level(d1, -w / 2), level(d1, w / 2)]
         const mid = (d0 + d1) / 2
         // The ground gives way to whatever lies in it, so a deep slab would show its sides.
-        const thick = from !== null && i < 3 ? 1.2 : 0.07
+        const thick = from !== null && i < Math.min(3, n - 1) ? 1.2 : 0.07
         m.set(
           dz * w, 0, dx * (d1 - d0), ax + dx * mid,
           (p + r - q - s) / 2, thick, (r + s - p - q) / 2, (p + q + r + s) / 4 - thick,
@@ -839,18 +866,8 @@ export class Homes {
     }
     const drive = this.driveway(home)
     if (drive) strip(drive.ax, drive.az, drive.bx, drive.bz, drive.w, drive.y)
-    const entry = holes.find((hole) => hole.kind === 'door')
-    if (!entry) return
-    const [sx, sz] = this.spot(home, entry.face, entry.u, 1.9)
-    const road = this.nearestRoad(sx, sz, 40)
-    if (road) {
-      const dist = Math.hypot(road.x - sx, road.z - sz)
-      const len = dist - road.w / 2 - (road.w > 5 ? 1.4 : 0)
-      const [ex, ez] = [sx + ((road.x - sx) / dist) * len, sz + ((road.z - sz) / dist) * len]
-      let clear = len > 1 && len < 26
-      for (let d = 1; clear && d < len; d += 1.5) clear = !this.touches(sx + ((ex - sx) * d) / len, sz + ((ez - sz) * d) / len, 0.4)
-      if (clear) strip(sx, sz, ex, ez, 1.2, null)
-    }
+    const walk = this.walk(home)
+    if (walk) strip(walk.ax, walk.az, walk.bx, walk.bz, walk.w, null)
     const post = this.letterbox(home)
     if (!post) return
     paint.add(post.put(0, 0, 0, 0.1, 1.05, 0.1), 0x5a4636)
@@ -867,6 +884,7 @@ export class Homes {
     if (len < 7.5) return null
     const [nx, nz] = [-(drive.bz - drive.az) / len, (drive.bx - drive.ax) / len]
     const [px, pz] = [drive.bx + nx * (drive.w / 2 + 0.6) - nz * 1.9, drive.bz + nz * (drive.w / 2 + 0.6) + nx * 1.9]
+    if (this.town.inCreek(px, pz)) return null
     return new Frame().at(px, this.height.sample(px, pz), pz, Math.atan2(nx, nz))
   }
 
@@ -953,10 +971,17 @@ function soften(hex: number): number {
   return c.reduce((all, v) => (all << 8) | Math.round(mean + (v - mean) * 0.55), 0)
 }
 
-/** Distance from a point to the middle line of a driveway. */
-function gap(x: number, z: number, line: { ax: number; az: number; bx: number; bz: number }): number {
-  const dx = line.bx - line.ax
-  const dz = line.bz - line.az
-  const t = Math.max(0, Math.min(1, ((x - line.ax) * dx + (z - line.az) * dz) / (dx * dx + dz * dz || 1)))
-  return Math.hypot(x - line.ax - dx * t, z - line.az - dz * t)
+/** The closest point to (x, z) on the middle line of a strip. */
+function nearestOn(x: number, z: number, { ax, az, bx, bz }: Strip): { x: number; z: number } {
+  const [dx, dz] = [bx - ax, bz - az]
+  const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)))
+  return { x: ax + dx * t, z: az + dz * t }
+}
+
+/** The corners of a strip, `more` wider on either side. */
+function outline({ ax, az, bx, bz, w }: Strip, more: number): number[] {
+  const len = Math.hypot(bx - ax, bz - az)
+  const nx = (-(bz - az) / len) * (w / 2 + more)
+  const nz = ((bx - ax) / len) * (w / 2 + more)
+  return [ax + nx, az + nz, bx + nx, bz + nz, bx - nx, bz - nz, ax - nx, az - nz]
 }

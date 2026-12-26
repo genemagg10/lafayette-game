@@ -29,7 +29,13 @@ export function layTrails(rows: number[][], x0: number, z0: number, height: Heig
       for (let i = 1; i <= n; i++) points.push([x0 + px + ((x - px) * i) / n, z0 + pz + ((z - pz) * i) / n])
     }
     const half = width / 160
+    let drawn = false
     for (const [k, [cx, cz]] of points.entries()) {
+      // A bridge has planks of its own.
+      if (height.span(cx, cz) !== null) {
+        drawn = false
+        continue
+      }
       const [ax, az] = points[Math.max(0, k - 1)]
       const [bx, bz] = points[Math.min(points.length - 1, k + 1)]
       const len = Math.hypot(bx - ax, bz - az) || 1
@@ -42,7 +48,8 @@ export function layTrails(rows: number[][], x0: number, z0: number, height: Heig
         normal.push(sx / up, 3 / up, sz / up)
         trail.push(t, road)
       }
-      if (k) for (let i = 0; i < ACROSS.length - 1; i++) index.push(o + i - 4, o + i, o + i - 3, o + i - 3, o + i, o + i + 1)
+      if (drawn) for (let i = 0; i < ACROSS.length - 1; i++) index.push(o + i - 4, o + i, o + i - 3, o + i - 3, o + i, o + i + 1)
+      drawn = true
     }
   }
   if (!index.length) return

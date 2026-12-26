@@ -179,6 +179,33 @@ export function pointInPoly(x: number, z: number, poly: number[]): boolean {
   return c
 }
 
+/** Outlines on the ground, filed by square, so that asking whether a spot lies in one is quick. */
+export class Outlines {
+  private readonly squares = new Map<string, number[][]>()
+
+  add(poly: number[]): void {
+    let [x0, z0, x1, z1] = [Infinity, Infinity, -Infinity, -Infinity]
+    for (let i = 0; i < poly.length; i += 2) {
+      x0 = Math.min(x0, poly[i])
+      x1 = Math.max(x1, poly[i])
+      z0 = Math.min(z0, poly[i + 1])
+      z1 = Math.max(z1, poly[i + 1])
+    }
+    for (let j = Math.floor(z0 / 24); j <= Math.floor(z1 / 24); j++) {
+      for (let i = Math.floor(x0 / 24); i <= Math.floor(x1 / 24); i++) {
+        const key = `${i},${j}`
+        const list = this.squares.get(key)
+        if (list) list.push(poly)
+        else this.squares.set(key, [poly])
+      }
+    }
+  }
+
+  has(x: number, z: number): boolean {
+    return this.squares.get(`${Math.floor(x / 24)},${Math.floor(z / 24)}`)?.some((poly) => pointInPoly(x, z, poly)) ?? false
+  }
+}
+
 interface Block {
   key: string
   poly: number[]

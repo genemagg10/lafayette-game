@@ -1,6 +1,6 @@
 import { BufferAttribute, BufferGeometry, Mesh, type Group, type Material } from 'three/webgpu'
 import { Floor } from './floor.ts'
-import type { Heightfield } from './height.ts'
+import type { Heightfield, Span } from './height.ts'
 import type { PaintFile } from './paint.ts'
 import { area, faces, shred, type Ring } from './paving.ts'
 import type { Work } from './slices.ts'
@@ -255,7 +255,7 @@ export class Pavement {
     })
     const side = ([x, z]: number[]) => x * uz - z * ux
     const first = Math.min(...edge.map(side)) - 1
-    const spot = ([x, z]: number[]): Spot => [x, this.height.sample(x, z) + 0.004, z]
+    const spot = ([x, z]: number[]): Spot => [x, this.height.top(x, z) + 0.004, z]
     const mark = (p: number[]) => [p[0] * ux + p[1] * uz, side(p) - first]
     shred(edge, faces(edge), 2.6, (a, b, c) => {
       for (const into of [paving, floor]) into.face([a, b, c].map(spot), [a, b, c].map(mark))
@@ -267,7 +267,7 @@ export class Pavement {
     const spot = (p: Rim, out: number, y: (ground: number) => number): Spot => {
       const x = p.x + p.nx * out
       const z = p.z + p.nz * out
-      return [x, y(this.height.sample(x, z)), z]
+      return [x, y(this.height.top(x, z)), z]
     }
     const quad = (into: Strips, t0: number, y0: (p: Rim) => (g: number) => number, t1: number, y1: (p: Rim) => (g: number) => number, mark = 0) =>
       into.quad(spot(a, t0, y0(a)), spot(b, t0, y0(b)), spot(a, t1, y1(a)), spot(b, t1, y1(b)), along, step, mark + t0, mark + t1)
@@ -664,8 +664,25 @@ function joints(x: Float32Array, z: Float32Array, rings: Uint16Array, flags: Uin
   return inside
 }
 
+/** The triangles of a tile, without the ones where a path goes over a creek on planks. */
+function offPlanks(index: Uint16Array, x: Float32Array, y: Float32Array, z: Float32Array, spans: Span[]): Uint16Array {
+  const on = (px: number, pz: number) => spans.some((span) => span.floor(px, pz) !== null)
+  const keep: number[] = []
+  for (let i = 0; i < index.length; i += 3) {
+    const at = index.subarray(i, i + 3)
+    const [a, b, c] = at
+    if (on((x[a] + x[b] + x[c]) / 3, (z[a] + z[b] + z[c]) / 3)) continue
+    // One that reaches past the side of the deck would hang down to the creek.
+    if (Math.max(y[a], y[b], y[c]) - Math.min(y[a], y[b], y[c]) > 1 && at.some((k) => on(x[k], z[k]))) continue
+    keep.push(a, b, c)
+  }
+  return Uint16Array.from(keep)
+}
+
 function read(buffer: ArrayBuffer, x0: number, z0: number, height: Heightfield): Tile {
-  const { x, z, rings, edge, curb, tone, flags, index, paint } = open(buffer, x0, z0)
+  const file = open(buffer, x0, z0)
+  const { x, z, rings, edge, curb, tone, flags, paint } = file
+  const spans = height.spansIn(x0, z0, x0 + SIDE, z0 + SIDE)
   for (const k of joints(x, z, rings, flags, x0, z0)) edge[k] = JOINT * 20
   const n = x.length
   const y = new Float32Array(n)
@@ -673,12 +690,14 @@ function read(buffer: ArrayBuffer, x0: number, z0: number, height: Heightfield):
   const look = new Uint8Array(n * 4)
   for (let k = 0; k < n; k++) {
     sunk[k] = (curb[k] / 15) * CURB - CROWN * Math.min(CROWN_REACH, edge[k] / 20)
-    y[k] = height.sample(x[k], z[k]) - sunk[k]
+    y[k] = (spans.length ? height.top(x[k], z[k], true) : height.sample(x[k], z[k])) - sunk[k]
     // The pictures the tone was read from end before the far side of the reservoir, and left it black there.
     look[k * 4] = tone[k] < 40 ? 128 : tone[k]
     look[k * 4 + 1] = edge[k]
     look[k * 4 + 2] = curb[k] * 17
     look[k * 4 + 3] = 255
   }
+  const planks = spans.filter((span) => span.hides)
+  const index = planks.length ? offPlanks(file.index, x, y, z, planks) : file.index
   return { x0, z0, x, y, z, sunk, look, index, rings, flags, asphalt: new Floor(x0, z0, SIDE, SIDE, x, y, z, index), walks: null, paint, mended: false }
 }

@@ -210,7 +210,7 @@ export class Fixtures {
   }
 
   private stand(x: number, z: number, r: number, bus = false): void {
-    this.posts.push({ x, z, y: this.height.sample(x, z), r, bus })
+    this.posts.push({ x, z, y: this.height.top(x, z), r, bus })
   }
 
   *around(x: number, z: number, reach: number): Iterable<{ x: number; z: number; y: number; r: number }> {
@@ -222,7 +222,7 @@ export class Fixtures {
   private slab(parts: Parts, x: number, z: number, turn: number): void {
     const [long, deep, up] = [9.4, 1.9, 0.13]
     const [ax, az] = [(Math.cos(turn) * long) / 2, (Math.sin(turn) * long) / 2]
-    const [from, to] = [this.height.sample(x - ax, z - az), this.height.sample(x + ax, z + az)]
+    const [from, to] = [this.height.top(x - ax, z - az), this.height.top(x + ax, z + az)]
     const y = (from + to) / 2 + up
     const place = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0, -turn, Math.atan2(to - from, long), 'YXZ')).setPosition(x, y, z)
     parts.add(new THREE.BoxGeometry(long, 0.4, deep).translate(0, -0.2, 0), 0xb4afa3, place)
@@ -259,7 +259,7 @@ export class Fixtures {
     const glass: THREE.BufferGeometry[] = []
     const sheet: { pos: number[]; nor: number[]; uv: number[]; index: number[] } = { pos: [], nor: [], uv: [], index: [] }
     for (const [i, [x, z, degrees, kind]] of file.stops.entries()) {
-      const y = height.sample(x, z)
+      const y = height.top(x, z)
       const turn = (degrees * Math.PI) / 180
       const place = new THREE.Matrix4().makeRotationY(-turn).setPosition(x, y, z)
       const parts = at(x, z, stops)
@@ -355,10 +355,10 @@ export class Fixtures {
         // A blue dot by the middle of the road shows the fire crew where it is.
         const far = road ? Math.hypot(x - road.x, z - road.z) : 0
         const dot = road && far > 2 ? { x: road.x + ((x - road.x) / far) * 0.28, y: 0, z: road.z + ((z - road.z) / far) * 0.28 } : null
-        if (dot) dot.y = height.sample(dot.x, dot.z)
+        if (dot) dot.y = height.top(dot.x, dot.z)
         this.faces.set(i, (face = { turn, dot }))
       }
-      frame.position.set(x, height.sample(x, z) - 0.02, z)
+      frame.position.set(x, height.top(x, z) - 0.02, z)
       frame.rotation.y = face.turn
       frame.updateMatrix()
       hydrants.setMatrixAt(n++, frame.matrix)
