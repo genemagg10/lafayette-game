@@ -22,7 +22,7 @@ Open [http://127.0.0.1:4731/](http://127.0.0.1:4731/). The baked map is already 
 | Shift | Run on foot. Keep holding for turbo, on foot and in or on everything else. |
 | Space | Jump, drift a car, hop the bike (hold longer to go higher), or climb in the air. Hold it on foot to take off. |
 | F | Take off on foot. In the air, settle toward a landing. |
-| Ctrl | Descend in the helicopter, or dive while flying |
+| Q or Ctrl | Descend in the helicopter, or dive while flying. Use Q with W on Windows and Linux, where Ctrl+W closes the tab |
 | G | Things to do |
 | E | Do what the prompt says: start a game, cast, throw, kick. Otherwise enter or leave a nearby bike, car, wagon, or helicopter, borrow any parked or stopped car, or get on the bus at a stop and ring to get off. At speed it pulls up first. Beside another ride, E swaps seats without a camera cut. Also steps through a memory door, or winds the town clock |
 | K | The controls, for a phone, a tablet, a computer or a gamepad. Also in the menu and on the pause sheet. The words are in `src/game/controls.ts`: change them there when a control changes |
@@ -37,7 +37,7 @@ Open [http://127.0.0.1:4731/](http://127.0.0.1:4731/). The baked map is already 
 
 Play asks who is exploring today. Milo is nine, in a straw hat, a striped T-shirt and a red cape, and he bounces when he runs. Juniper is eleven, in a teal jacket and a sky-blue scarf with a school bag on her back, and she is lighter on her feet. Hover either of them and they wave, and the other one turns to look. They blink, glance at passing cars, people and keepsakes, look back at you when you face them, fidget when you leave them standing, and cheer when something goes well. The choice stays in this browser, and Esc opens it again from the boulevard.
 
-On foot, hold Space or press F and you lift off. In the air, F glides you down to a soft landing. You hover, then W glides and Shift boosts, with the view widening and the wind coming up as you go faster. A and D bank, and a hard turn at speed barrel-rolls. Space climbs, Ctrl dives, and a pull-up trades the dive for a swoop. Meeting the ground gently is a soft landing. Diving into it is a ground pound. The cape stays out the whole time. Buildings and the hills stay solid, and you can set down on a roof.
+On foot, hold Space or press F and you lift off. In the air, F glides you down to a soft landing. You hover, then W glides and Shift boosts, with the view widening and the wind coming up as you go faster. A and D bank, and a hard turn at speed barrel-rolls. Space climbs, Q or Ctrl dives, and a pull-up trades the dive for a swoop. Meeting the ground gently is a soft landing. Diving into it is a ground pound. The cape stays out the whole time. Buildings and the hills stay solid, and you can set down on a roof.
 
 Everything you ride has weight. Bodies lean on their springs, curbs knock the wheels up, and a crest taken fast enough is a jump. Turbo builds for about three seconds while you hold it: some 45 km/h on foot, 65 on the bike, 150 in a car, and 270 in the air.
 

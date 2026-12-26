@@ -291,7 +291,8 @@ export class Input {
     this.handbrake = this.down('Space') || btn(0) || this.btn.has('jump')
     let ascend = 0
     if (this.down('Space') || btn(0) || this.btn.has('jump')) ascend += 1
-    if (this.down('ControlLeft') || this.down('ControlRight') || btn(6) || this.btn.has('down')) ascend -= 1
+    // Q as well, because Ctrl and W together close the tab on Windows and Linux.
+    if (this.down('KeyQ') || this.down('ControlLeft') || this.down('ControlRight') || btn(6) || this.btn.has('down')) ascend -= 1
     this.ascend = Math.max(-1, Math.min(1, ascend))
 
     this.lookX += ax(2) * 28

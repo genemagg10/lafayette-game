@@ -34,7 +34,7 @@ const KEYS: Guide = {
     ['[F]', '**Land.** You glide down and touch down softly, on the ground or a roof.'],
     ['[W] [A] [S] [D]', 'Fly the way you are looking, or bank. Let go to hover.'],
     ['[Space]', 'Climb. This also calls off a landing.'],
-    ['[Ctrl]', 'Dive. Hit the ground hard for a ground pound.'],
+    ['[Q] or [Ctrl]', 'Dive. Hit the ground hard for a ground pound.'],
     ['[Shift]', 'Go faster. Keep holding for turbo.'],
   ],
   bike: [
@@ -54,7 +54,7 @@ const KEYS: Guide = {
     ['[E]', 'Pull up and hop out'],
   ],
   heli: [
-    ['Hold [Ctrl]', '**Land.** Come down until you read 0 ft up, on the ground or a roof. Then [E] to hop out.'],
+    ['Hold [Q] or [Ctrl]', '**Land.** Come down until you read 0 ft up, on the ground or a roof. Then [E] to hop out.'],
     ['Hold [Space]', 'Take off and climb. Let go to hover.'],
     ['[W] [S]', 'Forward, back'],
     ['[A] [D]', 'Turn'],
