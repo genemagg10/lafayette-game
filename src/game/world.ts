@@ -5,7 +5,7 @@ import { WaterMesh } from 'three/addons/objects/WaterMesh.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Blockers, MeshBuilder, drapePath, pointInPoly, tint } from './geom.ts'
 import { Heightfield, F_BUILDING, F_WATER } from './height.ts'
-import { facadeMaterial, foliageMaterial, glassMaterial, waterMaterial, pavingMaterial, hillDry, roadMaterial, roadPaintMaterial, flatworkMaterial, streetMaterial, streetNameTexture, structureMaterial, townLeafMaterial, type Textures } from './materials.ts'
+import { facadeMaterial, foliageMaterial, gradeNight, glassMaterial, waterMaterial, pavingMaterial, hillDry, roadMaterial, roadPaintMaterial, flatworkMaterial, streetMaterial, streetNameTexture, structureMaterial, townLeafMaterial, type Textures } from './materials.ts'
 import { dressTown } from './dress.ts'
 import { dressFacade, runsOf, type Front } from './facades.ts'
 import { SignBoard } from './signs.ts'
@@ -58,6 +58,8 @@ import { Wires } from './wires.ts'
 import type { Meta, Road, Season, WaterFile } from './types.ts'
 import type { Quality } from './pipeline.ts'
 
+/** What the reservoir gives back of the noon light. */
+const WATER_COLOR = 0x176e78
 const WHITE = new THREE.Color(0xffffff)
 /** When Highway 24 opened as a freeway through town. */
 const FREEWAY_YEAR = 1957
@@ -992,6 +994,8 @@ export class World {
     if (!this.reflective) return
     this.reflective.sunDirection.value.copy(dir)
     this.reflective.sunColor.value.set(0xfff1dd).multiplyScalar(strength)
+    // The color from below the surface is daylight coming back up, and the mesh knows nothing of the light.
+    this.reflective.waterColor.value.set(WATER_COLOR).multiplyScalar(1 - gradeNight.value * 0.96)
   }
 
   useReflections(normals: THREE.Texture, scale: number): void {
@@ -1004,7 +1008,7 @@ export class World {
     const water = new WaterMesh(mesh.geometry, {
       waterNormals: normals,
       sunColor: 0xfff1dd,
-      waterColor: 0x176e78,
+      waterColor: WATER_COLOR,
       distortionScale: 2.4,
       alpha: 0.94,
       size: 0.35,

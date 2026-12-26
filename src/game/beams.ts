@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
-import { uv } from 'three/tsl'
+import { float, mix, uv } from 'three/tsl'
+import { gradeNight } from './materials.ts'
 import type { World } from './world.ts'
 
 export interface ActivityNote {
@@ -56,8 +57,9 @@ function close(world: World, x: number, y: number, z: number, pin: Pin): boolean
   return Math.abs(y - world.surface(pin.x, pin.z, null)) < 5
 }
 
-/** One node for every column, so they also share a shader. */
-const beamFade = uv().y.oneMinus().pow(2.4).mul(0.42)
+/** One node for every column, so they also share a shader. The eye opens after dark, so the same light has to be weaker. */
+const beamFade = uv().y.oneMinus().pow(2.4).mul(mix(float(0.42), float(0.13), gradeNight))
+const ringFade = mix(float(0.85), float(0.5), gradeNight)
 
 /** A ring on the ground under a soft column of light that fades out as it rises. */
 export function makeBeam(color: number, height: number): THREE.Group {
@@ -66,10 +68,9 @@ export function makeBeam(color: number, height: number): THREE.Group {
   light.opacityNode = beamFade
   const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, height, 28, 1, true), light)
   shaft.position.y = height * 0.5
-  const ring = new THREE.Mesh(
-    new THREE.RingGeometry(1.4, 1.62, 40),
-    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false }),
-  )
+  const rim = new MeshBasicNodeMaterial({ color, transparent: true, side: THREE.DoubleSide, depthWrite: false })
+  rim.opacityNode = ringFade
+  const ring = new THREE.Mesh(new THREE.RingGeometry(1.4, 1.62, 40), rim)
   ring.rotation.x = -Math.PI / 2
   ring.position.y = 0.14
   group.add(shaft, ring)
