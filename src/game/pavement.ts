@@ -682,6 +682,7 @@ function offPlanks(index: Uint16Array, x: Float32Array, y: Float32Array, z: Floa
 function read(buffer: ArrayBuffer, x0: number, z0: number, height: Heightfield): Tile {
   const file = open(buffer, x0, z0)
   const { x, z, rings, edge, curb, tone, flags, paint } = file
+  const spans = height.spansIn(x0, z0, x0 + SIDE, z0 + SIDE)
   for (const k of joints(x, z, rings, flags, x0, z0)) edge[k] = JOINT * 20
   const n = x.length
   const y = new Float32Array(n)
@@ -689,14 +690,14 @@ function read(buffer: ArrayBuffer, x0: number, z0: number, height: Heightfield):
   const look = new Uint8Array(n * 4)
   for (let k = 0; k < n; k++) {
     sunk[k] = (curb[k] / 15) * CURB - CROWN * Math.min(CROWN_REACH, edge[k] / 20)
-    y[k] = height.top(x[k], z[k], true) - sunk[k]
+    y[k] = (spans.length ? height.top(x[k], z[k], true) : height.sample(x[k], z[k])) - sunk[k]
     // The pictures the tone was read from end before the far side of the reservoir, and left it black there.
     look[k * 4] = tone[k] < 40 ? 128 : tone[k]
     look[k * 4 + 1] = edge[k]
     look[k * 4 + 2] = curb[k] * 17
     look[k * 4 + 3] = 255
   }
-  const planks = height.footbridges(x0, z0, x0 + SIDE, z0 + SIDE)
+  const planks = spans.filter((span) => span.hides)
   const index = planks.length ? offPlanks(file.index, x, y, z, planks) : file.index
   return { x0, z0, x, y, z, sunk, look, index, rings, flags, asphalt: new Floor(x0, z0, SIDE, SIDE, x, y, z, index), walks: null, paint, mended: false }
 }

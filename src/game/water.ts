@@ -261,9 +261,9 @@ export function creekMaterial(): MeshStandardNodeMaterial {
   const off = flow.x.abs().mul(BESIDE).add(noiseAt(xz.mul(0.13)).r.sub(0.5).mul(0.55)).add(noiseAt(xz.mul(0.7)).g.sub(0.5).mul(0.2)).toVar()
   const share = smoothstep(0.98, 0.84, off).mul(smoothstep(0, 1, flow.w)).toVar()
   // Gravel and mud under it and along it, which stay wet.
-  const grit = noiseAt(xz.mul(1.7) as unknown as Vec2).toVar()
-  const gravel = smoothstep(1.32, 0.95, off.add(grit.b.sub(0.5).mul(0.5))).mul(smoothstep(0, 1, flow.w)).mul(0.8).toVar()
-  const stones = mix(vec3(0.05, 0.041, 0.029), vec3(0.17, 0.155, 0.13), smoothstep(0.52, 0.72, grit.r).mul(grit.g))
+  const grit = noiseAt(xz.mul(0.43) as unknown as Vec2).toVar()
+  const gravel = smoothstep(1.32, 0.95, off.add(grit.b.sub(0.5).mul(0.5))).mul(smoothstep(1, 0.86, flow.x.abs())).mul(smoothstep(0, 1, flow.w)).mul(0.8).toVar()
+  const stones = mix(vec3(0.05, 0.041, 0.029), vec3(0.17, 0.155, 0.13), smoothstep(0.5, 0.64, grit.r).mul(noiseAt(vec2(xz.y, xz.x).mul(0.61) as unknown as Vec2).g))
   const deep = smoothstep(0.95, 0.2, off).mul(0.62)
   // Pools lie still, and between them the water hurries over stones.
   const haste = smoothstep(0.42, 0.66, noiseAt(vec2(flow.y.mul(0.021), 0.37) as unknown as Vec2).r).mul(0.85).add(0.15).toVar()
