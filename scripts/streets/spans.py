@@ -282,7 +282,7 @@ class Edge:
             elif far is not None:
                 own = self.lead(road, end, far)
             else:
-                tries = [self.lead(road, end, end + side * long) for long in range(16, LEAD + 1, 4)]
+                tries = [self.lead(road, end, end + side * long) for long in range(20, LEAD + 1, 4)]
                 bends = [np.abs(np.diff(b) / np.diff(a) - (self.at(end + 0.5) - self.at(end - 0.5))).max() + 0.002 * abs(a[-1] - end) for a, b in tries]
                 own = tries[int(np.nanargmin(bends))]
             s.append(own[0][1:])
@@ -488,7 +488,10 @@ def lay(road, bridges):
         count += len(new)
         v.append(np.column_stack([p, np.round(b.height(p / 100 + CORNER) * 100).astype(int)])[new])
         tri.append(at[faces])
-        pale.append(np.any([shapely.contains_xy(q, *p[faces].mean(1).T) for q in b.pale], 0).astype(int))
+        on = np.zeros(len(faces), int)
+        for shape in b.pale:
+            on |= shapely.contains_xy(shape, *p[faces].mean(1).T)
+        pale.append(on)
     old = ~gone & shapely.contains_xy(out, *road.v[road.tri][:, :, :2].mean(1).T)
     return np.vstack(v), np.vstack([road.tri[old], *tri]), np.concatenate([road.deck[old], *pale]), out
 
@@ -505,8 +508,9 @@ def tones(road, bridges, v):
         level = []
         for kind, k in enumerate(kinds):
             out[kind, mine] = np.median(road.tones[kind, k[trees[kind].query(v[mine, :2], k=6)[1]]], 1)
-            level.append(np.median(road.tones[kind, k[shapely.contains_xy(b.zone, *road.v[k, :2].T)]]))
-        out[1, mine] += level[0] * CONCRETE - level[1]
+            level.append(road.tones[kind, k[shapely.contains_xy(b.zone, *road.v[k, :2].T)]])
+        if b.pale:
+            out[1, mine] += np.median(level[0]) * CONCRETE - np.median(level[1])
     return np.clip(np.round(out), 0, 255).astype(int)
 
 
