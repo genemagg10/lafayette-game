@@ -72,13 +72,6 @@ export function dressDistricts(root: THREE.Object3D, height: Heightfield): void 
 }
 
 function gemProps(group: THREE.Group, height: Heightfield): void {
-  const plots = lit(0x6f8f45, 0.9)
-  const soil = lit(0x6b4a32, 0.95)
-  for (let i = 0; i < 6; i++) {
-    const bed = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.25, 4.2), i % 2 ? plots : soil)
-    bed.position.set(-1476 + (i % 3) * 2.8, height.sample(-1476, -156) + 0.15, -156 + Math.floor(i / 3) * 4.8)
-    group.add(bed)
-  }
   const stepMat = lit(0xc8c2b6, 0.9)
   for (let i = 0; i < 8; i++) {
     const step = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.18, 0.7), stepMat)

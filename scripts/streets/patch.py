@@ -5,7 +5,8 @@
 
 Where a ramp of the freeway comes down to a street, the two surveys left wedges of bare ground between their
 asphalt: those are paved. Scraps of asphalt right beside the freeway, which were the shadows of trees, go. One
-ramp gets the island at its foot. It can be run again: then it finds nothing left to do.
+ramp gets the island at its foot, and the boulevard its edge by the community garden. It can be run again: then it
+finds nothing left to do.
 """
 import sys
 from pathlib import Path
@@ -28,6 +29,9 @@ WEDGE = 20
 SCRAP = 130
 WALK = 1 << 5
 """The narrowest sidewalk of the file: 1.25 m."""
+WIDE = np.array([0, 1.25, 1.5, 1.75, 2.25, 3, 4, 5])
+BACKS = np.array([0, 1, 1.5, 2, 2.75])
+"""The widths of a sidewalk that the file knows, and how far it stands back from the curb."""
 
 # The island with the signals where the ramp from the freeway meets Pleasant Hill Road, in three pieces with the
 # crosswalk between them. The scan has it on the ramp's own pavement.
@@ -36,6 +40,11 @@ CORNER = [
     [(2590.6, -927), (2596.4, -928.3), (2596.7, -927.3), (2591.7, -923.6), (2590.8, -923.8)],
     [(2585.4, -921.8), (2589.0, -921.5), (2586.4, -918.3), (2585.4, -918.7)],
 ]
+
+# By the community garden a big tree hides the edge of the boulevard, and the survey led it round the tree, up to the
+# raised beds. The scan shows the white line and the shoulder on both sides of it. What lies behind that is no road.
+GARDEN = [(-1511.5, -161.9), (-1500.1, -154.3), (-1489.5, -147.3), (-1481.3, -142.1), (-1472.1, -135.6), (-1463, -129.1),
+          (-1456.6, -124.3), (-1452, -128), (-1470, -143), (-1487, -154), (-1505, -165)]
 
 
 def area(c):
@@ -56,6 +65,12 @@ def thin(c, held, least=0.5):
         if ok[i]:
             last = c[i]
     return ok
+
+
+def behind(flags, moved):
+    """The flags of an edge that moved out by this many metres. What is left of its sidewalk lies right at the curb."""
+    left = np.where(flags >> 5, BACKS[(flags >> 2 & 7).clip(0, 4)] + WIDE[flags >> 5], 0) - moved
+    return flags & CURB | (np.searchsorted(WIDE, left + 0.05, 'right') - 1).clip(0, 7) << 5
 
 
 def parts(shape):
@@ -91,7 +106,7 @@ class Tile:
         self.rings = rings
 
     def shape(self, add=None, cut=None, flag=0):
-        """Asphalt added in one place or taken away in another. New points of the edge get this flag."""
+        """Asphalt added in one place or taken away in another. New points of the edge get this flag, or that of the old edge."""
         # The ground rises and falls along a straight edge, so that needs points too.
         change = segmentize(add or cut, 4).intersection(self.frame)
         if change.area < 0.05:
@@ -104,7 +119,8 @@ class Tile:
         road = unary_union([s for s, h, w in zip(shapes, hit, way) if h and w])
         road = road.difference(unary_union([s for s, h, w in zip(shapes, hit, way) if h and not w]))
         road = road.union(change, grid_size=0.02) if add else road.difference(change, grid_size=0.02)
-        old = [r for r, h in zip(self.rings, hit) if h]
+        # Where the tile has no asphalt yet, the edge is a plain curb.
+        old = [r for r, h in zip(self.rings, hit) if h] or [(np.array([[-99.0, -99.0]]), np.array([CURB]), np.array([15]))]
         old = [np.concatenate(q) for q in zip(*old)]
         tree = cKDTree(old[0])
         fresh = []
@@ -118,7 +134,8 @@ class Tile:
                 # The next tile counts on the old points and on those at the seam.
                 ok = thin(c, same | seam)
                 c, k, same, seam = c[ok], k[ok], same[ok], seam[ok]
-                q = np.column_stack([c, np.where(same, old[1][k], flag | seam * SEAM), np.where(same, old[2][k], 15 if flag & CURB else 0)])
+                new, low = (flag, 15 if flag & CURB else 0) if flag is not None else (behind(old[1][k], d[ok]), old[2][k])
+                q = np.column_stack([c, np.where(same, old[1][k], new | seam * SEAM), np.where(same, old[2][k], low)])
                 q = q if turn * area(c) > 0 else q[::-1]
                 fresh.append((q[:, :2], q[:, 2].astype(int), q[:, 3].astype(int)))
         self.rings = [r for r, h in zip(self.rings, hit) if not h] + fresh
@@ -177,6 +194,9 @@ def main():
                 tile.shape(add=foot.buffer(0.06, join_style='mitre'))
                 for q in isle:
                     tile.shape(cut=q, flag=CURB | 4 << 5)
+    for tile in tiles:
+        if tile.frame.contains(Polygon(GARDEN)) and tile.road().intersection(Polygon(GARDEN)).area > 3:
+            tile.shape(cut=Polygon(GARDEN))
     ramps = unary_union(buffer(polygons(Ramps().corners[:, :, :2]), 0.01, quad_segs=1))
     around = ramps.buffer(12, quad_segs=2)
 
