@@ -70,6 +70,38 @@ export function prefersMobile(): boolean {
   return matchMedia('(pointer: coarse)').matches
 }
 
+/** Shaders the graphics card may be given at once while nothing is on screen yet. */
+const ABREAST = 6
+
+type Pipelines = { getForRender: (object: unknown, promises?: Promise<unknown>[] | null) => unknown }
+
+/**
+ * `compileAsync` waits for each shader before it writes the next, which is kind to a running game
+ * and leaves most of the processor idle behind the title. Until the returned function is called,
+ * it only waits when `ABREAST` are under way. The function resolves when the last one is ready.
+ */
+function shadersAbreast(renderer: WebGPURenderer): () => Promise<void> {
+  const pipelines = (renderer as unknown as { _pipelines?: Pipelines | null })._pipelines
+  if (!pipelines) return async () => {}
+  const original = pipelines.getForRender
+  const pending = new Set<Promise<unknown>>()
+  pipelines.getForRender = (object, promises = null) => {
+    if (!promises) return original.call(pipelines, object)
+    const fresh: Promise<unknown>[] = []
+    const made = original.call(pipelines, object, fresh)
+    for (const each of fresh) {
+      const settled: Promise<unknown> = each.catch(() => undefined).then(() => pending.delete(settled))
+      pending.add(settled)
+    }
+    if (pending.size >= ABREAST) promises.push(Promise.race(pending))
+    return made
+  }
+  return async () => {
+    pipelines.getForRender = original
+    await Promise.all(pending)
+  }
+}
+
 export class Picture {
   renderer: WebGPURenderer
   pipeline: RenderPipeline
@@ -651,6 +683,7 @@ export class Picture {
     for (const obj of dark) obj.visible = false
     const before = renderer.getRenderTarget()
     renderer.setRenderTarget(target)
+    const abreast = seen ? shadersAbreast(renderer) : null
     // The list of work is drawn up before this first gives way, so everything can go straight back.
     const done = renderer.compileAsync(what, this.camera, this.scene, (event: { loaded: number; total: number }) => onShare?.(event.loaded / event.total))
     renderer.setRenderTarget(before)
@@ -662,6 +695,8 @@ export class Picture {
     } catch (err) {
       // Whatever is missing gets compiled when it is first drawn.
       console.warn(err)
+    } finally {
+      await abreast?.()
     }
   }
 
