@@ -1,5 +1,6 @@
 import { CustomBlending, DataTexture, LinearFilter, LinearMipmapLinearFilter, LinearSRGBColorSpace, Mesh, MeshStandardNodeMaterial, OneFactor, OneMinusSrcAlphaFactor, PhysicalLightingModel, RedFormat, RepeatWrapping, RGBAFormat, Vector4, type Node, type NodeBuilder } from 'three/webgpu'
-import { cameraPosition, cameraProjectionMatrix, cameraViewMatrix, exp, float, mix, normalWorld, positionWorld, reflector, screenSize, smoothstep, step, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, exp, float, mix, normalWorld, output, positionWorld, reflector, screenSize, smoothstep, step, texture, uniform, varying, vec2, vec3, vec4 } from 'three/tsl'
+import { throughAir } from './fog.ts'
 import type { Heightfield } from './height.ts'
 import { hash01 } from './math.ts'
 import { mirrored } from './mirror.ts'
@@ -141,6 +142,8 @@ interface Look {
   /** The scene again, seen from below the water, `scale` of the picture's size. */
   glass: Glass | null
   scale: number
+  /** How much of it there is at a spot, from nothing on the bank to 1. */
+  share?: Float
 }
 
 /** Water mirrors the shore and the sky, and smears them the more it is ruffled. The sun only glitters on it when it is out. */
@@ -156,7 +159,7 @@ class WaterLight extends PhysicalLightingModel {
     const { reflectedLight } = struck
     const shine = vec3(0).toVar()
     super.direct({ ...struck, reflectedLight: { ...reflectedLight, directSpecular: shine } } as typeof struck, builder)
-    ;(reflectedLight as unknown as Gathered['reflectedLight']).directSpecular.addAssign(shine.mul(overcastShade.mul(0.94).oneMinus()))
+    ;(reflectedLight as unknown as Gathered['reflectedLight']).directSpecular.addAssign(shine.mul(overcastShade.mul(0.94).oneMinus()).mul(this.look.share ?? 1))
   }
 
   override indirectSpecular(builder: NodeBuilder): void {
@@ -185,6 +188,7 @@ class WaterLight extends PhysicalLightingModel {
       }
       radiance.assign(seen)
     } else radiance.assign(mirrored(radiance, positionWorld, facet(0.6), float(1.2), float(520), soft(540).add(0.5)))
+    if (this.look.share) radiance.mulAssign(this.look.share)
     super.indirectSpecular(builder)
   }
 }
@@ -236,6 +240,60 @@ export function waterMaterial(glass: Glass | null = null, scale = 1): MeshStanda
   material.blendDst = OneMinusSrcAlphaFactor
   // The bank gives way with distance, so the water has to give way as much, or it would climb.
   material.vertexNode = sunk(vec3(0, 1, 0)) as never
+  return material
+}
+
+/**
+ * A creek: clear over its stones by the banks, brown and green in the middle, with riffles that run downstream.
+ * `flow` has the way across from -1 to 1, metres downstream and across, and 0 where it goes into a pipe. `way` is
+ * the direction it runs.
+ */
+export function creekMaterial(): MeshStandardNodeMaterial {
+  const material = new WaterMaterial({ color: 0xffffff, metalness: 0 })
+  material.name = 'creek'
+  const flow = varying(attribute<'vec4'>('flow', 'vec4'))
+  const way = varying(attribute<'vec2'>('way', 'vec2'))
+  const xz = vec2(positionWorld.x, positionWorld.z) as unknown as Vec2
+  // Its banks wander in and out by more than the map knows.
+  const off = flow.x.abs().add(noiseAt(xz.mul(0.13)).r.sub(0.5).mul(0.55)).add(noiseAt(xz.mul(0.7)).g.sub(0.5).mul(0.2)).toVar()
+  const share = smoothstep(0.98, 0.84, off).mul(smoothstep(0, 1, flow.w)).toVar()
+  const deep = smoothstep(0.95, 0.2, off).mul(0.62)
+  // Pools lie still, and between them the water hurries over stones.
+  const haste = smoothstep(0.42, 0.66, noiseAt(vec2(flow.y.mul(0.021), 0.37) as unknown as Vec2).r).mul(0.85).add(0.15).toVar()
+  const map = texture((sheet ??= ripples()))
+  let lean = vec2(0, 0) as unknown as Vec2
+  let lost = float(0) as unknown as Float
+  for (const [tile, speed, much] of [[2.6, 0.62, 0.6], [1.1, 0.95, 0.5]]) {
+    const read = map.sample(vec2(flow.y.sub(windTime.mul(speed)), flow.z).div(tile))
+    const tilt = read.rg.mul(2).sub(1).mul(SPAN)
+    lean = lean.add(tilt.mul(much)) as unknown as Vec2
+    lost = lost.add(read.b.mul(SPAN * SPAN).sub(tilt.dot(tilt).mul(0.5)).max(0).mul(much * much)) as unknown as Float
+  }
+  const rough = haste.mul(0.085).toVar()
+  const away = positionWorld.sub(cameraPosition).length()
+  const spread = lost.mul(rough).mul(rough).add(rainfall.mul(0.0035)).toVar()
+  // From along and across to the map's own axes.
+  const local = lean.mul(rough)
+  const tilt = vec2(way.x.mul(local.x).sub(way.y.mul(local.y)), way.y.mul(local.x).add(way.x.mul(local.y))).sub(pelted(xz, away as never).mul(0.4))
+  const normal = vec3(tilt.x.negate(), 1, tilt.y.negate()).normalize().toVar()
+  material.normalNode = cameraViewMatrix.transformDirection(normal) as never
+  material.roughnessNode = spread.mul(2).add(0.003).sqrt().sqrt() as never
+  material.look = { level: positionWorld.y as unknown as Float, rough: spread.sqrt() as unknown as Float, glass: null, scale: 1, share: share as unknown as Float }
+
+  const clear = exp(deep.mul(-3.4)).toVar()
+  const facing = normal.dot(cameraPosition.sub(positionWorld).normalize()).clamp()
+  const glance = facing.oneMinus().pow(5).mul(0.98).add(0.02)
+  const body = mix(vec3(0.03, 0.036, 0.022), vec3(0.052, 0.05, 0.028), noiseAt(xz.mul(0.09) as unknown as Vec2).b)
+  material.colorNode = body.mul(clear.oneMinus()).mul(share) as never
+  material.opacityNode = clear.mul(glance.oneMinus()).oneMinus().mul(share) as never
+  material.transparent = true
+  material.depthWrite = false
+  material.blending = CustomBlending
+  material.blendSrc = OneFactor
+  material.blendDst = OneMinusSrcAlphaFactor
+  // Haze lies over as much of it as there is.
+  material.fog = false
+  material.outputNode = vec4(throughAir(output.rgb.div(output.a.max(0.01)) as unknown as Vec3, positionWorld as unknown as Vec3).mul(output.a), output.a) as never
   return material
 }
 

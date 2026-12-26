@@ -36,6 +36,7 @@ import { Forest, loadForest } from './forest.ts'
 import { Horizon, loadFarPhoto, loadHorizon } from './horizon.ts'
 import { streamSurfaces } from './cc0.ts'
 import { loadCover, loadGround } from './ground.ts'
+import { spanCreeks } from './bridges.ts'
 import { digConcourse } from './concourse.ts'
 import { loadFreeway } from './freeway.ts'
 import { layer } from './fog.ts'
@@ -347,8 +348,9 @@ export class Game {
       this.meta = meta
       const height = new Heightfield(ground)
       digConcourse(height)
+      const bridges = spanCreeks(height, water)
       const roads = layRoads(rows, height)
-      this.world = new World(this.scene, meta, height, roads, tileset, homes, shops, halls, posts, textures, base)
+      this.world = new World(this.scene, meta, height, roads, tileset, homes, shops, halls, posts, textures, base, bridges)
       this.rain = new Rain(this.scene, this.world, prefersMobile() || this.quality === 'low')
       this.rainbow = new Rainbow(this.scene)
       this.world.setQuality(this.quality)
@@ -364,7 +366,7 @@ export class Game {
       const far = await hills
       if (far) new Horizon(this.scene, far)
       const trees = await woods
-      if (trees) this.world.plant(new Forest(trees, height), this.quality)
+      if (trees) this.world.plant(new Forest(trees, height, (x, z) => this.world.creeks?.bank(x, z, 0.8) ?? [x, z]), this.quality)
       await land
       this.hud.building(0.45)
       await this.world.preload(START.x, START.z, 0)

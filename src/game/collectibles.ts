@@ -50,7 +50,7 @@ export class Collectibles {
     }
     for (const def of all) {
       const mesh = def.kind === 'kite' ? this.kite() : def.kind === 'roof' ? this.token() : this.medallion()
-      const y = world.height.sample(def.x, def.z)
+      const y = world.height.top(def.x, def.z)
       const lift = def.kind === 'kite' ? 2.4 : def.kind === 'roof' ? 8 : 0.85
       mesh.position.set(def.x, y + lift, def.z)
       mesh.userData.baseY = mesh.position.y

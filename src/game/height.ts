@@ -7,6 +7,18 @@ export const F_ROAD = 32
 export const F_BUILDING = 64
 
 const HEADER = 40
+/** Side of a square of `Heightfield.spans`, in metres. */
+const SPAN_CELL = 32
+
+/** Something that carries a street or a trail over lower ground. */
+export interface Span {
+  /** West, north, east and south of everything it holds up. */
+  box: [x0: number, z0: number, x1: number, z1: number]
+  /** Height of its floor at a place, or null beside it. */
+  floor(x: number, z: number): number | null
+  /** How far below its floor asphalt passes, hidden under the planks. */
+  hides?: number
+}
 
 /**
  * The bare ground at three metres, from the laser survey: creeks, cut banks, house pads and the
@@ -66,9 +78,13 @@ export class Heightfield {
 
   /** Heights as they were before something was dug out, by place in the grid. */
   private readonly dug = new Map<number, number>()
+  /** The same where a creek was dug out under a bridge, which leaves it open to the sky. */
+  private readonly opened = new Map<number, number>()
+  /** Bridges, by squares of the map. */
+  private readonly spans = new Map<number, Span[]>()
 
   /** Lower the ground inside a box of the map, west, north, east and south, where `floor` gives a height below it. */
-  dig([x0, z0, x1, z1]: number[], floor: (x: number, z: number) => number | null): void {
+  dig([x0, z0, x1, z1]: number[], floor: (x: number, z: number) => number | null, was = this.dug): void {
     const { cols, rows, heights } = this
     const [wide, deep] = [this.sizeX / (cols - 1), this.sizeZ / (rows - 1)]
     for (let j = Math.floor((z0 - this.originZ) / deep); j <= (z1 - this.originZ) / deep; j++) {
@@ -76,15 +92,57 @@ export class Heightfield {
         const k = j * cols + i
         const to = floor(this.originX + i * wide, this.originZ + j * deep)
         if (to === null || to >= heights[k]) continue
-        this.dug.set(k, heights[k])
+        if (!was.has(k)) was.set(k, heights[k])
         heights[k] = to
       }
     }
   }
 
+  /** Build a bridge, and dig out the creek under it. */
+  carry(span: Span, bed: (x: number, z: number) => number | null): void {
+    const [x0, z0, x1, z1] = span.box.map((v) => Math.floor(v / SPAN_CELL))
+    for (let j = z0; j <= z1; j++) {
+      for (let i = x0; i <= x1; i++) {
+        const key = spanKey(i, j)
+        const list = this.spans.get(key)
+        if (list) list.push(span)
+        else this.spans.set(key, [span])
+      }
+    }
+    this.dig(span.box, bed, this.opened)
+  }
+
+  /** The floor of a bridge at a place, or null where there is none. */
+  span(x: number, z: number): number | null {
+    const here = this.spans.get(spanKey(Math.floor(x / SPAN_CELL), Math.floor(z / SPAN_CELL)))
+    if (here) {
+      for (const span of here) {
+        const y = span.floor(x, z)
+        if (y !== null) return y
+      }
+    }
+    return null
+  }
+
+  /** What a street lies on, and whatever stands beside it: a bridge, or the ground as it was before a creek was dug out. */
+  top(x: number, z: number, asphalt = false): number {
+    const here = this.spans.get(spanKey(Math.floor(x / SPAN_CELL), Math.floor(z / SPAN_CELL)))
+    if (!here) return this.sample(x, z)
+    for (const span of here) {
+      const y = span.floor(x, z)
+      if (y !== null) return asphalt ? y - (span.hides ?? 0) : y
+    }
+    return this.filled(x, z)
+  }
+
+  /** The ground as it was before a creek was dug out. */
+  filled(x: number, z: number): number {
+    return this.before(x, z, this.opened) ?? this.sample(x, z)
+  }
+
   /** How high the ground lay at a place before it was dug out, or null where it is as it was. */
-  before(x: number, z: number): number | null {
-    const { cols, heights, dug } = this
+  before(x: number, z: number, dug = this.dug): number | null {
+    const { cols, heights } = this
     const fx = ((x - this.originX) / this.sizeX) * (cols - 1)
     const fz = ((z - this.originZ) / this.sizeZ) * (this.rows - 1)
     const [i, j] = [Math.floor(fx), Math.floor(fz)]
@@ -121,6 +179,8 @@ export class Heightfield {
     )
   }
 }
+
+const spanKey = (i: number, j: number) => (i + 2048) * 4096 + j + 2048
 
 /**
  * Each height is stored as its step from the plane through three neighbours already read, low

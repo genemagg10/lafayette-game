@@ -255,7 +255,7 @@ export class Pavement {
     })
     const side = ([x, z]: number[]) => x * uz - z * ux
     const first = Math.min(...edge.map(side)) - 1
-    const spot = ([x, z]: number[]): Spot => [x, this.height.sample(x, z) + 0.004, z]
+    const spot = ([x, z]: number[]): Spot => [x, this.height.top(x, z) + 0.004, z]
     const mark = (p: number[]) => [p[0] * ux + p[1] * uz, side(p) - first]
     shred(edge, faces(edge), 2.6, (a, b, c) => {
       for (const into of [paving, floor]) into.face([a, b, c].map(spot), [a, b, c].map(mark))
@@ -267,7 +267,7 @@ export class Pavement {
     const spot = (p: Rim, out: number, y: (ground: number) => number): Spot => {
       const x = p.x + p.nx * out
       const z = p.z + p.nz * out
-      return [x, y(this.height.sample(x, z)), z]
+      return [x, y(this.height.top(x, z)), z]
     }
     const quad = (into: Strips, t0: number, y0: (p: Rim) => (g: number) => number, t1: number, y1: (p: Rim) => (g: number) => number, mark = 0) =>
       into.quad(spot(a, t0, y0(a)), spot(b, t0, y0(b)), spot(a, t1, y1(a)), spot(b, t1, y1(b)), along, step, mark + t0, mark + t1)
@@ -673,7 +673,7 @@ function read(buffer: ArrayBuffer, x0: number, z0: number, height: Heightfield):
   const look = new Uint8Array(n * 4)
   for (let k = 0; k < n; k++) {
     sunk[k] = (curb[k] / 15) * CURB - CROWN * Math.min(CROWN_REACH, edge[k] / 20)
-    y[k] = height.sample(x[k], z[k]) - sunk[k]
+    y[k] = height.top(x[k], z[k], true) - sunk[k]
     // The pictures the tone was read from end before the far side of the reservoir, and left it black there.
     look[k * 4] = tone[k] < 40 ? 128 : tone[k]
     look[k * 4 + 1] = edge[k]

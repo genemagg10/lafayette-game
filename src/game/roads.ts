@@ -33,7 +33,7 @@ export function layRoads(rows: RoadRow[], height: Heightfield): Road[] {
       x += row.p[i]
       z += row.p[i + 1]
       if (row.y) y += row.y[i / 2]
-      p.push(x / 10, z / 10, row.y ? y / 100 : height.sample(x / 10, z / 10))
+      p.push(x / 10, z / 10, row.y ? y / 100 : height.top(x / 10, z / 10))
     }
     return { n: row.n, t: row.t, w: row.w, s: row.s ?? 0, d: row.d ?? 0, b: 0, o: row.o ?? 0, lanes: row.l?.map((v) => v / 10), p }
   })

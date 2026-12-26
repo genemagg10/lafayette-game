@@ -151,7 +151,7 @@ export class StreetLamps {
   private readonly at = new THREE.Vector2(Infinity, Infinity)
 
   constructor(root: THREE.Object3D, lamps: Lamp[], height: Heightfield, glowMat: THREE.MeshStandardMaterial) {
-    this.lamps = lamps.map((lamp) => ({ ...lamp, y: height.sample(lamp.x, lamp.z) }))
+    this.lamps = lamps.map((lamp) => ({ ...lamp, y: height.top(lamp.x, lamp.z) }))
     const iron = new THREE.MeshStandardMaterial({ color: 0x23292a, roughness: 0.55, metalness: 0.35 })
     this.poles = new Instances(poleGeometry(), iron, CAPACITY)
     this.arms = new Instances(armGeometry(), iron, 60)

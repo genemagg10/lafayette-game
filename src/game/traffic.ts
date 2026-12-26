@@ -827,7 +827,7 @@ export class Traffic {
         const tail = this.world.surface(car.x - fx * 1.4, car.z - fz * 1.4, car.y)
         car.y = damp(car.y, (nose + tail) / 2, 9, dt)
         car.pitch = damp(car.pitch, Math.atan2(nose - tail, 2.8) - (braking ? 0.014 : 0), 6, dt)
-      } else car.y = this.world.height.sample(car.x, car.z) + 0.1
+      } else car.y = this.world.height.top(car.x, car.z) + 0.1
       car.roll = damp(car.roll, rate * car.v * 0.006, 5, dt)
       car.spin = (car.spin + (car.v * dt) / 0.34) % (Math.PI * 2)
     })
@@ -906,7 +906,7 @@ export class Traffic {
     const d = Math.hypot(x - position.x, z - position.z)
     if (d > this.fleet.range || this.unseen(x, z)) return false
     const { blockers, height } = this.world
-    const top = height.sample(x, z) + 1.4
+    const top = height.top(x, z) + 1.4
     for (let far = 9; far < d - 4; far += 6) {
       const k = far / d
       const [u, v, y] = [position.x + (x - position.x) * k, position.z + (z - position.z) * k, position.y + (top - position.y) * k]

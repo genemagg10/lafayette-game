@@ -33,6 +33,8 @@ export interface Deck {
   rise?: number
   /** Made of planks, which sound like it. */
   boards?: true
+  /** There is room to walk underneath. */
+  over?: true
 }
 
 /** How high the deck is under a spot, or -Infinity beside it. */
