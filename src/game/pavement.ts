@@ -59,7 +59,7 @@ interface Tile {
   rings: Uint16Array
   flags: Uint8Array
   asphalt: Floor
-  /** Sidewalks and driveway ramps, once built. */
+  /** Curbs, sidewalks and driveway ramps, once built. */
   walks: Floor | null
   /** Lines, words and parked cars, as traced. */
   paint: PaintFile
@@ -280,6 +280,7 @@ export class Pavement {
       quad(concrete, -PAN, pan(0.016), 0, pan(0.012))
       quad(concrete, 0, pan(0.012), 0.03, top)
       quad(concrete, 0.03, top, BACK, top)
+      quad(floor, 0, top, BACK, top)
     }
     const from = curbed ? BACK : 0
     if (a.cut || b.cut) {

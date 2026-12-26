@@ -10,7 +10,7 @@ eat | utensils | 3 | Barranco Cocina Peruana
 eat | utensils | 3 | El Jarro Mexican Cafe
 eat | utensils | 3 | Sideboard
 eat | utensils | 3 | Metro
-eat | utensils | 4 | American Kitchen
+eat | egg-fried | 4 | Toasty’s Breakfast Burritos
 eat | utensils | 3 | Millie’s = Millie's
 eat | utensils | 4 | The Cooperage = The cooperage
 eat | utensils | 4 | Tutu’s = Tutu's
@@ -21,10 +21,9 @@ eat | utensils | 4 | Kabab Burger = Kabab Burger Mediterranean Grill
 eat | utensils | 4 | Panda Express
 eat | utensils | 4 | Headlands Brewing = Headlands Brewing Company
 eat | utensils | 4 | Roundup Saloon
-eat | utensils | 4 | Horn Barbeque
+eat | utensils | 4 | Mt. Diablo BBQ
 eat | egg-fried | 3 | The Breakfast Club = The Breakfast Club at Midtown
 eat | pizza | 3 | Pizza Antica
-eat | pizza | 3 | Round Table Pizza
 eat | pizza | 4 | Zachary’s Pizza | -125 -267
 eat | pizza | 4 | Sliver Pizzeria | 507 -338
 eat | hamburger | 3 | Roam Artisan Burgers
@@ -40,14 +39,11 @@ eat | soup | 3 | Uncle Yu’s = Uncle Yu's
 eat | soup | 4 | Amarin
 eat | soup | 4 | Pho Benny
 eat | soup | 4 | Great Wall | 748 -394
-eat | utensils | 4 | Taco Bell | 737 -451
 eat | utensils | 4 | Chipotle | 607 -569
 eat | utensils | 4 | Casper’s Hot Dogs | 717 -494
 eat | utensils | 4 | Rêve Bistro | 603 -279
 eat | utensils | 4 | Celia’s | -273 -278
 eat | utensils | 4 | Rancho Cantina | 15 -398
-eat | utensils | 3 | India Palace | -696 -174
-eat | utensils | 4 | Express Cafe | -662 -271
 eat | utensils | 4 | Bake N Take | -578 -159
 eat | utensils | 3 | The Hideout Kitchen | 1350 -658
 eat | utensils | 4 | Locanda Positano | 1261 -664
@@ -141,6 +137,7 @@ town | flame | 3 | Fire Station 17 | 2340 1918
 town | shield | 3 | Lafayette Police | 897 -493
 town | mail | 3 | Post Office | -104 -301
 town | mail | 4 | Post Office annex | 1175 -690
+town | house | 3 | Woodbury Highlands | -596 -256
 
 # Churches and temples
 faith | star-of-david | 3 | Temple Isaiah | -1041 -144

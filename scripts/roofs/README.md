@@ -52,7 +52,15 @@ measured again since. A fresh run moves some front doors.
 `halls.txt` lists every building outside the downtown box that is not a house, with its look and the names on
 its front. The names are Overture Maps places of December 2026. `bake_halls.py` measures the buildings,
 `src/game/halls.ts` gives them walls and signs. Wall colors are stand-ins, chosen by the kind of building;
-nobody has checked them against the street yet. Change one in `LOOKS`.
+nobody has checked them against the street yet. Change one in `LOOKS`. Shops come and go: names that Overture marks as
+closed, or that the news said had closed by December 2026, are off the signs and the map.
+
+Woodbury Highlands, on the hill west of downtown, went up after the scan, and no open map shows its buildings yet. Its
+lanes are OpenStreetMap's. Its homes are a stand-in in `src/game/highlands.ts`. Known are
+[99 homes in row houses of two and three stories, town houses and flats, a clubhouse of two stories, and a park with
+gardens, bocce and picnic tables](https://lamorindaweekly.com/archive/issue1016/Woodbury-Highlands-to-Offer-99-Housing-Units.html),
+and [covered balconies, sundecks and garages](https://www.newhomesource.com/community/ca/lafayette/woodbury-highlands-by-davidon-homes/148903).
+Where each building stands and how it looks is a guess.
 
 ## Landmarks
 
@@ -67,5 +75,6 @@ where it saw the thing. Shapes follow written descriptions, so the sculptures ar
 | Acalanes field and track | On the lines in the aerial photographs |
 | Church towers and crosses | Where the scan has their tops |
 | Welcome signs (Oak Hill, Pleasant Hill and Acalanes Roads) | The roads are known. The exact spot is the nearest clear ground |
+| Woodbury Highlands' sign and park | The sign stands on the island where its lanes part. The place of the park is a guess |
 | Sculptures: Over Easy, The Brant, Komorebi, Friendly Gathering, Blossoms | At the corner or the front each is listed for, on the nearest clear ground |
 | Cemetery | Its real grounds. The stones are placed by chance and carry no names |

@@ -39,7 +39,7 @@ Nothing is taken from Google or Apple.
    the rest of it into tile 3_5 from the 2018 and 2021 aerials, and evened out the bank at the waterline, once.
 11. **Clear lanes.** `clear.py` moves lanes that strayed off the asphalt, over a median or through a house back onto
    open road, each on its own side, then moves trunks, signs, signals, lamps, poles and hydrants out of the lanes,
-   those of the freeway too, and off the trails. It can be run again after any change to the streets.
+   those of the freeway too, off the trails and out of the walls. It can be run again after any change to the streets.
 12. **Lamps in the lots.** `lots.py` puts 319 lamps at the heads of the stall rows, about 25 m apart. Neither the map
    nor the scan has them, so they are a guess, and it can be run again.
 
@@ -76,13 +76,25 @@ Nothing is taken from Google or Apple.
     paints the crossings at the ramps.
 25. **The ground under the freeway.** `bed.py` lowers cells of 3 m that came through the asphalt where the road runs in
     a cut or along a bank.
+26. **Bare earth.** The first survey took level, dry ground beside a road for asphalt. On the photographs ten such
+    places have the color of earth, and to the laser they are as bright as a meadow. `earth.py` gives each of them back
+    what is really paved on it: nothing, or a lane. The hill that Woodbury Highlands is built on gets the lanes that
+    OpenStreetMap has there.
+27. **Heights.** Where trees or cars had hidden the end of a driveway, the survey led it up banks and ridges that are not
+    there, by up to 6.6 m. `settle.py` puts 18 such places back on the scan's own ground.
+28. **Sidewalks by the shops.** Under street trees the survey missed six of them on Mt. Diablo Boulevard and Moraga Road,
+    and paved the street up to the walls. `fronts.py` lays 610 m2 of sidewalk there, along the curb the scan shows, and
+    two planted strips beside a parking lot and a house, 200 m2 more.
+29. **Onto the ground.** The corners of the asphalt lie on the ground, but a crest between them came through it as a patch
+    of grass, at 869 spots. `drape.py` puts another corner on each such crest, and points on the edges in between.
 
 After any change to the streets run `below.py`, `barriers.py`, `spans.py`, `stripes.py`, `bed.py`, `stalls.py`,
-`islands.py`, `patch.py`, `walks.py`, `ramps.py`, `middles.py`, `stalls.py` without the heights, which only moves cars,
-`scripts/fixtures/bake.py` and `clear.py`, in this order. After a change to the freeway alone the second to the fifth
-and `clear.py` are enough. All of them can be run again, and so can `creeks.py` and `creeksigns.py`. How far a sidewalk
-really goes is settled in the game: `fit` in `pavement.ts` stops each one where the walk across from it begins, and
-paves small islands from curb to curb.
+`islands.py`, `patch.py`, `walks.py`, `fronts.py`, `ramps.py`, `middles.py`, `drape.py`, `stalls.py` without the heights,
+which only moves cars, `scripts/fixtures/bake.py` and `clear.py`, in this order. After a change to the freeway alone the
+second to the fifth and `clear.py` are enough, and after one to the ground also `creeks.py`, before the poles are baked.
+All of them can be run again, and so can `earth.py`, `settle.py` and `creeksigns.py`. How far a sidewalk really goes is
+settled in the game: `fit` in `pavement.ts` stops each one where the walk across from it begins, and paves small islands
+from curb to curb.
 
 ## The files
 
@@ -101,6 +113,6 @@ the rest as steps, in the order x, z, y. The rims have the outside on their left
 ## What is measured, and what is not
 
 Pavement, curbs, lines, stalls, bridges, tracks and the fence beside them are where the scan saw them in 2018. Anything repaved,
-restriped or rebuilt since then is missing. Sidewalks that the scan shows poorly get an ordinary width. Islands under
+restriped or rebuilt since then is missing, but for the lanes of Woodbury Highlands. Sidewalks that the scan shows poorly get an ordinary width. Islands under
 thick trees, where the scan saw no curb, keep the rough outline of the first survey. The
 timing of the signals, the traffic, the trains and the lamps in parking lots are made up.

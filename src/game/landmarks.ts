@@ -3,6 +3,7 @@ import { clocktower, fiestaTower, garrett, pillar, safeway } from './boulevard.t
 import { parkingDeck } from './deck.ts'
 import { communityHall, library, townHall } from './civic.ts'
 import { communityGarden } from './garden.ts'
+import { highlandsSign, vistaPark } from './highlands.ts'
 import {
   birdRow, blossoms, brant, cemetery, donsField, fireFlag, komorebi, memorialGazebo, methodistTower, overEasy, parkHotel,
   perpetuaCross, shell, veteransHall, welcomeAcalanes, welcomeOakHill, welcomePleasantHill,
@@ -63,6 +64,8 @@ const LOOSE: { x: number; z: number; build: (site: Site) => void }[] = [
   { x: -2571.5, z: -283.5, build: welcomeAcalanes },
   { x: 2546.5, z: -911.5, build: overEasy },
   { x: -268.8, z: -323.4, build: brant },
+  { x: -583, z: -237.6, build: highlandsSign },
+  { x: -623.6, z: -277.2, build: vistaPark },
   { x: -799, z: -100.6, build: komorebi },
   { x: 1299.5, z: -635.8, build: birdRow },
   { x: -845.6, z: -41, build: blossoms },

@@ -5,6 +5,7 @@ import { hex, type Site } from './site.ts'
 /** Downtown's street furniture is black steel. */
 const STEEL = 0x24282a
 const CAP = 0xd3c7b2
+const WOOD = 0x8a6a48
 
 /** Height of the ground at a spot of a frame, from the frame's own foot. */
 export function foot(site: Site, f: Frame, s: number, d: number): number {
@@ -29,6 +30,20 @@ export function bench(site: Site, f: Frame, s: number, d: number): void {
     f.box('trim', at - 0.022, at + 0.022, y + 0.45, y + 0.82, d - 0.27, d - 0.25, black, 'utlr')
   }
   site.block(f.plot(s - half, s + half, d - 0.28, d + 0.24), f.y + y + 0.45)
+}
+
+/** A picnic table: planks on a frame, a seat on each side. */
+export function picnicTable(site: Site, f: Frame, s: number, d: number): void {
+  const y = foot(site, f, s, d)
+  const wood = hex(WOOD)
+  for (let i = 0; i < 5; i++) f.box('trim', s - 0.95, s + 0.95, y + 0.72, y + 0.77, d - 0.37 + i * 0.15, d - 0.23 + i * 0.15, hex(WOOD, 0.92 + (i % 2) * 0.12), '')
+  for (const e of [-0.72, 0.72]) f.box('trim', s - 0.95, s + 0.95, y + 0.42, y + 0.47, d + e - 0.13, d + e + 0.13, wood, '')
+  for (const k of [-0.65, 0.65]) {
+    f.bar('trim', [s + k, y, d - 0.62], [s + k, y + 0.72, d - 0.2], 0.08, wood)
+    f.bar('trim', [s + k, y, d + 0.62], [s + k, y + 0.72, d + 0.2], 0.08, wood)
+    f.bar('trim', [s + k, y + 0.4, d - 0.82], [s + k, y + 0.4, d + 0.82], 0.07, wood)
+  }
+  site.block(f.plot(s - 0.95, s + 0.95, d - 0.84, d + 0.84), f.y + y + 0.77)
 }
 
 /** A litter bin with its lid. */
