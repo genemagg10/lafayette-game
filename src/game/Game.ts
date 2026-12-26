@@ -33,6 +33,7 @@ import { Forest, loadForest } from './forest.ts'
 import { Horizon, loadFarPhoto, loadHorizon } from './horizon.ts'
 import { streamSurfaces } from './cc0.ts'
 import { loadCover, loadGround } from './ground.ts'
+import { digConcourse } from './concourse.ts'
 import { loadFreeway } from './freeway.ts'
 import { addBanners } from './banners.ts'
 import { projectSun, shaftGain, valleyFog } from './wind.ts'
@@ -240,13 +241,13 @@ export class Game {
       }
       const place = this.meta?.places.find((p) => p.id === id)
       if (!place) return
-      const spot = id === 'reservoir' ? { x: this.heli.x, z: this.heli.z } : place
+      const spot = id === 'reservoir' ? { x: this.heli.x, z: this.heli.z } : id === 'bart' ? { x: 29, z: -623 } : place
       const look: Record<string, { x: number; z: number }> = {
         downtown: { x: place.x - 180, z: place.z + 10 },
         reservoir: { x: place.x - 400, z: place.z },
         rim: { x: place.x + 420, z: place.z - 40 },
         overlook: { x: 480, z: -420 },
-        bart: { x: 120, z: -610 },
+        bart: { x: 34, z: -590 },
       }
       const at = look[id]
       if (at) this.pendingFace = { x: at.x, z: at.z }
@@ -338,6 +339,7 @@ export class Game {
       this.eraLines = eraLines
       this.meta = meta
       const height = new Heightfield(ground)
+      digConcourse(height)
       const roads = layRoads(rows, height)
       this.world = new World(this.scene, meta, height, roads, tileset, homes, shops, halls, posts, textures, base)
       this.world.setQuality(this.quality)

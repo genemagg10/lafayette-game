@@ -64,6 +64,38 @@ export class Heightfield {
     return near + (far - near) * tz
   }
 
+  /** Heights as they were before something was dug out, by place in the grid. */
+  private readonly dug = new Map<number, number>()
+
+  /** Lower the ground inside a box of the map, west, north, east and south, where `floor` gives a height below it. */
+  dig([x0, z0, x1, z1]: number[], floor: (x: number, z: number) => number | null): void {
+    const { cols, rows, heights } = this
+    const [wide, deep] = [this.sizeX / (cols - 1), this.sizeZ / (rows - 1)]
+    for (let j = Math.floor((z0 - this.originZ) / deep); j <= (z1 - this.originZ) / deep; j++) {
+      for (let i = Math.floor((x0 - this.originX) / wide); i <= (x1 - this.originX) / wide; i++) {
+        const k = j * cols + i
+        const to = floor(this.originX + i * wide, this.originZ + j * deep)
+        if (to === null || to >= heights[k]) continue
+        this.dug.set(k, heights[k])
+        heights[k] = to
+      }
+    }
+  }
+
+  /** How high the ground lay at a place before it was dug out, or null where it is as it was. */
+  before(x: number, z: number): number | null {
+    const { cols, heights, dug } = this
+    const fx = ((x - this.originX) / this.sizeX) * (cols - 1)
+    const fz = ((z - this.originZ) / this.sizeZ) * (this.rows - 1)
+    const [i, j] = [Math.floor(fx), Math.floor(fz)]
+    const k = j * cols + i
+    if (!dug.has(k) && !dug.has(k + 1) && !dug.has(k + cols) && !dug.has(k + cols + 1)) return null
+    const at = (n: number) => dug.get(n) ?? heights[n]
+    const near = at(k) + (at(k + 1) - at(k)) * (fx - i)
+    const far = at(k + cols) + (at(k + cols + 1) - at(k + cols)) * (fx - i)
+    return near + (far - near) * (fz - j)
+  }
+
   flag(x: number, z: number): number {
     const k = this.flagCell(x, z)
     return k < 0 ? 0 : this.flags[k]

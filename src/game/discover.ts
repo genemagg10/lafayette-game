@@ -101,7 +101,7 @@ export class Discover {
       {
         id: 'bart',
         name: 'Lafayette Station',
-        line: 'The platform is the quiet stretch under the freeway.',
+        line: 'The way in runs under the freeway, past three columns of glass mosaic. The trains are upstairs.',
         x: bart.x,
         z: bart.z,
         radius: 48,
@@ -445,7 +445,7 @@ export class Discover {
       { id: 'gem-sun', name: 'Sun Painting', line: 'Peter Erskine’s skylight. Sunlight paints the walls as the day moves.', lat: 37.8917, lon: -122.11569 },
       { id: 'gem-seaborg', name: 'Glenn Seaborg Garden', line: 'A garden for the Nobel laureate who lived in Lafayette.', lat: 37.89196, lon: -122.11575 },
       { id: 'gem-deck', name: 'West Reading Deck', line: 'An outdoor deck for reading, over downtown.', lat: 37.89171, lon: -122.11598 },
-      { id: 'gem-columns', name: 'Helen Webber columns', line: '1970s artwork on the station columns, easy to walk past.', lat: 37.89324, lon: -122.12467 },
+      { id: 'gem-columns', name: 'Helen Webber columns', line: 'Three columns of glass mosaic in the station hall, by Helen Webber. Alfonso Pardiñas set the glass.', lat: 37.893381, lon: -122.124595 },
       { id: 'gem-play', name: 'Reservoir playground', line: 'A playground beside the lake.', lat: 37.88306, lon: -122.13536 },
       { id: 'gem-piers', name: 'Reservoir fishing piers', line: 'Little wooden piers to fish from.', lat: 37.88154, lon: -122.13978 },
       { id: 'gem-pedal', name: 'Pedal-boat dock', line: 'Pedal boats on the lake. An adult rents them.', lat: 37.88422, lon: -122.14231 },

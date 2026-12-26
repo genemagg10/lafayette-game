@@ -162,6 +162,8 @@ interface Rolling extends CarState {
 interface Driver extends Rolling {
   /** Seconds it has not moved. */
   still?: number
+  /** Seconds until it looks for a new street to turn up on. */
+  rest?: number
   route: Route | null
   d: number
   dir: 1 | -1
@@ -227,7 +229,13 @@ interface Walker {
   d: number
   dir: 1 | -1
   side: number
+  /** Metres right of the route line, now and where the sidewalk is. */
   offset: number
+  keep: number
+  /** Seconds until they look for the sidewalk again. */
+  look: number
+  /** Seconds something solid has been in their way. */
+  held: number
   x: number
   y: number
   z: number
@@ -286,6 +294,8 @@ export class Traffic {
   /** Called when a bus near here opens its doors, or shuts them and pulls out. */
   onDoors: ((bus: Bus, open: boolean, distance: number) => void) | null = null
   private time = 0
+  /** The player has only just turned up here. */
+  private fresh = true
   /** Seconds somebody on foot has stood at a bus stop. */
   private stood = 0
 
@@ -314,7 +324,7 @@ export class Traffic {
           person.root.scale.setScalar(0.96 + hash01(i * 5) * 0.08)
           person.root.visible = false
           scene.add(person.root)
-          this.walkers.push({ person, route: null, stop: null, gone: 0, d: 0, dir: 1, side: 1, offset: 0, up: 0, hop: 0, x: 0, y: 0, z: 0, heading: 0, v: 0, pace: 1.15 + hash01(i * 11) * 0.4, phase: i * 1.3 })
+          this.walkers.push({ person, route: null, stop: null, gone: 0, d: 0, dir: 1, side: 1, offset: 0, keep: 0, look: 0, held: 0, up: 0, hop: 0, x: 0, y: 0, z: 0, heading: 0, v: 0, pace: 1.15 + hash01(i * 11) * 0.4, phase: i * 1.3 })
         })
         .catch((err) => console.warn('person unavailable', model, err))
     })
@@ -602,6 +612,8 @@ export class Traffic {
   }
 
   update(dt: number, time: number, px: number, pz: number, py: number, onFoot: boolean, player: Mover): void {
+    // Set down somewhere new, there is no telling what was already on the street.
+    this.fresh = Math.hypot(px - this.eye.x, pz - this.eye.z) > 60
     this.eye.x = px
     this.eye.z = pz
     this.time = time
@@ -650,10 +662,10 @@ export class Traffic {
     return Math.min(3.1, Math.max(1.55, route.width * 0.25))
   }
 
-  private place(car: Driver, px: number, pz: number, near: number): boolean {
-    const choices = this.driving.around(px, pz, near, 230)
+  private place(car: Driver, px: number, pz: number): boolean {
+    const choices = this.driving.around(px, pz, this.fresh ? 25 : 70, 250)
     if (!choices.length) return false
-    for (let tries = 0; tries < 8; tries++) {
+    for (let tries = 0; tries < 10; tries++) {
       const pick = choices[Math.floor(hash01(this.seed++ * 31) * choices.length) % choices.length]
       // The boulevard carries most of the traffic.
       if (pick.route.speed < 12 && hash01(this.seed++ * 17) > 0.45) continue
@@ -665,6 +677,7 @@ export class Traffic {
       const x = p.x - p.dz * way * offset
       const z = p.z + p.dx * way * offset
       if (this.drivers.some((other) => other !== car && other.route && Math.hypot(other.x - x, other.z - z) < 14)) continue
+      if (!this.fresh && this.inSight(x, z)) continue
       Object.assign(car, { route: pick.route, d: pick.d, dir: way, lane, offset, x, z, heading: headingFromForward(p.dx * way, p.dz * way), v: pick.route.speed * 0.7, wait: 0, steer: 0, look: 0 })
       car.y = this.world.surface(x, z, null)
       return true
@@ -731,13 +744,16 @@ export class Traffic {
         car.route = null
         car.still = 0
       }
-      if (!car.route || range > 270) {
-        if (!this.place(car, px, pz, car.route ? 130 : 45)) car.route = null
+      if (!car.route || range > 290) {
+        car.route = null
+        car.rest = this.fresh ? 0 : (car.rest ?? 0) - dt
+        // Try now and then, rather than with every frame.
+        if (car.rest <= 0 && !this.place(car, px, pz)) car.rest = 0.3 + (index % 5) * 0.08
         return
       }
       const route = car.route
       if ((car.dir > 0 ? route.len - car.d : car.d) < 9 && !this.turnOff(car)) {
-        if (range > 90 || route.one) {
+        if (route.one || !this.inSight(car.x, car.z)) {
           car.route = null
           return
         }
@@ -865,6 +881,21 @@ export class Traffic {
 
   private readonly gaze = new THREE.Vector3()
 
+  /** Whether a car at a spot would show: near enough to be drawn, in front of the lens, and not behind a building or a hill. */
+  private inSight(x: number, z: number): boolean {
+    const { position } = this.camera
+    const d = Math.hypot(x - position.x, z - position.z)
+    if (d > this.fleet.range || this.unseen(x, z)) return false
+    const { blockers, height } = this.world
+    const top = height.sample(x, z) + 1.4
+    for (let far = 9; far < d - 4; far += 6) {
+      const k = far / d
+      const [u, v, y] = [position.x + (x - position.x) * k, position.z + (z - position.z) * k, position.y + (top - position.y) * k]
+      if (height.sample(u, v) > y || (blockers.roofAt(u, v) ?? -Infinity) > y) return false
+    }
+    return true
+  }
+
   /** Metres to whatever is in the way: another car, or you. */
   private clearAhead(car: Driver, fx: number, fz: number, px: number, pz: number, py: number, onFoot: boolean): number {
     let clear = 60
@@ -877,8 +908,14 @@ export class Traffic {
     for (const other of this.drivers) {
       if (other === car || !other.route) continue
       // Oncoming cars are in their own lane.
-      if (Math.sin(other.heading) * fx - Math.cos(other.heading) * fz < -0.3) continue
-      check(other.x, other.z, 1.75, 1.5)
+      const [ox, oz] = [Math.sin(other.heading), -Math.cos(other.heading)]
+      if (ox * fx + oz * fz < -0.3) continue
+      // Side by side in one lane, as where two streets merge: whichever is further back lets the other go.
+      const [dx, dz] = [other.x - car.x, other.z - car.z]
+      const ahead = dx * fx + dz * fz
+      if (Math.abs(ahead) < 5 && Math.abs(dz * fx - dx * fz) < 2.4) {
+        if (ahead > -dx * ox - dz * oz) clear = 0
+      } else check(other.x, other.z, 1.75, 1.5)
     }
     for (const bus of this.buses?.all ?? []) {
       if (Math.sin(bus.heading) * fx - Math.cos(bus.heading) * fz < -0.3 || Math.abs(bus.y - car.y) > 3) continue
@@ -977,7 +1014,8 @@ export class Traffic {
         walker.d = pick.d
         walker.dir = hash01(this.seed++ * 7) > 0.5 ? 1 : -1
         walker.side = hash01(this.seed++ * 11) > 0.5 ? 1 : -1
-        walker.offset = this.curb(walker)
+        walker.offset = walker.keep = this.curb(walker)
+        walker.held = 0
         const p = sample(pick.route, pick.d)
         walker.x = p.x - p.dz * walker.offset
         walker.z = p.z + p.dx * walker.offset
@@ -987,6 +1025,13 @@ export class Traffic {
       }
       const route = walker.route
       if (walker.d < 2 || walker.d > route.len - 2) walker.dir = walker.d < 2 ? 1 : -1
+      walker.look -= dt
+      if (walker.look <= 0 && !route.walk) {
+        walker.look = 0.35
+        // Straight on over a side street, and back beside the curb after it.
+        walker.keep = this.sidewalk(route, walker.d + walker.dir * 2.5, route.one ? 1 : walker.side) ?? walker.keep
+      }
+      walker.offset = damp(walker.offset, walker.keep, 1.6, dt)
       const ahead = sample(route, walker.d + walker.dir * 2.5)
       const tx = ahead.x - ahead.dz * walker.offset - walker.x
       const tz = ahead.z + ahead.dx * walker.offset - walker.z
@@ -1028,6 +1073,7 @@ export class Traffic {
       walker.x += Math.sin(walker.heading) * walker.v * dt
       walker.z -= Math.cos(walker.heading) * walker.v * dt
       walker.d += walker.dir * walker.v * dt * Math.max(0, Math.cos(wrapAngle(want - walker.heading)))
+      if (range < 90) this.stepRound(walker, dt)
       const lift = this.world.surface(walker.x, walker.z, walker.y)
       walker.y = damp(walker.y, lift, 14, dt)
       const run = clamp((walker.v - 2) / 2, 0, 1)
@@ -1037,6 +1083,24 @@ export class Traffic {
       else person.idle(walker.phase + walker.pace * 9)
       if (near && pace < 1) person.bone.head.rotation.y = clamp(-wrapAngle(headingFromForward(px - walker.x, pz - walker.z) - walker.heading), -1, 1) * 0.8
     })
+  }
+
+  /** Go round posts, benches and walls. Somebody who can't turns back. */
+  private stepRound(walker: Walker, dt: number): void {
+    const at = this.world.blockers.resolve(walker.x, walker.z, 0.27, walker.y)
+    if (at.hit) {
+      const [dx, dz] = [at.x - walker.x, at.z - walker.z]
+      const [fx, fz] = [Math.sin(walker.heading), -Math.cos(walker.heading)]
+      // Slip past on the side that is already the freer one.
+      const slip = Math.sign(dx * -fz + dz * fx) || walker.side
+      const past = walker.v * dt * 0.9 * slip
+      walker.x = at.x - fz * past
+      walker.z = at.z + fx * past
+    }
+    walker.held = clamp(walker.held + (at.hit ? dt : -dt * 0.7), 0, 3)
+    if (walker.held < 2.6) return
+    walker.held = 0
+    walker.dir = walker.dir > 0 ? -1 : 1
   }
 
   /** Have somebody wait for the bus instead of strolling about. */
@@ -1122,7 +1186,7 @@ export class Traffic {
     walker.d = road.d
     walker.dir = hash01(this.seed++ * 7) > 0.5 ? 1 : -1
     walker.side = (x - p.x) * -p.dz + (z - p.z) * p.dx > 0 ? 1 : -1
-    walker.offset = this.curb(walker)
+    walker.offset = walker.keep = this.curb(walker)
     return true
   }
 
@@ -1136,12 +1200,32 @@ export class Traffic {
     person.neutral()
   }
 
-  /** Middle of the sidewalk, measured right of the route line. */
+  /** Where to walk, measured right of the route line. */
   private curb(walker: Walker): number {
     const route = walker.route
     if (!route) return 0
     if (route.walk) return 0.6 * walker.side
     // On a divided street the sidewalk is on the outside.
-    return (route.one ? 1 : walker.side) * (route.width * 0.5 + 1)
+    const side = route.one ? 1 : walker.side
+    return this.sidewalk(route, walker.d, side) ?? side * (route.width * 0.5 + 1)
+  }
+
+  /**
+   * A step in from the curb on one side of a street, measured right of the route line, or past the edge
+   * of the asphalt where there is no sidewalk. Null in the middle of a junction.
+   */
+  private sidewalk(route: Route, d: number, side: number): number | null {
+    const { pavement } = this.world
+    const { x, z, dx, dz } = sample(route, d)
+    const far = route.width * 0.5 + 9
+    let edge: number | null = null
+    for (let out = 1.5; out < far; out += 0.5) {
+      const [u, v] = [x - dz * side * out, z + dx * side * out]
+      if (pavement.asphalt(u, v) !== null) continue
+      if (pavement.at(u, v) !== null) return side * (out + 0.8)
+      // A median, or a verge that a sidewalk may still lie behind.
+      if (edge === null && out > route.width * 0.35) edge = side * (out + 0.7)
+    }
+    return edge
   }
 }

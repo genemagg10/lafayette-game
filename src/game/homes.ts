@@ -428,11 +428,12 @@ export class Homes {
   }
 
   /** Driveway outlines, a car on some of them, and where the garden trees stand, inside a rectangle of town. `lush` is the share of trees to plant. */
-  gardens(x0: number, z0: number, x1: number, z1: number, lush: number): { drives: number[][]; cars: { x: number; z: number; heading: number; seed: number }[]; trees: { x: number; z: number; size: number }[] } {
+  *gardens(x0: number, z0: number, x1: number, z1: number, lush: number): Generator<void, { drives: number[][]; cars: { x: number; z: number; heading: number; seed: number }[]; trees: { x: number; z: number; size: number }[] }, void> {
     const drives: number[][] = []
     const cars: { x: number; z: number; heading: number; seed: number }[] = []
     const trees: { x: number; z: number; size: number }[] = []
     for (const home of this.within(x0, z0, x1, z1)) {
+      yield
       const drive = this.driveway(home)
       if (drive) {
         const { ax, az, bx, bz, w } = drive

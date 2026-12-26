@@ -48,6 +48,10 @@ export class Litter {
   private readonly twist = new THREE.Quaternion()
   private readonly world: World
   private year = 2026
+  /** The square the curbs were last stocked around. Empty while some are still to do. */
+  private stocked = ''
+  /** Something was put out, taken in or moved since the last drawing. */
+  private changed = true
   onHit: (kind: Thing, power: number, x: number, y: number, z: number) => void = () => {}
 
   constructor(scene: THREE.Scene, world: World) {
@@ -71,6 +75,8 @@ export class Litter {
     if (year === this.year) return
     this.year = year
     this.items.length = 0
+    this.changed = true
+    this.stocked = ''
     this.cells.clear()
   }
 
@@ -88,11 +94,15 @@ export class Litter {
         const into = (player.vx * dx + player.vz * dz) / d - (item.vx * dx + item.vz * dz) / d
         item.x = x + (dx / d) * near
         item.z = z + (dz / d) * near
+        this.changed = true
         if (into > 0.5) this.launch(item, (dx / d) * into * 0.85 + player.vx * 0.35, (dz / d) * into * 0.85 + player.vz * 0.35, Math.min(8, into * 0.36), speed)
       }
-      if (!item.still) this.tumble(item, dt)
+      if (item.still) continue
+      this.tumble(item, dt)
+      this.changed = true
     }
-    this.draw()
+    if (this.changed) this.draw()
+    this.changed = false
   }
 
   /** Air or a thump from (x, z). */
@@ -147,16 +157,18 @@ export class Litter {
 
   /** Set out what belongs around here, a few squares a frame, and forget what was left behind. */
   private stock(x: number, z: number): void {
+    const cx = Math.floor(x / CELL)
+    const cz = Math.floor(z / CELL)
+    if (this.stocked === `${cx},${cz}`) return
     for (let i = this.items.length - 1; i >= 0; i--) {
       const item = this.items[i]
       if (Math.hypot(item.x - x, item.z - z) < REACH + 45) continue
       this.items.splice(i, 1)
       this.cells.delete(item.cell)
+      this.changed = true
     }
     if (this.cells.size > 400) this.cells.clear()
     const r = Math.ceil(REACH / CELL)
-    const cx = Math.floor(x / CELL)
-    const cz = Math.floor(z / CELL)
     let left = 3
     for (let j = -r; j <= r && left > 0; j++) {
       for (let i = -r; i <= r && left > 0; i++) {
@@ -165,8 +177,10 @@ export class Litter {
         this.cells.add(key)
         left -= 1
         this.fill(cx + i, cz + j, key)
+        this.changed = true
       }
     }
+    this.stocked = left > 0 ? `${cx},${cz}` : ''
   }
 
   private fill(i: number, j: number, key: string): void {

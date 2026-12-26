@@ -1,8 +1,9 @@
 import { Frame, rect, type P } from './kit.ts'
+import { readingStreet } from './reading.ts'
 import { SERIF, frontage, hex, words, write, type Site } from './site.ts'
 
 const BRONZE = 0x5b4c40
-const AMBER = 0xcbaa7a
+const AMBER = 0xcdb084
 const TEAK = 0x94623c
 
 interface Wing {
@@ -51,6 +52,8 @@ function eaves(f: Frame, [a, b, c, d]: Wing['roof'], y: number, thick: number): 
  */
 function hall(site: Site, wing: Wing): Frame {
   const { f } = frontage(site, ...wing.at)
+  // Coursed granite, thinner than the town's sawn blocks.
+  f.fine = 1.7
   const [a, b, c, d] = wing.roof
   const { over, eave, rise, lantern } = wing
   const [s0, s1, d0, d1] = [a + over, b - over, c + over, d - over]
@@ -110,6 +113,7 @@ export function library(site: Site): void {
   hall(site, { at: [847, -422.3, 835.8, -421.6], roof: [-1, 12.2, -8, 1], over: 1, eave: 3.6, rise: 1.3 })
   write(site, north, -0.2, 7.9, 3.42, 3.96, -1.2, words('LAFAYETTE LIBRARY', { ink: '#f3e3c2', font: SERIF, size: 0.86 }), 0.9)
   arcade(site)
+  readingStreet(site)
 }
 
 /** Teak posts and beams along the pavement, from the community hall to the library door. */

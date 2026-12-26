@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { texture, uv } from 'three/tsl'
+import { buildConcourse, floorAt, roofed, within, type Concourse } from './concourse.ts'
 import { Floor } from './floor.ts'
 import { BART_COLUMN, Casts, LEDGE, SIDE, trace, type FreewayFile } from './freeway.ts'
 import { MeshBuilder } from './geom.ts'
@@ -9,6 +10,7 @@ import type { Heightfield } from './height.ts'
 import { Instances } from './instances.ts'
 import { ballastMaterial, masonryMaterial, roomsLit } from './materials.ts'
 import { UI_FONT } from './pieces.ts'
+import type { Deck } from './shore.ts'
 import type { Work } from './slices.ts'
 import { Track, type Line } from './track.ts'
 
@@ -119,6 +121,12 @@ function* layTracks(file: FreewayFile, height: Heightfield, casts: Casts, root: 
 
 type Row = [x: number, y: number, z: number]
 
+/** The stairs down to the hall: metres along the platform at the foot and at the top. */
+const STAIRS: [foot: number, top: number][] = [[107, 94], [113.5, 126.5]]
+/** Half a stair, and half with its walls. */
+const FLIGHT = 1.3
+const SHAFT = FLIGHT + 0.15
+
 /** The platform between the tracks, with its canopy, benches, lamps and name. */
 class Station {
   readonly root = new THREE.Group()
@@ -126,6 +134,7 @@ class Station {
   private readonly s: Line
   private readonly n: Line
   private readonly far: number[] = [0]
+  private readonly wide: number
 
   constructor(file: FreewayFile, height: Heightfield) {
     const { originX, originZ } = height
@@ -134,6 +143,7 @@ class Station {
     this.n = trace(platform.n, originX, originZ)
     const { s, n, far } = this
     for (let k = 1; k < s.x.length; k++) far.push(far[k - 1] + Math.hypot(s.x[k] - s.x[k - 1], s.z[k] - s.z[k - 1]))
+    this.wide = Math.hypot(s.x[0] - n.x[0], s.z[0] - n.z[0])
     const flat = this.build(platform.roof, platform.top)
     const count = s.x.length
     const [x, y, z] = [new Float32Array(count * 2), new Float32Array(count * 2), new Float32Array(count * 2)]
@@ -152,8 +162,45 @@ class Station {
     this.root.add(...flat)
   }
 
+  /** Whether a place is over one of the stairs. */
+  open(x: number, z: number): boolean {
+    return STAIRS.some(([foot, top]) => {
+      const [a, b] = [this.spot(foot, 0.5, 0), this.spot(top, 0.5, 0)]
+      const [ux, uz] = [b[0] - a[0], b[2] - a[2]]
+      const len = Math.hypot(ux, uz)
+      const along = ((x - a[0]) * ux + (z - a[2]) * uz) / len
+      return along > 0 && along < len && Math.abs((x - a[0]) * uz - (z - a[2]) * ux) / len < SHAFT
+    })
+  }
+
+  /** Where the stairs start in the hall below. */
+  feet(): { c: number; t: number; up: number }[] {
+    return STAIRS.map(([foot, top]) => {
+      const [x, , z] = this.spot(foot, 0.5, 0)
+      const [c, t] = within(x, z)
+      return { c, t, up: Math.sign(top - foot) }
+    })
+  }
+
+  /** Ramps to walk up, and walls either side of them. */
+  climb(decks: Deck[], block: (poly: number[], top: number) => void): void {
+    for (const [foot, top] of STAIRS) {
+      const [a, b] = [this.spot(foot, 0.5, 0), this.spot(top, 0.5, 0)]
+      const low = floorAt(within(a[0], a[2])[1])
+      const [dx, dz] = [b[0] - a[0], b[2] - a[2]]
+      decks.push({ x: (a[0] + b[0]) / 2, z: (a[2] + b[2]) / 2, w: SHAFT * 2, d: Math.hypot(dx, dz), y: (low + b[1]) / 2, turn: Math.atan2(dx, -dz), rise: b[1] - low })
+      for (const side of [-1, 1]) {
+        const at = (s: number, q: number) => {
+          const [x, , z] = this.spot(s, 0.5 + (side * q) / this.wide, 0)
+          return [x, z]
+        }
+        block([...at(foot, FLIGHT), ...at(top, FLIGHT), ...at(top, SHAFT), ...at(foot, SHAFT)], a[1] + 1)
+      }
+    }
+  }
+
   /** `along` in metres from the west end, `across` from 0 on the south edge to 1 on the north. */
-  private spot(along: number, across: number, up: number): Row {
+  spot(along: number, across: number, up: number): Row {
     const { s, n, far } = this
     let k = 1
     while (k < far.length - 1 && far[k] < along) k++
@@ -165,10 +212,10 @@ class Station {
 
   private build(roof: [number, number], top: number): THREE.Mesh[] {
     const out = new MeshBuilder()
-    const wide = Math.hypot(this.s.x[0] - this.n.x[0], this.s.z[0] - this.n.z[0])
+    const { wide } = this
     const long = this.far[this.far.length - 1]
     const paint = (hex: number) => new THREE.Color(hex)
-    const [slab, edge, yellow, black, steel, white, wood, dark] = [0xb9b2a5, 0x9b958a, 0xe2b32c, 0x26282a, 0x5e676b, 0xdedbd2, 0x8a6a48, 0x17191a].map(paint)
+    const [slab, edge, yellow, black, steel, white, wood] = [0xb9b2a5, 0x9b958a, 0xe2b32c, 0x26282a, 0x5e676b, 0xdedbd2, 0x8a6a48].map(paint)
     const quad = (a: Row, b: Row, c: Row, d: Row, tone: THREE.Color) => {
       const [ux, uy, uz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
       const [vx, vy, vz] = [d[0] - a[0], d[1] - a[1], d[2] - a[2]]
@@ -187,10 +234,16 @@ class Station {
       quad(p(s1, q0, y0), p(s1, q1, y0), p(s1, q1, y1), p(s1, q0, y1), tone)
     }
     // The slab oversails the wall below it, where the tracks run close.
-    for (let s = 0; s < long; s += 7.1) {
-      const e = Math.min(long, s + 7.1)
-      box(s, e, 0, wide, -0.24, 0, slab, edge)
-      box(s, e, 0.75, wide - 0.75, -1.9, -0.24, edge)
+    const holes = STAIRS.map(([a, b]) => [Math.min(a, b), Math.max(a, b)])
+    const cuts = [...new Set([...Array.from({ length: Math.ceil(long / 7.1) }, (_, k) => k * 7.1), ...holes.flat(), long])].sort((a, b) => a - b)
+    for (let k = 1; k < cuts.length; k++) {
+      const [s, e] = [cuts[k - 1], cuts[k]]
+      // Open over the stairs, whose walls go on up through it.
+      const parts = holes.some(([a, b]) => s >= a && e <= b) ? [[0, wide / 2 - SHAFT], [wide / 2 + SHAFT, wide]] : [[0, wide]]
+      for (const [q0, q1] of parts) {
+        box(s, e, q0, q1, -0.24, 0, slab, edge)
+        box(s, e, Math.max(0.75, q0), Math.min(wide - 0.75, q1), -1.9, -0.24, edge)
+      }
       for (const q of [0, wide - 0.62]) quad(this.spot(s, q / wide, 0.006), this.spot(e, q / wide, 0.006), this.spot(e, (q + 0.62) / wide, 0.006), this.spot(s, (q + 0.62) / wide, 0.006), yellow)
     }
     // Black tiles where the doors stop.
@@ -209,17 +262,31 @@ class Station {
       box(s, e, 1.1, 1.45, top - 0.16, top - 0.1, white)
       box(s, e, wide - 1.45, wide - 1.1, top - 0.16, top - 0.1, white)
       const m = (s + e) / 2
-      for (const q of [wide / 2 - 1.15, wide / 2 + 1.15]) box(m - 0.13, m + 0.13, q - 0.13, q + 0.13, 0, top - 0.12, steel)
+      for (const q of [wide / 2 - 1.75, wide / 2 + 1.75]) box(m - 0.13, m + 0.13, q - 0.13, q + 0.13, 0, top - 0.12, steel)
       box(m - 0.1, m + 0.1, 0.3, wide - 0.3, top - 0.34, top - 0.12, steel)
     }
-    // Two stairways down, behind waist-high walls, and the lift.
-    for (const [a, b] of [[r0 + 9, r0 + 20], [r1 - 20, r1 - 9]]) {
-      box(a, b, wide / 2 - 0.8, wide / 2 + 0.8, 0.012, 0.02, dark)
-      for (const q of [wide / 2 - 0.95, wide / 2 + 0.8]) box(a, b, q, q + 0.15, 0, 1.08, edge)
-      box(a, a + 0.15, wide / 2 - 0.95, wide / 2 + 0.95, 0, 1.08, edge)
+    // Two stairs down to the hall, behind waist-high walls, and the lift between them.
+    for (const [foot, head] of STAIRS) {
+      const way = Math.sign(head - foot)
+      const [x, y, z] = this.spot(foot, 0.5, 0)
+      const down = floorAt(within(x, z)[1]) - y
+      const run = Math.abs(head - foot)
+      const [a, b] = [Math.min(foot, head), Math.max(foot, head)]
+      for (const q of [wide / 2 - SHAFT, wide / 2 + FLIGHT]) box(a, b, q, q + SHAFT - FLIGHT, down - 0.4, 1.08, edge)
+      box(foot - 0.08, foot + 0.08, wide / 2 - SHAFT, wide / 2 + SHAFT, down + 4.3, 1.08, edge)
+      const n = 41
+      for (let i = 0; i < n; i++) {
+        const [s, e] = [foot + (way * run * i) / n, foot + (way * run * (i + 1)) / n]
+        const up = down + (-down * (i + 1)) / n
+        box(Math.min(s, e), Math.max(s, e), wide / 2 - FLIGHT, wide / 2 + FLIGHT, up - 0.4, up, i % 2 ? slab : edge)
+        box(way > 0 ? s : s - 0.05, way > 0 ? s + 0.05 : s, wide / 2 - FLIGHT, wide / 2 + FLIGHT, up, up + 0.004, yellow)
+        // A steel rail on each wall.
+        for (const q of [wide / 2 - FLIGHT + 0.06, wide / 2 + FLIGHT - 0.11]) box(Math.min(s, e), Math.max(s, e), q, q + 0.05, up + 0.86, up + 1.02, steel)
+      }
     }
-    const mid = (r0 + r1) / 2
-    box(mid - 1.3, mid + 1.3, wide / 2 - 1.1, wide / 2 + 1.1, 0, 2.7, steel)
+    const lift = (STAIRS[0][0] + STAIRS[1][0]) / 2
+    box(lift - 1.2, lift + 1.2, wide / 2 - 1.1, wide / 2 + 1.1, -7.6, 2.7, steel)
+    for (const q of [wide / 2 - 1.12, wide / 2 + 1.1]) for (const y of [0, floorAt(35) - this.spot(lift, 0.5, 0)[1]]) box(lift - 0.55, lift + 0.55, q, q + 0.02, y + 0.02, y + 2.15, white)
     // Benches back to back, and lamps down the open ends.
     for (const s of [r0 - 32, r0 - 14, r0 + 26, r1 - 26, r1 + 14, r1 + 32]) {
       for (const q of [wide / 2 - 0.55, wide / 2 + 0.05]) box(s - 1.1, s + 1.1, q, q + 0.5, 0.4, 0.47, wood)
@@ -509,7 +576,20 @@ export class Bart {
 
   /** Height of the platform at a place, or null. */
   at(x: number, z: number): number | null {
-    return this.station.floor.at(x, z)
+    return this.station.open(x, z) ? null : this.station.floor.at(x, z)
+  }
+
+  /** The hall under the tracks. Its ground stays when the rest of the station has not been built yet. */
+  concourse(block: (poly: number[], top: number) => void, decks: Deck[]): Concourse {
+    this.station.climb(decks, block)
+    const made = buildConcourse(this.height, { stairs: this.station.feet(), shaft: SHAFT, block, decks })
+    this.root.add(made.hall)
+    return made
+  }
+
+  /** Height of the ground over the hall, or null beside it. */
+  over(x: number, z: number): number | null {
+    return roofed(x, z) && !this.station.open(x, z) ? this.height.before(x, z) : null
   }
 
   /** Hurry the next eastbound train along, so that it is just braking for the platform. */
