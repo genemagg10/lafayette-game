@@ -1044,7 +1044,7 @@ export class Game {
     this.world.glisten(this.camera.position, this.camera.getWorldDirection(this.gaze), this.atmo.lamps, memory ? 0 : this.atmo.sheen, this.atmo.time)
     if (this.active instanceof Car) {
       headlamps(lamplight, this.active, this.active.long / 2)
-      carGlints(this.world.glints, this.active, this.camera.position, this.active.long / 2, this.active.wide / 2, this.active.braking)
+      carGlints(this.world.glints, this.active, this.camera.position, this.active.model, this.active.braking)
     }
     this.traffic.hour = this.atmo.minutes / 60
     if (this.mode === 'play') this.traffic.update(dt, this.atmo.time, pos.x, pos.z, pos.y, this.ride === 'foot', this.mover())
