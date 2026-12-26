@@ -260,29 +260,21 @@ export class Blockers {
     }
   }
 
-  private nearby(x: number, z: number): Block[] {
-    const i = Math.floor(x / this.cell)
-    const j = Math.floor(z / this.cell)
-    const seen = new Set<Block>()
-    const out: Block[] = []
-    for (let dz = -1; dz <= 1; dz++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        const list = this.grid.get(`${i + dx},${j + dz}`)
-        if (!list) continue
-        for (const b of list) {
-          if (seen.has(b)) continue
-          seen.add(b)
-          out.push(b)
-        }
-      }
-    }
+  /** Whatever stands in the squares within `reach` of a place. */
+  private nearby(x: number, z: number, reach: number): Iterable<Block> {
+    const { cell } = this
+    const [i0, i1] = [Math.floor((x - reach) / cell), Math.floor((x + reach) / cell)]
+    const [j0, j1] = [Math.floor((z - reach) / cell), Math.floor((z + reach) / cell)]
+    if (i0 === i1 && j0 === j1) return this.grid.get(`${i0},${j0}`) ?? []
+    const out = new Set<Block>()
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) for (const block of this.grid.get(`${i},${j}`) ?? []) out.add(block)
     return out
   }
 
   /** Highest roof whose footprint contains this point, or null when clear. */
   roofAt(x: number, z: number): number | null {
     let best: number | null = null
-    for (const b of this.nearby(x, z)) {
+    for (const b of this.nearby(x, z, 0)) {
       if (!this.live(b)) continue
       if (!Number.isFinite(b.roof)) continue
       if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) continue
@@ -297,7 +289,7 @@ export class Blockers {
     let px = x
     let pz = z
     for (let iter = 0; iter < 2; iter++) {
-      for (const b of this.nearby(px, pz)) {
+      for (const b of this.nearby(px, pz, radius)) {
         if (!this.live(b)) continue
         if (b.squish) continue
         if (feetY != null && feetY >= b.roof - 0.05) continue
@@ -361,7 +353,7 @@ export class Blockers {
     let best = 1
     const dx = toX - fromX
     const dz = toZ - fromZ
-    for (const b of this.nearby((fromX + toX) / 2, (fromZ + toZ) / 2)) {
+    for (const b of this.nearby((fromX + toX) / 2, (fromZ + toZ) / 2, this.cell)) {
       if (b.squish) continue
       if (fromY > b.roof + 0.6 && toY > b.roof + 0.6) continue
       const n = b.poly.length / 2

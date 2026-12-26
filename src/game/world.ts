@@ -100,6 +100,16 @@ function reedClump(): THREE.BufferGeometry {
 const BUILD_MS = 5
 /** Tiles this many metres away come before any scenery. */
 const CLOSE = 320
+interface Upright {
+  x: number
+  z: number
+  y: number
+  r: number
+}
+
+/** Side of a square of `stood`, in metres, and the widest reach it answers for. */
+const STAND = 6
+const NARROW = 2
 /** Side of a square of `wheels`, in metres. */
 const LANE_CELL = 32
 /** As steep as a parked car stands. Where it would be more, the stall was traced over a bank or a curb. */
@@ -131,10 +141,13 @@ export class World {
   private readonly retryAt = new Map<string, number>()
   private readonly ready: { key: string; tile: VectorTile }[] = []
   private readonly streetNames: THREE.Mesh[] = []
+  private namesHidden = false
   /** Shared by every painted name, including the dark stroke baked into the texture. */
   private readonly streetFade = uniform(0)
   private baseUrl = ''
   private readonly segGrid = new Map<string, Seg[]>()
+  /** Answers of `segsAround`. Streets never move. */
+  private readonly segsNear = new Map<number, Seg[]>()
   private readonly shops: { x: number; z: number; wall: number }[] = []
   private readonly postsFile: PostsFile
   private posts: Posts | null = null
@@ -156,8 +169,11 @@ export class World {
   private readonly drivePolys: number[][] = []
   /** Where traffic drives, a point every few metres, x and z in turn. */
   private wheels = new Map<string, number[]>()
-  /** Beds, lawns and paving laid by hand, tile by tile. */
-  private readonly laid = new Map<string, Ring[]>()
+  /** Beds, lawns and paving laid by hand, tile by tile, each with the box around it as west, north, east, south. */
+  private readonly laid = new Map<string, { ring: Ring; box: [number, number, number, number] }[]>()
+  /** Squares of `STAND` metres with what stands in or near them, and what they were worked out from. */
+  private readonly stood = new Map<number, Upright[]>()
+  private stoodFor: unknown[] = []
   private readonly driveGrid = new Map<string, number[]>()
   /** Tiles whose driveways are in `drivePolys`. */
   private readonly driven = new Set<string>()
@@ -317,7 +333,22 @@ export class World {
   }
 
   /** Trunks and poles near a spot, for whoever might walk into one. */
-  private *uprights(x: number, z: number, reach: number): Iterable<{ x: number; z: number; y: number; r: number }> {
+  private uprights(x: number, z: number, reach: number): Iterable<Upright> {
+    if (reach > NARROW) return this.allUprights(x, z, reach)
+    // Everybody on the sidewalk asks this in every frame, and what stands there hardly ever changes.
+    const sources = [this.forest, this.posts, this.wires, this.fixtures, this.freewayOpen ? this.freeway : null, this.eraYear]
+    if (sources.some((source, i) => source !== this.stoodFor[i]) || this.stood.size > 6000) {
+      this.stoodFor = sources
+      this.stood.clear()
+    }
+    const [i, j] = [Math.floor(x / STAND), Math.floor(z / STAND)]
+    const key = (i + 5000) * 10000 + j + 5000
+    let list = this.stood.get(key)
+    if (!list) this.stood.set(key, (list = [...this.allUprights((i + 0.5) * STAND, (j + 0.5) * STAND, STAND * 0.71 + NARROW)]))
+    return list
+  }
+
+  private *allUprights(x: number, z: number, reach: number): Iterable<Upright> {
     if (this.forest) yield* this.forest.trunks(x, z, reach)
     if (this.posts) yield* this.posts.near(x, z, reach)
     if (this.wires) yield* this.wires.around(x, z, reach)
@@ -462,6 +493,7 @@ export class World {
         this.insertSeg(this.segGrid, seg)
       }
     }
+    this.segsNear.clear()
   }
 
   /** How far the hills stay fine and the town stays built, by quality tier. */
@@ -529,6 +561,9 @@ export class World {
   private segsAround(x: number, z: number, radius: number): Seg[] {
     const i = Math.floor(x / this.segCell)
     const j = Math.floor(z / this.segCell)
+    const key = ((i + 500) * 1000 + j + 500) * 8 + radius
+    const known = this.segsNear.get(key)
+    if (known) return known
     const out: Seg[] = []
     const seen = new Set<Seg>()
     for (let dz = -radius; dz <= radius; dz++) {
@@ -542,6 +577,7 @@ export class World {
         }
       }
     }
+    this.segsNear.set(key, out)
     return out
   }
 
@@ -750,7 +786,7 @@ export class World {
   planted(x: number, z: number): boolean {
     const i = Math.floor((x - this.tileset.originX) / this.tileset.tileMeters)
     const j = Math.floor((z - this.tileset.originZ) / this.tileset.tileMeters)
-    return this.laid.get(`${i},${j}`)?.some((ring) => within(ring, x, z)) ?? false
+    return this.laid.get(`${i},${j}`)?.some(({ ring, box }) => x > box[0] && x < box[2] && z > box[1] && z < box[3] && within(ring, x, z)) ?? false
   }
 
   noteDrives(polys: number[][]): void {
@@ -1294,7 +1330,7 @@ export class World {
     const sheets = { paver: pavers, slab: slabs, sod }
     const bushes: Bush[] = []
     const clumps: Bush[] = []
-    const laid: Ring[] = []
+    const laid: { ring: Ring; box: [number, number, number, number] }[] = []
     this.laid.set(key, laid)
     const ground = (x: number, z: number) => this.height.sample(x, z)
     const site: Site = {
@@ -1308,7 +1344,8 @@ export class World {
       lay: (what, ring, color, { lift = 0.02, holes = [], tris = faces(ring, holes), street = false } = {}) => {
         const under = street ? (x: number, z: number) => Math.max(ground(x, z), this.pavement.asphalt(x, z) ?? -Infinity) : ground
         drape(sheets[what], [ring, ...holes].flat(), tris, (x, z) => under(x, z) + lift, color)
-        laid.push(ring)
+        const [xs, zs] = [ring.map((p) => p[0]), ring.map((p) => p[1])]
+        laid.push({ ring, box: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)] })
       },
       pave: (x1, z1, x2, z2) => {
         const len = Math.hypot(x2 - x1, z2 - z1)
@@ -1421,7 +1458,7 @@ export class World {
       // The plaza lays its own, and what stands under a station's canopy is no garden. A few islands were
       // measured where cars drive, so they stay bare.
       const [x, z] = heart(rim)
-      if (laid.some((ring) => within(ring, x, z)) || this.height.flag(x, z) & F_BUILDING || this.drivenOver(rim)) continue
+      if (laid.some(({ ring }) => within(ring, x, z)) || this.height.flag(x, z) & F_BUILDING || this.drivenOver(rim)) continue
       plantIsland(site, rim)
       yield
     }
@@ -1474,7 +1511,11 @@ export class World {
     const { center } = group.userData as { center: { x: number; z: number } }
     const half = this.tileset.tileMeters / 2
     const area = [center.x - half, center.z - half, center.x + half, center.z + half] as const
-    for (const { poly, roof } of this.homes.walls(...area)) this.blockers.add(key, poly, roof, null)
+    let count = 0
+    for (const { poly, roof } of this.homes.walls(...area)) {
+      this.blockers.add(key, poly, roof, null)
+      if (++count % 8 === 0) yield
+    }
     yield
     const { drives, cars } = yield* this.homes.gardens(...area, 0)
     if (!this.driven.has(key)) this.noteDrives(drives)
@@ -1657,6 +1698,7 @@ export class World {
     mesh.renderOrder = 6
     group.add(mesh)
     this.streetNames.push(mesh)
+    this.namesHidden = false
     return mesh
   }
 
@@ -1672,6 +1714,8 @@ export class World {
     const fade = aloft * overview
     this.streetFade.value = fade
     const hidden = fade <= 0.001
+    if (hidden && this.namesHidden) return
+    this.namesHidden = hidden
     const screenRight = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion)
     const screenUp = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion)
     const right = new THREE.Vector3()

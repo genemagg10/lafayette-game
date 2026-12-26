@@ -899,16 +899,16 @@ export class Traffic {
       const across = Math.abs((x - car.x) * -fz + (z - car.z) * fx)
       if (across < half) clear = Math.min(clear, ahead - length)
     }
-    let first = true
     for (const other of this.drivers) {
-      if (other === car) first = false
       if (other === car || !other.route) continue
       // Oncoming cars are in their own lane.
-      if (Math.sin(other.heading) * fx - Math.cos(other.heading) * fz < -0.3) continue
-      // Side by side in one lane, as where two streets merge: one of them lets the other go.
+      const [ox, oz] = [Math.sin(other.heading), -Math.cos(other.heading)]
+      if (ox * fx + oz * fz < -0.3) continue
+      // Side by side in one lane, as where two streets merge: whichever is further back lets the other go.
       const [dx, dz] = [other.x - car.x, other.z - car.z]
-      if (Math.abs(dx * fx + dz * fz) < 4.2 && Math.abs(dz * fx - dx * fz) < 1.5) {
-        if (first) clear = 0
+      const ahead = dx * fx + dz * fz
+      if (Math.abs(ahead) < 5 && Math.abs(dz * fx - dx * fz) < 2.4) {
+        if (ahead > -dx * ox - dz * oz) clear = 0
       } else check(other.x, other.z, 1.75, 1.5)
     }
     for (const bus of this.buses?.all ?? []) {
