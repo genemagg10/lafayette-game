@@ -13,9 +13,11 @@ import {
   Vector2,
   Vector3,
 } from 'three/webgpu'
-import { Fn, dot, float, hash, max, mix, normalize, positionLocal, pow, smoothstep, texture, uniform, vec2, vec3 } from 'three/tsl'
+import { Fn, cross, dot, float, hash, max, mix, normalize, positionLocal, pow, smoothstep, step, texture, uniform, vec2, vec3 } from 'three/tsl'
 
 const SIZE = 256
+/** Radius of the moon in the sky, in radians. Four times life size, which is how it feels over a ridge. */
+const MOON = 0.019
 
 /** Tileable value-noise fbm. R is the cloud body, G is a finer break-up for the edges. */
 function cloudNoise(): DataTexture {
@@ -75,8 +77,9 @@ export function noiseTexture(): DataTexture {
 }
 
 /**
- * Daylight dome: a scattering-style gradient that follows the sun's height,
- * a sun disc bright enough to bloom, and one drifting cumulus deck.
+ * The sky: a scattering-style gradient that follows the sun's height, a sun disc bright enough
+ * to bloom, one drifting cumulus deck, and after dark the stars, a full moon opposite the sun and
+ * the glow of the cities round the bay.
  */
 export function createSky() {
   const uSun = uniform(new Vector3(0, 1, 0))
@@ -124,6 +127,22 @@ export function createSky() {
     const dark = smoothstep(float(0.02), float(-0.12), uAlt).mul(smoothstep(float(0.02), float(0.3), h))
     col.addAssign(vec3(0.86, 0.92, 1).mul(near).mul(bright).mul(dark))
 
+    // Oakland and San Francisco light the air over the western ridge, Walnut Creek and Concord the east.
+    const late = smoothstep(float(0), float(-0.16), uAlt)
+    const cities = smoothstep(float(-0.3), float(1), dir.x.negate()).mul(0.8).add(smoothstep(float(0.1), float(1), dir.x).mul(0.5)).add(0.25)
+    col.addAssign(vec3(0.1, 0.066, 0.04).mul(pow(low, float(8))).mul(cities).mul(late))
+
+    // The first probe is taken before there is a clock, with the sun straight up, and then it has no side.
+    const across = normalize(vec3(sun.z.add(0.0001), 0, sun.x.negate()))
+    const spot = vec2(dot(dir, across), dot(dir, cross(sun, across))).div(MOON)
+    const inDisc = spot.length()
+    const moonDot = max(dot(dir, sun).negate(), float(0))
+    const moonUp = smoothstep(float(-0.05), float(-0.15), uAlt).mul(uOvercast.mul(-0.85).add(1))
+    const seas = smoothstep(float(0.4), float(0.6), texture(noiseTexture()).sample(spot.mul(0.13).add(0.31)).r).mul(0.42).add(0.58)
+    const disc = smoothstep(float(1), float(0.94), inDisc).mul(step(float(0), moonDot)).mul(uProbe.oneMinus())
+    col.assign(mix(col, vec3(1.5, 1.44, 1.3).mul(seas).mul(inDisc.mul(inDisc).mul(-0.3).add(1)), disc.mul(moonUp)))
+    col.addAssign(vec3(0.75, 0.85, 1.1).mul(pow(moonDot, float(700)).mul(0.2).add(pow(moonDot, float(40)).mul(0.035))).mul(moonUp))
+
     const sunTint = mix(vec3(1, 0.94, 0.82), vec3(1, 0.55, 0.24), golden)
     const glow = pow(sunDot, float(9)).mul(0.13).add(pow(sunDot, float(220)).mul(0.7))
     const clear = float(1).sub(uOvercast)
@@ -145,7 +164,9 @@ export function createSky() {
     const top = mix(vec3(1.02, 1.0, 0.97), vec3(1.25, 0.72, 0.46), golden)
     const base = mix(vec3(0.5, 0.57, 0.67), vec3(0.42, 0.33, 0.42), golden)
     const cloudDay = mix(mix(base, top, lit), vec3(0.46, 0.49, 0.53).mul(lit.mul(0.5).add(0.7)), uOvercast.mul(0.8))
-    const cloud = mix(vec3(0.02, 0.024, 0.04), cloudDay, day)
+    // The moon silvers what drifts past it, and the towns below warm the rest.
+    const cloudNight = vec3(0.034, 0.035, 0.046).add(vec3(0.17, 0.19, 0.24).mul(pow(moonDot, float(14)).mul(lit).mul(moonUp))).add(vec3(0.05, 0.034, 0.022).mul(pow(low, float(4))).mul(cities))
+    const cloud = mix(cloudNight, cloudDay, day)
     col.assign(mix(col, cloud, cover.mul(mix(float(0.86), float(0.97), uOvercast))))
 
     // The probe lights everything in shade. Under a bare sky dome that shade came out navy blue, because

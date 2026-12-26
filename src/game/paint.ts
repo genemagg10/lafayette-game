@@ -250,6 +250,8 @@ export function symbolSheet(font: string): CanvasTexture {
     g.restore()
   })
   const sheet = new CanvasTexture(canvas)
+  // The paint counts rows from the top. Turned over, every arrow would come out as the word below it.
+  sheet.flipY = false
   // Words lie flat and are read from far down the road.
   sheet.anisotropy = 8
   return sheet

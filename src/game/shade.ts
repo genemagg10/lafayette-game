@@ -1,14 +1,13 @@
 import * as THREE from 'three'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
-import { attribute, smoothstep, uv, vec3 } from 'three/tsl'
+import { attribute, smoothstep, uv } from 'three/tsl'
 
 const CAPACITY = 320
 
 /**
- * Soft patches laid on the ground. `shade` darkens under cars and people. The sun's shadow map is too coarse to darken
+ * Soft dark patches under cars and people. The sun's shadow map is too coarse to darken
  * the last few centimetres where a tyre or a shoe meets the ground, and small devices
- * have no shadow map at all. `glow` lights the ground below street lamps and ahead of
- * headlamps without adding a light to every material in the town.
+ * have no shadow map at all.
  */
 export class GroundPatches {
   private readonly mesh: THREE.InstancedMesh
@@ -16,7 +15,7 @@ export class GroundPatches {
   private readonly frame = new THREE.Object3D()
   private n = 0
 
-  constructor(scene: THREE.Scene, kind: 'shade' | 'glow') {
+  constructor(scene: THREE.Scene) {
     const geo = new THREE.PlaneGeometry(1, 1)
     geo.rotateX(-Math.PI / 2)
     this.strength = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY), 1)
@@ -25,25 +24,12 @@ export class GroundPatches {
     const mat = new MeshBasicNodeMaterial({ color: 0x07080a, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 })
     const strength = attribute('strength', 'float') as never
     const from = uv().sub(0.5).abs().mul(2)
-    if (kind === 'shade') {
-      mat.opacityNode = smoothstep(1, 0, from.sub(0.35).max(0).div(0.65).length()).mul(strength) as never
-    } else {
-      // Adds a multiple of what is already there, so a lit pavement still looks like pavement.
-      const fall = smoothstep(1, 0, from.length())
-      mat.fog = false
-      mat.toneMapped = false
-      mat.colorNode = vec3(1, 0.74, 0.44).mul(fall.mul(fall)).mul(strength) as never
-      mat.blending = THREE.CustomBlending
-      mat.blendSrc = THREE.DstColorFactor
-      mat.blendDst = THREE.OneFactor
-      mat.polygonOffsetFactor = -8
-      mat.polygonOffsetUnits = -8
-    }
+    mat.opacityNode = smoothstep(1, 0, from.sub(0.35).max(0).div(0.65).length()).mul(strength) as never
     this.mesh = new THREE.InstancedMesh(geo, mat, CAPACITY)
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 1
-    this.mesh.name = `ground-${kind}`
+    this.mesh.name = 'ground-shade'
     this.mesh.visible = false
     this.frame.rotation.order = 'YXZ'
     scene.add(this.mesh)

@@ -93,6 +93,8 @@ toss = rnd.random(len(x))
 light = colour @ [0.3, 0.59, 0.11]
 dark = light / np.median(light)
 conifer = (h > 11) & (((full < 0.655) & (slim > 2.7)) | (slim > 4.0)) & ~(wild & (slim < 3.6))
+# The redwood in front of Diablo Foods, which the scan takes for something rounder.
+conifer |= np.hypot(x - 45.1, z + 319.9) < 1.5
 shrub = h < 3.7
 tall = ~conifer & ~shrub & (h >= 14.5) & (slim > 1.95)
 oak = ~conifer & ~shrub & ~tall & (wild | (slim < 1.95) | ((dark < 0.86) & (h > 7) & (toss < 0.6)))

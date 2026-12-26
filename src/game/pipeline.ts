@@ -40,6 +40,7 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js'
 import { SHADOW_LAYER } from './forest.ts'
 import { fogHeight } from './grade.ts'
+import { teachLamplight } from './lamplight.ts'
 import { camPos, camWorld, invProj, overcastShade, shaftColor, shaftGain, sunClip, sunDirShade, sunOn, valleyFog } from './wind.ts'
 import GTAONode from 'three/addons/tsl/display/GTAONode.js'
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
@@ -186,6 +187,7 @@ export class Picture {
       forceWebGL,
       outputBufferType: this.quality === 'low' ? UnsignedByteType : undefined,
     })
+    teachLamplight(renderer)
     renderer.outputColorSpace = SRGBColorSpace
     renderer.toneMapping = ACESFilmicToneMapping
     renderer.toneMappingExposure = 1
@@ -627,7 +629,8 @@ export class Picture {
       c.mulAssign(mix(vec3(0.985, 1.0, 1.025), vec3(1.02, 1.0, 0.97), smoothstep(float(0.12), float(0.78), luma)))
       c.assign(mix(vec3(luma), c, float(1.1)))
       c.assign(mix(c, c.mul(vec3(1.06, 0.98, 0.88)), gradeGolden.mul(0.5)))
-      c.assign(mix(c, c.mul(vec3(0.82, 0.92, 1.14)), gradeNight.mul(0.5)))
+      // Only the dark parts of a night are blue. Lamplight stays warm.
+      c.assign(mix(c, c.mul(vec3(0.82, 0.92, 1.14)), gradeNight.mul(0.36).mul(smoothstep(float(0.62), float(0.16), luma))))
       const film = vec3(luma).mul(vec3(1.1, 0.96, 0.74)).add(vec3(0.05, 0.035, 0.015))
       c.assign(mix(c, film, eraFilm))
       return vec4(c.clamp(0, 1), 1)

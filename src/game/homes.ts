@@ -3,6 +3,7 @@ import { clusterCanopy } from './downtown.ts'
 import { F_BUILDING, type Heightfield } from './height.ts'
 import { Cover, Skin, Style, openingsOf, pick, readHome, type Home as Plan, type HomeRow, type Opening } from './homeplan.ts'
 import { Instances } from './instances.ts'
+import type { Shine } from './lamplight.ts'
 import { concreteMaterial, fenceMaterial, glassMaterial, houseRoofMaterial, houseWallMaterial, paintMaterial, solidCanopyMaterial } from './materials.ts'
 import { BACK, FRONT, LEFT, RIGHT, Tag, facesOf, off, place, roofAt, solidsOf, topAt, type Face } from './massing.ts'
 import { hash01 } from './math.ts'
@@ -50,6 +51,8 @@ const pane = new PlaneGeometry(1, 1).translate(0, 0.5, 0)
 const letterbox = new Shape().moveTo(-0.5, 0).lineTo(0.5, 0).lineTo(0.5, 0.56).absarc(0, 0.56, 0.5, 0, Math.PI, false).lineTo(-0.5, 0)
 const mailbox = new ExtrudeGeometry(letterbox, { depth: 1, bevelEnabled: false, curveSegments: 5 }).translate(0, 0, -0.5).rotateY(Math.PI / 2)
 const PLAQUE = new Color(0x0a6b4b)
+/** What the lantern by a door throws. */
+const LANTERN = [2.5, 1.62, 0.84] as const
 const DARK = new Color(0x23272a)
 /** The light crown of a street tree, brought down to the ground. */
 const shrub = (() => {
@@ -293,8 +296,24 @@ export class Homes {
     return frame.at(x, home.y, z, home.yaw + face.yaw)
   }
 
-  /** Walls, roofs, glass and garage doors for all of town, nearest districts first. */
-  *raise(x: number, z: number): Work {
+  /** Two porches in three have their light on, and one garage in four. */
+  private *lanterns(home: Home): Iterable<Shine> {
+    const lot = hash01(home.seed + 61)
+    for (const { kind, face, u, y, w } of this.openings(home)) {
+      if (kind === 'door' ? lot > 0.68 : kind !== 'garage' || lot > 0.25) continue
+      for (const side of kind === 'door' ? [-1] : [-1, 1]) {
+        // The light stands a little off the wall, or the wall would hide it from the walk.
+        const [x, z] = this.spot(home, face, u + side * (w / 2 + (kind === 'door' ? 0.35 : 0.4)), 0.45)
+        yield { x, y: home.y + y + 1.9, z, color: LANTERN, reach: 8, kind: 'globe' }
+      }
+    }
+  }
+
+  /**
+   * Walls, roofs, glass and garage doors for all of town, nearest districts first. `kindle` is told
+   * about the lanterns at their doors.
+   */
+  *raise(x: number, z: number, kindle: (shines: Shine[]) => void): Work {
     const districts = new Map<string, Home[]>()
     for (const home of this.homes) {
       const key = `${Math.floor(home.x / DISTRICT)},${Math.floor(home.z / DISTRICT)}`
@@ -312,9 +331,11 @@ export class Homes {
       const glass = new Pile()
       const doors = new Pile()
       const frame = new Frame()
+      const lit: Shine[] = []
       let k = 0
       for (const home of list) {
         this.build(home, walls, roofs)
+        lit.push(...this.lanterns(home))
         for (const hole of this.openings(home)) {
           if (hole.kind === 'door') continue
           this.onFace(frame, home, hole.face)
@@ -330,6 +351,7 @@ export class Homes {
       yield
       glass.into(group, pane, this.glassMat, false)
       doors.into(group, pane, this.paintMat, false)
+      kindle(lit)
       this.finished.push(group)
       yield
     }

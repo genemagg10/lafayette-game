@@ -8,7 +8,10 @@ import { damp } from './math.ts'
 import { carLamps } from './cars.ts'
 import { gradeGolden, gradeNight, roomLight, roomsLit, wetness } from './materials.ts'
 import { aerial, fogDensity, fogHeight, fogTint } from './grade.ts'
-import { bounceTint, farHaze, overcastShade, shaftColor, shaftGain, valleyFog, windDir, windStrength, windTime } from './wind.ts'
+import { bounceTint, farHaze, leafGlow, overcastShade, shaftColor, shaftGain, valleyFog, windDir, windStrength, windTime } from './wind.ts'
+
+/** How far below the horizon the sun is, in radians, when its last light has gone. */
+const DOWN = -0.08
 
 export class Atmosphere {
   minutes = 14 * 60 + 40
@@ -23,16 +26,21 @@ export class Atmosphere {
   wind = 0.25
   sunAlt = 0.4
   night = 0
+  /** How far the street lamps are on. */
+  lamps = 0
   morning = 0
   shadows = true
   /** How dark the sun's shadows are. 0 when they are switched off, and once the sun is down. */
   shadowDepth = 0.94
+  /** How far eyes have opened to the dark: 0 under street lamps, 1 out in the hills. */
+  private sight = 0
   private readonly scene: THREE.Scene
   readonly sunDir = new THREE.Vector3(0.2, 0.8, -0.3)
+  /** Where the light that throws the shadows stands: the sun, and after dark the moon. */
+  readonly keyDir = new THREE.Vector3(0.2, 0.8, -0.3)
   private nextSwap = 90
   readonly sky: ReturnType<typeof createSky>
   readonly sun: THREE.DirectionalLight
-  private readonly moon: THREE.DirectionalLight
   private readonly hemi: THREE.HemisphereLight
   private readonly rainPoints: THREE.Points
   private readonly rainPos: Float32Array
@@ -43,7 +51,11 @@ export class Atmosphere {
   private readonly dayFog = new THREE.Color(0xb3cbe4)
   private readonly sunNoon = new THREE.Color(0xfff5e8)
   private readonly sunGold = new THREE.Color(0xffa45c)
+  private readonly moonlight = new THREE.Color(0xc6d0e2)
   private readonly skyFill = new THREE.Color(0xc3d3e6)
+  private readonly nightFill = new THREE.Color(0x93a2c6)
+  private readonly dayGround = new THREE.Color(0x8a7a5c)
+  private readonly nightGround = new THREE.Color(0x39404f)
   private readonly nightFog = new THREE.Color(0x1b2433)
   private readonly grayFog = new THREE.Color(0xaeb6bf)
   private readonly bankFog = new THREE.Color(0xd5dde4)
@@ -67,8 +79,6 @@ export class Atmosphere {
     this.sun.shadow.normalBias = 0.06
     this.sun.shadow.radius = 2.2
     scene.add(this.sun, this.sun.target)
-    this.moon = new THREE.DirectionalLight(0xb9c7e6, 0)
-    scene.add(this.moon, this.moon.target)
     this.hemi = new THREE.HemisphereLight(0xcfdcea, 0xb89a68, 0.9)
     scene.add(this.hemi)
     // Aerial perspective: every kilometre of air lifts the hills toward the sky,
@@ -119,17 +129,17 @@ export class Atmosphere {
   private aimShadow(focus: THREE.Vector3): void {
     const span = this.shadowSpan
     const texel = (span * 2) / Math.max(256, this.sun.shadow.mapSize.x)
-    this.aimX.set(0, 1, 0).cross(this.sunDir)
+    this.aimX.set(0, 1, 0).cross(this.keyDir)
     if (this.aimX.lengthSq() < 1e-4) this.aimX.set(1, 0, 0)
     this.aimX.normalize()
-    this.aimY.copy(this.sunDir).cross(this.aimX).normalize()
+    this.aimY.copy(this.keyDir).cross(this.aimX).normalize()
     const u = this.aim.copy(focus).dot(this.aimX)
     const v = this.aim.dot(this.aimY)
     this.aim
       .addScaledVector(this.aimX, Math.round(u / texel) * texel - u)
       .addScaledVector(this.aimY, Math.round(v / texel) * texel - v)
     this.sun.target.position.copy(this.aim)
-    this.sun.position.copy(this.aim).addScaledVector(this.sunDir, 180)
+    this.sun.position.copy(this.aim).addScaledVector(this.keyDir, 180)
     const lens = this.sun.shadow.camera as THREE.OrthographicCamera
     if (lens.right !== span) {
       lens.left = -span
@@ -194,26 +204,30 @@ export class Atmosphere {
     const golden = (1 - THREE.MathUtils.smoothstep(this.sunAlt, 0.02, 0.35)) * THREE.MathUtils.smoothstep(this.sunAlt, -0.08, 0.16)
     const blue = (1 - THREE.MathUtils.smoothstep(this.sunAlt, -0.02, 0.05)) * THREE.MathUtils.smoothstep(this.sunAlt, -0.22, -0.04)
     this.morning = THREE.MathUtils.smoothstep(hour, 5.4, 7.1) * (1 - THREE.MathUtils.smoothstep(hour, 9.2, 11.4))
+    // Once the sun is down the same light is a full moon, which rises as the sun sets. It throws shadows too.
+    const moonUp = 1 - THREE.MathUtils.smoothstep(this.sunAlt, -0.2, DOWN)
+    this.keyDir.copy(this.sunDir)
+    if (this.sunAlt < DOWN) this.keyDir.negate()
     this.aimShadow(focus)
     // Key light carries the picture. Sky light fills the shade blue instead of a flat lift.
     const veil = (1 - this.overcast * 0.82) * (1 - this.fog * 0.4)
-    this.sun.intensity = day * (5.4 - golden * 1.5) * veil
+    this.sun.intensity = (day * (5.4 - golden * 1.5) + moonUp * 0.62) * veil
     this.sun.color.copy(this.sunNoon).lerp(this.sunGold, golden)
-    this.moon.position.copy(focus).addScaledVector(this.sunDir, -140)
-    this.moon.target.position.copy(focus)
-    this.moon.intensity = this.night * 0.55
-    this.hemi.color.copy(this.skyFill).lerp(this.grayFog, this.overcast)
-    this.hemi.groundColor.set(0x8a7a5c)
-    this.hemi.intensity = 0.2 + day * (0.27 + this.overcast * 0.85) + golden * 0.34
+    if (moonUp > 0) this.sun.color.copy(this.moonlight)
+    if (moonUp > 0) leafGlow.value.copy(this.moonlight).multiplyScalar(moonUp * veil * 0.07)
+    else leafGlow.value.set(0xffffff).multiplyScalar(veil * THREE.MathUtils.smoothstep(this.sunAlt, DOWN, 0.05))
+    this.hemi.color.copy(this.skyFill).lerp(this.nightFill, this.night).lerp(this.grayFog, this.overcast * day)
+    this.hemi.groundColor.copy(this.dayGround).lerp(this.nightGround, this.night)
+    this.hemi.intensity = 0.2 + day * (0.27 + this.overcast * 0.85) + golden * 0.34 + this.night * 0.55
     bounceTint.value.set(0xb89a68)
-    this.shadowDepth = this.shadows ? 0.94 * THREE.MathUtils.smoothstep(day, 0.02, 0.14) : 0
+    this.shadowDepth = this.shadows ? 0.94 * THREE.MathUtils.smoothstep(day, 0.02, 0.14) + 0.86 * THREE.MathUtils.smoothstep(moonUp, 0.02, 0.3) : 0
 
     this.sky.mesh.position.copy(focus)
     this.sky.uSun.value.copy(this.sunDir)
     this.sky.uAlt.value = this.sunAlt
     this.sky.uOvercast.value = this.overcast
     this.sky.uDrift.value.set(this.clock * 0.00042, this.clock * 0.00019)
-    world.setSun(this.sunDir)
+    world.setSun(this.keyDir, moonUp > 0 ? moonUp * 0.3 : 1)
     this.scene.environmentIntensity = 0.36 + day * (0.25 + this.overcast * 0.23)
     gradeGolden.value = golden
     gradeNight.value = this.night
@@ -233,7 +247,9 @@ export class Atmosphere {
     if (this.fog > 0.2) this.fogColor.lerp(this.bankFog, this.fog * 0.7)
     if (this.morning > 0.2) this.fogColor.lerp(this.morningFog, this.morning * 0.45)
     fogTint.value.copy(this.fogColor)
-    renderer.toneMappingExposure = 0.88 + golden * 0.12 + this.night * 0.5 + this.overcast * 0.12
+    const dark = 1 - Math.min(1, world.lamplight.around(focus.x, focus.z) / 0.9)
+    this.sight = dt > 0.5 ? dark : damp(this.sight, dark, 0.7, dt)
+    renderer.toneMappingExposure = 0.88 + golden * 0.12 + this.night * (0.5 + this.sight * 0.7) + this.overcast * 0.12
 
     wetness.value = this.wet
     carLamps.value = Math.min(1, this.night + golden * 0.35 + this.rain * 0.4)
@@ -242,7 +258,9 @@ export class Atmosphere {
     roomsLit.value = Math.min(1, windows)
     roomLight.value = 0.1 + Math.min(1, windows) * 0.75
     world.storeMat.emissiveIntensity = windows * 1.15
-    world.lampMat.emissiveIntensity = Math.max(this.night, golden * 0.7 + blue) * 2.4
+    this.lamps = Math.min(1, Math.max(this.night, golden * 0.7 + blue))
+    world.lampMat.emissiveIntensity = this.lamps * 2.4
+    world.light(this.lamps)
     world.roadMat.roughness = 0.94 - this.wet * 0.55
     world.roadMat.color.setRGB(1, 1, 1).lerp(this.wetRoad, this.wet * 0.45)
 

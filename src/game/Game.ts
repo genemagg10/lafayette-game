@@ -44,7 +44,7 @@ import { Garage, CAR_NAMES } from './garage.ts'
 import { Litter } from './litter.ts'
 import { forwardFromHeading, rightFromHeading } from './math.ts'
 import type { TileSet } from './tiles.ts'
-import { beam, loadCar, loadCraft } from './cars.ts'
+import { headlamps, loadCar, loadCraft } from './cars.ts'
 import { KIDS, loadKid, loadKids, saveKid, type KidId } from './kids.ts'
 import { MemoryPortals, loadSplatManifest } from './splats.ts'
 import { ERA_BY_ID, asToday, loadEra, loadEraCopy, saveEra, type EraId, type EraSpec, type ThenNow } from './eras.ts'
@@ -934,7 +934,7 @@ export class Game {
   private lightBucket(): string {
     const hour = this.atmo.minutes / 60
     if (this.atmo.overcast > 0.55) return 'overcast'
-    if (this.atmo.night > 0.62) return 'night'
+    if (this.atmo.night > 0.62) return this.atmo.sunAlt < -0.17 ? 'dark' : 'night'
     if (hour >= 19.4 && hour < 21.2) return 'blue'
     if (hour >= 17.2 && hour < 19.4) return 'golden'
     return 'day'
@@ -1032,11 +1032,14 @@ export class Game {
     const near = this.portals?.inside ? 0 : Math.max(0, 1 - pos.agl / 2.5)
     if (this.ride === 'foot') this.traffic.shade.put(pos.x, pos.y - pos.agl, pos.z, pos.heading, 0.62, 0.62, near * 0.55)
     for (const car of [this.car, this.vintage]) this.traffic.shade.put(car.x, car.y, car.z, car.heading, car.wide + 0.6, car.long + 0.55, this.portals?.inside ? 0 : 0.72, car.pitch)
-    if (!this.portals?.inside) this.world.lamps?.shine(this.traffic.glow, this.camera.position)
-    if (this.active instanceof Car) beam(this.traffic.glow, pos.x, pos.y, pos.z, pos.heading, this.active.pitch, this.active.long / 2)
+    const { lamplight } = this.world
+    lamplight.update(this.camera.position, this.atmo.lamps)
+    lamplight.begin(this.camera.position)
+    if (this.active instanceof Car) headlamps(lamplight, this.active, this.active.long / 2)
     this.traffic.hour = this.atmo.minutes / 60
     if (this.mode === 'play') this.traffic.update(dt, this.atmo.time, pos.x, pos.z, pos.y, this.ride === 'foot', this.mover())
     else this.traffic.hold()
+    lamplight.send()
     if (playing) {
       this.stir(dt, pos)
       this.introduce(dt, pos)
@@ -1091,7 +1094,7 @@ export class Game {
     const ground = this.world.height.sample(anchorX, anchorZ)
     const agl = this.mode === 'title' ? this.camera.position.y - ground : pos.agl
     projectSun(this.camera, this.atmo.sunDir)
-    this.world.forest?.update(this.camera, this.atmo.sunDir, this.mode === 'play' && !this.photo ? this.cam.subject : null)
+    this.world.forest?.update(this.camera, this.atmo.keyDir, this.mode === 'play' && !this.photo ? this.cam.subject : null)
     const watch = this.townClock?.getObjectByName('watch')
     if (watch) watch.rotation.y = Math.sin(now / 900) * 0.35
     if (!this.picture.busy) {

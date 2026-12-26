@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from bus import bus  # noqa: E402
 from shore import shore  # noqa: E402
 from street import hydrants, stops  # noqa: E402
+from strings import strings  # noqa: E402
 from town import DEEP, NORTH, PUBLIC, WEST, WIDE, Ground  # noqa: E402
 from wires import towers, wires  # noqa: E402
 
@@ -30,7 +31,7 @@ def main(things, scan):
     # A street light on a wooden pole needs no pole of its own.
     hung = {tuple(p) for p in lamps}
     for lamp in posts["lamps"]:
-        if lamp[3] != 1:
+        if lamp[3] in (0, 2):
             lamp[3] = 2 if tuple(lamp[:2]) in hung else 0
     called = stops(things)
     out = {
@@ -40,6 +41,7 @@ def main(things, scan):
         "stops": called,
         "bus": bus(called),
         "shore": shore(things, lambda x, z: WATER - float(ground.at(x, z))),
+        "strings": strings(),
     }
     dense = lambda data: json.dumps(data, separators=(",", ":"), ensure_ascii=False)
     (PUBLIC / "data/fixtures.json").write_text(dense(out) + "\n")

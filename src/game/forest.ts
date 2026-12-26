@@ -56,7 +56,8 @@ import {
 } from 'three/tsl'
 import type { Heightfield } from './height.ts'
 import { unpack } from './unpack.ts'
-import { windDir, windStrength, windTime } from './wind.ts'
+import { hash01 } from './math.ts'
+import { leafGlow, windDir, windStrength, windTime } from './wind.ts'
 
 /**
  * Every tree in town, where it really stands. The spots, heights and crown widths come from the
@@ -183,7 +184,7 @@ const pastMid = smoothstep(swap.z, swap.w, away) as unknown as Float
 const turned = (v: Vec3) => vec3(v.x.mul(cos(yaw)).add(v.z.mul(sin(yaw))), v.y, v.z.mul(cos(yaw)).sub(v.x.mul(sin(yaw))))
 
 /** Leaves let the sun through, and shine when you look toward it. */
-const glowThrough = positionViewDirection.negate().dot(cameraViewMatrix.transformDirection(lightFrom)).max(0).pow(4).mul(lightFrom.y.mul(3).clamp(0, 1)) as unknown as Float
+const glowThrough = positionViewDirection.negate().dot(cameraViewMatrix.transformDirection(lightFrom)).max(0).pow(4).mul(lightFrom.y.mul(3).clamp(0, 1)).mul(leafGlow) as unknown as Vec3
 
 /** A model with real leaves and limbs. `leafy` is 1 on leaves, and `lod` 1 on the light version. */
 function modelMaterial(files: ForestFiles): MeshStandardNodeMaterial {
@@ -391,6 +392,7 @@ export class Forest {
   private readonly originZ: number
   /** The first tree of each cell. One more entry than there are cells. */
   private readonly start: Uint32Array
+  private readonly shapes: Shape[]
   private readonly near: Copies[] = []
   private readonly mid: Copies[] = []
   private readonly shade: Copies
@@ -407,7 +409,7 @@ export class Forest {
     this.root.name = 'forest'
     this.originX = height.originX
     this.originZ = height.originZ
-    const shapes = readModels(files.models)
+    const shapes = (this.shapes = readModels(files.models))
     const head = new DataView(files.trees)
     const count = head.getUint32(4, true)
     this.cols = head.getUint16(8, true)
@@ -585,6 +587,60 @@ export class Forest {
       const r = size[i * 4] * 0.08
       if (x[i] + r > x0 && x[i] - r < x1 && z[i] + r > z0 && z[i] - r < z1) visit(x[i], z[i], r)
     })
+  }
+
+  /** The tree whose trunk is closest to a point, within two metres of it. */
+  nearest(x: number, z: number): { id: number; x: number; y: number; z: number; tall: number; conifer: boolean } | null {
+    const { trees } = this
+    let [id, best] = [-1, 2]
+    this.around(x, z, 2, (i) => {
+      const d = Math.hypot(trees.x[i] - x, trees.z[i] - z)
+      if (d < best) [id, best] = [i, d]
+    })
+    if (id < 0) return null
+    return { id, x: trees.x[id], y: trees.y[id], z: trees.z[id], tall: trees.size[id * 4 + 1] * 0.2, conifer: trees.size[id * 4 + 3] >> 1 === 3 }
+  }
+
+  /** `count` places on a tree, `leafy` of them out among the leaves and the rest on its bark. */
+  *perches(id: number, count: number, leafy: number): Iterable<[number, number, number]> {
+    const { trees } = this
+    const [wide, tall, turn] = [trees.size[id * 4] * 0.08, trees.size[id * 4 + 1] * 0.2, (trees.size[id * 4 + 2] / 255) * TAU]
+    const { full } = this.shapes[trees.size[id * 4 + 3]]
+    const at = full.getAttribute('position')
+    const leaf = full.getAttribute('leafy')
+    const index = full.index!.array
+    const [cos, sin] = [Math.cos(turn), Math.sin(turn)]
+    // Faces of each sort with the area up to and including them, to pick from by size.
+    const sorts = [0, 1].map(() => ({ faces: [] as number[], area: [] as number[], all: 0 }))
+    const corner = (k: number) => [at.getX(k) * wide, at.getY(k) * tall, at.getZ(k) * wide]
+    for (let t = 0; t < index.length; t += 3) {
+      const [a, b, c] = [corner(index[t]), corner(index[t + 1]), corner(index[t + 2])]
+      // The foot of the trunk stays bare, and so do the twigs at the very top.
+      const mid = (a[1] + b[1] + c[1]) / 3 / tall
+      if (mid < 0.06 || mid > 0.97) continue
+      const [ux, uy, uz, vx, vy, vz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2], c[0] - a[0], c[1] - a[1], c[2] - a[2]]
+      const sort = sorts[leaf.getX(index[t]) > 0.5 ? 1 : 0]
+      sort.all += Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
+      sort.faces.push(t)
+      sort.area.push(sort.all)
+    }
+    for (let n = 0; n < count; n++) {
+      const { faces, area, all } = sorts[n < count * leafy ? 1 : 0]
+      if (!all) continue
+      const want = hash01(id * 31 + n * 7 + 1) * all
+      let [lo, hi] = [0, area.length - 1]
+      while (lo < hi) {
+        const half = (lo + hi) >> 1
+        if (area[half] < want) lo = half + 1
+        else hi = half
+      }
+      const t = faces[lo]
+      let [u, v] = [hash01(id * 17 + n * 13 + 2), hash01(id * 23 + n * 11 + 3)]
+      if (u + v > 1) [u, v] = [1 - u, 1 - v]
+      const [a, b, c] = [corner(index[t]), corner(index[t + 1]), corner(index[t + 2])]
+      const [px, py, pz] = [0, 1, 2].map((k) => a[k] + (b[k] - a[k]) * u + (c[k] - a[k]) * v)
+      yield [trees.x[id] + px * cos + pz * sin, trees.y[id] + py, trees.z[id] + pz * cos - px * sin]
+    }
   }
 
   /** Some tree between `near` and `far` from a point, taller than a person. */

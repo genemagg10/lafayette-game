@@ -83,6 +83,9 @@ export function sampleWind(x: number, z: number, time: number): { x: number; z: 
   return { x: windDir.value.x * amp, z: windDir.value.y * amp, mag: Math.abs(amp) }
 }
 
+/** What comes through a leaf held against the light: as bright as white paper by day, next to nothing under the moon. */
+export const leafGlow = uniform(new Color(1, 1, 1))
+
 export const viewProj = uniform(new Matrix4())
 export const camPos = uniform(new Vector3())
 export const sunClip = uniform(new Vector2(0.5, 0.65))

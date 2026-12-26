@@ -10,6 +10,7 @@ import { dressTown } from './dress.ts'
 import { dressFacade, runsOf, type Front } from './facades.ts'
 import { SignBoard } from './signs.ts'
 import { Terrain } from './terrain.ts'
+import { BART_YEAR } from './concourse.ts'
 import { CROSSES_YEAR, raiseCrosses } from './crosses.ts'
 import { dressDistricts } from './districts.ts'
 import { raiseHall, type HallRow, type Roads } from './halls.ts'
@@ -48,7 +49,10 @@ import { buildShore, deckTop, toBank, type Deck } from './shore.ts'
 import { rest, type Work } from './slices.ts'
 import { START } from './start.ts'
 import { Posts, type PostsFile, type Signal } from './posts.ts'
+import { Halos, dusk } from './halos.ts'
+import { Lamplight, throughGlass, type Shine } from './lamplight.ts'
 import { StreetLamps } from './lamps.ts'
+import { STRINGS_SINCE, Strings } from './strings.ts'
 import { onTank } from './tanks.ts'
 import { Wires } from './wires.ts'
 import type { Meta, Road, Season, WaterFile } from './types.ts'
@@ -58,7 +62,6 @@ const WHITE = new THREE.Color(0xffffff)
 /** When Highway 24 opened as a freeway through town. */
 const FREEWAY_YEAR = 1957
 /** When the station opened. */
-const BART_YEAR = 1973
 /** Signals on mast arms, and these signs. */
 const SIGNAL_YEAR = 1958
 
@@ -129,6 +132,13 @@ export class World {
   readonly lampMat: THREE.MeshStandardMaterial
   /** Lights along the main streets. Null until the roads are read. */
   lamps: StreetLamps | null = null
+  /** What they, the shop windows and the headlamps light up. */
+  readonly lamplight: Lamplight
+  /** Glare that goes on and off with the street lamps. */
+  private readonly glare: Halos[] = []
+  /** Lights in the boulevard's trees around the holidays. */
+  private strings: Strings | null = null
+  private winter = false
   private readonly meta: Meta
   private readonly tileset: TileSet
   private readonly present = new Set<string>()
@@ -137,6 +147,8 @@ export class World {
   /** The streets as surveyed. */
   readonly pavement: Pavement
   private readonly built = new Map<string, THREE.Group>()
+  /** Tiles whose windows are among the lights. */
+  private readonly lit = new Set<string>()
   private readonly empty = new Set<string>()
   private readonly inflight = new Map<string, Promise<void>>()
   private readonly fails = new Map<string, number>()
@@ -228,6 +240,8 @@ export class World {
     for (const pair of tileset.paved) this.pavedTiles.add(tileKey(pair[0], pair[1]))
     this.pavement = new Pavement(height)
     this.waterLevel = height.waterLevel
+    this.lamplight = new Lamplight(height, this.blockers)
+    scene.add(this.lamplight)
     this.blockers.posts = (x, z, reach) => this.uprights(x, z, reach)
     this.blockers.rails = (x, z, radius, y) => (this.freewayOpen ? (this.freeway?.guard.push(x, z, radius, y) ?? null) : null)
     scene.add(this.root)
@@ -325,6 +339,8 @@ export class World {
     yield* bart.build(structure)
     this.root.add(bart.root)
     this.tagSpan(bart.root, BART_YEAR, null)
+    this.lamplight.kindle(bart.station.shines)
+    this.glare.push(bart.station.halos)
     yield
     const { lid, plugs } = bart.concourse((poly, top) => this.blockers.add('concourse', poly, top, BART_YEAR), this.decks)
     this.root.add(lid, plugs)
@@ -370,7 +386,7 @@ export class World {
   /** Scenery for the slack in later frames. */
   furnish(): void {
     const { spawn } = this.meta
-    this.chores.push(this.homes.raise(spawn.x, spawn.z))
+    this.chores.push(this.raiseHomes(spawn.x, spawn.z), this.lamplight.prepare())
     this.later((stage) => {
       dressDistricts(stage, this.height)
       this.poles.push({ x: 1124, z: 130, r: 1.15 }, { x: 1140, z: 118, r: 1.15 })
@@ -378,7 +394,7 @@ export class World {
     this.later((stage) => dressFifties(this, stage))
   }
 
-  /** Overhead lines, hydrants, bus stops, water tanks, and the docks and the tower of the reservoir. */
+  /** Overhead lines, hydrants, bus stops, water tanks, the docks and the tower of the reservoir, and the holiday lights. */
   *equip(file: FixturesFile): Work {
     const wires = new Wires(file, this.height)
     yield
@@ -399,6 +415,14 @@ export class World {
     yield* buildShore(shore, file.shore, this.height, this.decks)
     this.blockers.add('fixtures', Array.from({ length: 12 }, (_, i) => [file.shore.tower[0] + Math.cos((i / 6) * Math.PI) * 2.2, file.shore.tower[1] + Math.sin((i / 6) * Math.PI) * 2.2]).flat(), this.waterLevel + 11)
     this.finished.push(shore)
+    if (!this.forest) return
+    const strings = new Strings(file.strings, this.forest)
+    yield* strings.hang()
+    this.lamplight.kindle(strings.shines)
+    this.glare.push(strings.halos)
+    this.strings = strings
+    this.decorate()
+    this.root.add(strings.root)
   }
 
   /** Get something done in quiet moments, a slice at a time. */
@@ -418,6 +442,26 @@ export class World {
     )
   }
 
+  /** The houses, and then the glare of the lanterns at their doors. */
+  private *raiseHomes(x: number, z: number): Work {
+    const lit: Shine[] = []
+    yield* this.homes.raise(x, z, (shines) => {
+      lit.push(...shines)
+      this.lamplight.kindle(shines)
+    })
+    const halos = new Halos(lit.length)
+    for (const { x, y, z, color } of lit) halos.put(x, y, z, 0.42, color[0] * 0.3, color[1] * 0.3, color[2] * 0.3)
+    halos.send()
+    this.glare.push(halos)
+    this.root.add(halos.mesh)
+  }
+
+  /** Switch the lamps of the town on, or off. */
+  light(power: number): void {
+    dusk.value = power
+    for (const halos of this.glare) halos.show(power > 0.01)
+  }
+
   /**
    * Show a mesh only inside an inclusive year span.
    * Untagged town geometry stays in every era, so Today matches the untimed town.
@@ -431,6 +475,13 @@ export class World {
     this.eraYear = year
     this.blockers.setYear(year)
     for (const bit of this.eraBits) bit.obj.visible = spanVisible(bit, year)
+    this.decorate()
+  }
+
+  /** Put up the holiday lights, or take them down. */
+  private decorate(): void {
+    this.lamplight.setTime(this.eraYear, this.winter)
+    if (this.strings) this.strings.root.visible = this.winter && this.eraYear >= STRINGS_SINCE
   }
 
   private bartAt(): { x: number; z: number } {
@@ -935,9 +986,12 @@ export class World {
     return (this.height.flag(x, z) & F_WATER) !== 0 && this.height.sample(x, z) < this.waterLevel - 0.6 && this.deckAt(x, z) === -Infinity
   }
 
-  setSun(dir: THREE.Vector3): void {
+  /** Where the light that glitters on the water comes from, and how bright it is. */
+  setSun(dir: THREE.Vector3, strength: number): void {
     this.sunDir.copy(dir)
-    if (this.reflective) this.reflective.sunDirection.value.copy(dir)
+    if (!this.reflective) return
+    this.reflective.sunDirection.value.copy(dir)
+    this.reflective.sunColor.value.set(0xfff1dd).multiplyScalar(strength)
   }
 
   useReflections(normals: THREE.Texture, scale: number): void {
@@ -1020,6 +1074,8 @@ export class World {
 
   setSeason(season: Season): void {
     hillDry.value = season === 'summer' ? 1 : season === 'spring' ? 0.12 : 0
+    this.winter = season === 'winter'
+    this.decorate()
   }
 
   /** Start the downloads for the tiles within `reach` metres of a point. */
@@ -1318,10 +1374,13 @@ export class World {
     const posts = new Posts(file, this.height)
     this.posts = posts
     this.lamps = new StreetLamps(this.root, posts.lamps, this.height, this.lampMat)
+    this.glare.push(this.lamps.halos)
+    this.lamplight.kindle(this.lamps.shines())
     for (const lamp of posts.lamps) if (!lamp.hung) this.poles.push({ x: lamp.x, z: lamp.z, r: lamp.acorn ? 0.5 : 0.8 })
     yield* posts.build(file, this.height)
     this.root.add(posts.root)
     this.tagSpan(posts.root, SIGNAL_YEAR, null)
+    if (posts.halos) this.glare.push(posts.halos)
   }
 
   private *buildVectorTile(key: string, data: VectorTile): Work {
@@ -1538,6 +1597,9 @@ export class World {
     if (data.reed?.length) this.addReeds(group, data.reed)
     this.built.set(key, group)
     this.finished.push(group)
+    if (!this.lit.has(key)) this.lamplight.kindle(throughGlass(skins.glass, ground))
+    this.lit.add(key)
+    this.lamplight.redo(left, near, left + side, near + side)
   }
 
   /** What a tile owes its houses: solid walls, driveways, cars and garden trees. The houses themselves are in `homes`. */
