@@ -27,6 +27,7 @@ export class Input {
   photoEdge = false
   flyHoldEdge = false
   wheelEdge = false
+  controlsEdge = false
   /** One-shot travel pick: walk, bike, car, heli, fly, drone. */
   travel = ''
   usingTouch = false
@@ -50,6 +51,7 @@ export class Input {
   private confirmHeld = false
   private photoHeld = false
   private wheelHeld = false
+  private controlsHeld = false
   private spaceDownAt = 0
   private flyHoldSent = false
   private stickId = -1
@@ -307,6 +309,7 @@ export class Input {
     const confirmNow = this.down('Enter')
     const photoNow = this.down('KeyV') || this.btn.has('photo')
     const wheelNow = this.down('Tab')
+    const controlsNow = this.down('KeyK')
     const nowMs = performance.now()
     if (jumpNow && !this.jumpHeld) {
       this.spaceDownAt = nowMs
@@ -344,6 +347,8 @@ export class Input {
     this.photoEdge = this.edge(this.photoHeld, photoNow)
     this.wheelEdge = this.edge(this.wheelHeld, wheelNow)
     this.wheelHeld = wheelNow
+    this.controlsEdge = this.edge(this.controlsHeld, controlsNow)
+    this.controlsHeld = controlsNow
     this.jumpHeld = jumpNow
     this.flyHeld = flyNow
     this.useHeld = useNow
@@ -393,6 +398,7 @@ export class Input {
     this.photoEdge = false
     this.flyHoldEdge = false
     this.wheelEdge = false
+    this.controlsEdge = false
     this.travel = ''
   }
 }

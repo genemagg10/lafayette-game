@@ -4,6 +4,7 @@ import type { Season, StoryPerson, WeatherId } from './types.ts'
 import type { KidId } from './kids.ts'
 import { ERAS, type EraId } from './eras.ts'
 import { icon } from './pieces.ts'
+import { Controls } from './controls.ts'
 
 export class Hud {
   debugOpen = false
@@ -30,6 +31,7 @@ export class Hud {
   onTour = () => {}
   onTrain = () => {}
 
+  readonly controls = new Controls()
   private readonly dev: boolean
   private stationTaps = 0
   private stationAt = 0
@@ -68,6 +70,12 @@ export class Hud {
       this.toggleMenu(false)
       this.toggleDebug()
     })
+    for (const id of ['controls-btn', 'cast-controls']) {
+      document.getElementById(id)?.addEventListener('click', () => {
+        this.toggleMenu(false)
+        this.controls.toggle(true)
+      })
+    }
     document.getElementById('wheel-btn')?.addEventListener('click', () => this.toggleWheel())
     document.querySelectorAll<HTMLButtonElement>('#wheel [data-travel]').forEach((button) => {
       button.addEventListener('click', () => this.onTravelKind(button.dataset.travel || 'walk'))
