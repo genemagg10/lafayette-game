@@ -6,6 +6,7 @@ import { BART_YEAR, buildConcourse, floorAt, roofed, within, type Concourse } fr
 import { Floor } from './floor.ts'
 import { BART_COLUMN, Casts, LEDGE, SIDE, shutBanks, trace, type FreewayFile } from './freeway.ts'
 import { MeshBuilder } from './geom.ts'
+import { Guard } from './guard.ts'
 import { Halos, dusk } from './halos.ts'
 import type { Heightfield } from './height.ts'
 import { Instances } from './instances.ts'
@@ -15,6 +16,7 @@ import { UI_FONT } from './pieces.ts'
 import type { Deck } from './shore.ts'
 import type { Work } from './slices.ts'
 import { Track, type Line } from './track.ts'
+import { FENCE_TOP, fences, layFence, type Fence } from './trackside.ts'
 
 /**
  * BART in the middle of the freeway: two tracks at the heights the laser survey found, the island
@@ -586,6 +588,9 @@ export class Bart {
   readonly station: Station
   /** The tops of its bridges. */
   readonly decks: Floor
+  /** The fence on both sides of the tracks. */
+  readonly guard = new Guard()
+  private readonly fences: Fence[]
   /** Tracks by direction of travel: eastbound on the south side, westbound on the north. */
   private readonly tracks: Track[]
   private readonly stops: number[]
@@ -607,6 +612,8 @@ export class Bart {
     this.station = new Station(file, height)
     this.root.add(this.station.root)
     this.decks = tops(file.bart, height)
+    this.fences = fences(file, height)
+    for (const line of this.fences) this.guard.add(line, { inner: -0.04, outer: 0.04, top: FENCE_TOP }, () => false)
     const [south, north] = file.tracks.map(({ p }) => trace(p, height.originX, height.originZ))
     const flip = ({ x, y, z }: Line): Line => ({ x: [...x].reverse(), y: [...y].reverse(), z: [...z].reverse() })
     this.tracks = [new Track(south), new Track(flip(north))]
@@ -636,6 +643,7 @@ export class Bart {
   *build(structure: THREE.Material): Work {
     const casts = new Casts(this.height)
     yield* layTracks(this.file, this.height, casts, this.root)
+    yield* layFence(this.fences, this.height, casts, this.root)
     yield* casts.shapes(this.file.bart)
     yield* casts.borders(this.file.rims, [LEDGE])
     casts.columns(this.file.cols, (r) => r >= BART_COLUMN)

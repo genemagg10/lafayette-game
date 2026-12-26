@@ -301,12 +301,17 @@ class Edge:
         """The edge as it is drawn, or the deck's own beyond that."""
         return np.where((s >= self.s[0]) & (s <= self.s[-1]), np.interp(s, self.s, self.c), self.at(s))
 
-    def beyond(self, road):
-        """The asphalt outside of the line, as a shape to take away."""
+    def joined(self, line):
+        """Whether a ramp comes in or leaves on either side of the deck."""
+        return any(line.intersects(shapely.LineString(sheet(q))) for q in (self.p[: self.first + 1], self.p[self.last :]) if len(q) > 1)
+
+    def beyond(self, road, ramps=shapely.Polygon()):
+        """The asphalt outside of the line, as a shape to take away, without that of the ramps."""
         s = np.linspace(self.s[0], self.s[-1], round((self.s[-1] - self.s[0]) / 0.5) + 1)
         c, tries = self.line(s), np.arange(0.05, 14, 0.1)
         on = road.on(self.way.back(np.repeat(s, len(tries)), (c[:, None] + self.sign * tries).ravel())).reshape(len(s), -1)
-        far = np.where(on.all(1), 0, np.argmin(on, 1) * 0.1)
+        ramp = shapely.contains_xy(ramps, *sheet(self.way.back(s, c + self.sign * 0.5)).T)
+        far = np.where(on.all(1) | ramp, 0, np.argmin(on, 1) * 0.1)
         return ring(self.p, self.way.back(s, c + self.sign * (maximum_filter1d(far, 3) + 0.1))[::-1])
 
 
@@ -341,7 +346,7 @@ class Surface:
 class Bridge:
     """The decks over one street in one direction, with the road on either side of them."""
 
-    def __init__(self, name, decks, gap, ways, road, photos):
+    def __init__(self, name, decks, gap, ways, road, photos, ramps):
         self.name, self.way, self.road = name, ways[decks[0][0]], road
         ends = np.array([p for deck in decks for p in deck[1:]], float)
         cloud = fetch(*(ends.min(0) - [LEAD + 11, 12]), *(ends.max(0) + [LEAD + 11, 12]))
@@ -370,7 +375,8 @@ class Bridge:
         self.decks = [ring(n.p[n.first : n.last + 1], q.p[q.first : q.last + 1][::-1]) for n, q in self.pairs]
         self.pale = [self.between(n, q, *ends) for (n, q), ends in zip(self.pairs, slabs)]
         self.fill = ring(first.p, last.p[::-1])
-        self.cut = areas(shapely.union_all([first.beyond(road), last.beyond(road)], grid_size=1))
+        joins = [shapely.union_all([line.buffer(wide) for line, wide in ramps if edge.joined(line)]) for edge in self.outer]
+        self.cut = areas(shapely.union_all([edge.beyond(road, ramp) for edge, ramp in zip(self.outer, joins)], grid_size=1))
         self.zone = areas(shapely.union_all([self.fill, self.cut], grid_size=1))
         self.holes = []
         for a, b in zip(self.edges[1:-1:2], self.edges[2:-1:2]):
@@ -536,7 +542,18 @@ def tiles(file, road, v, tri, pale, tone, out):
     return [dict(i=i, j=j, parts=parts) for (i, j), parts in sorted(made.items())]
 
 
-def borders(rows, bridges):
+def outside(kind, p, out):
+    """The parts of a border beside a deck that have no asphalt behind them, where a ramp leaves."""
+    if kind == PARAPET:
+        return [[kind, p]]
+    q = even(p, 0.5)
+    d = np.gradient(q[:, :2], axis=0)
+    d /= np.maximum(np.hypot(*d.T), 1e-6)[:, None]
+    free = ~shapely.contains_xy(out, *sheet(q[:, :2] + np.column_stack([d[:, 1], -d[:, 0]]) * 0.6).T)
+    return [[kind, p]] if free.all() else [[kind, thin(q[a:b])] for a, b in runs(free) if b - a > 8]
+
+
+def borders(rows, bridges, out):
     """What stands along the edges: parapets on the decks, on the leads what stands beyond them, elsewhere as it was."""
     old = [(kind, even(points(line), 0.25)) for kind, *line in rows if kind in KINDS]
     near, kinds = cKDTree(np.vstack([p[:, :2] for _, p in old])), np.concatenate([np.full(len(p), kind) for kind, p in old])
@@ -577,14 +594,14 @@ def borders(rows, bridges):
                 whole[-1][1] = np.vstack([whole[-1][1], p[1:]])
             elif len(p) > 1:
                 whole.append([kind, p])
-        for kind, p in whole:
+        for kind, p in [q for line in whole for q in outside(*line, out)]:
             # The old border was cut a little short of the new one.
             for other in rest:
                 if other[0] == kind and 0.01 < np.hypot(*(other[1][-1] - p[0])[:2]) < 0.8:
                     other[1] = np.vstack([other[1], p[0]])
                 if other[0] == kind and 0.01 < np.hypot(*(other[1][0] - p[-1])[:2]) < 0.8:
                     other[1] = np.vstack([p[-1], other[1]])
-        new += whole
+            new.append([kind, p])
     return rest + new
 
 
@@ -656,12 +673,12 @@ def banks(lines, bridges, ground):
     return made
 
 
-def bents(at, first, last, r):
+def bents(at, first, last, r, trails):
     """Where columns of this radius stand along a line under a deck, in metres along it.
 
     The scan shows none of them, so this follows how such bridges are built: a row behind the sidewalk on both sides
     of each street, one in the median of a wide street, one between two streets that lie close together, none near an
-    end, and more where a span would get too long.
+    end, and more where a span would get too long. One on a trail steps aside.
     """
     s = np.arange(first, last, 0.25)
     off = town.off_street(*at(s).T)
@@ -684,7 +701,9 @@ def bents(at, first, last, r):
         # Over a street the span is as long as it has to be.
         if more > 0 and off[(s > a) & (s < b)].min() > r:
             rows += [a + (b - a) * k / (more + 1) for k in range(1, more + 1)]
-    return np.array(sorted(rows))
+    far = shapely.distance(shapely.points(at(s)), trails) - r
+    clear = s[(far > 0.2) & (off > WALK) & (s > first + END) & (s < last - END)]
+    return np.array([q if np.interp(q, s, far) > 0.1 else clear[np.abs(clear - q).argmin()] for q in sorted(rows)])
 
 
 def along(bridge, north, south, share):
@@ -725,9 +744,10 @@ def columns(rows, shapes, bridges, ground):
                 lines.append((along(b, north, south, share), COLUMN))
     trains = np.array([row for row in rows if row[3] == BART])[:, :3] / 100 + [*CORNER, 0]
     lines += [(rail(shape, trains), BART) for shape in shapes]
+    trails = shapely.union_all([shapely.LineString(row['p']).buffer(row['w'] / 2) for row in town.roads() if row['path']])
     out = []
     for (at, top, first, last), r in lines:
-        s = bents(at, first, last, r / 100)
+        s = bents(at, first, last, r / 100, trails)
         s = s[top(s) - ground.at(*at(s).T) > LOW] if len(s) else s
         if len(s):
             out += np.round(np.column_stack([sheet(at(s)), top(s) * 100, np.full(len(s), r)])).astype(int).tolist()
@@ -761,9 +781,11 @@ def main():
     rows = json.loads((town.PUBLIC / 'data/roads.json').read_text())
     ramp = np.cumsum(np.reshape(rows[CROSSING]['p'], (-1, 2)), 0) / 10
     ways = [*(Way(points(way), 9) for way in file['ways']), Way(ramp, 4)]
-    bridges = [Bridge(*b, ways, road, photos) for b in BRIDGES]
+    # The middle of each ramp, and how far from it it may reach.
+    ramps = [(shapely.LineString(sheet(np.cumsum(np.reshape(r['p'], (-1, 2)), 0) / 10)), r['w'] * 50 + 300) for r in rows if r['t'] == 'motorway_link']
+    bridges = [Bridge(*b, ways, road, photos, ramps) for b in BRIDGES]
     v, tri, pale, out = lay(road, bridges)
-    lines = borders(file['rims'], bridges)
+    lines = borders(file['rims'], bridges, out)
     file['tiles'] = tiles(file, road, v, tri, pale, tones(road, bridges, v), out)
     file['rims'] = [[kind, *pack(thin(p))] for kind, p in lines] + [r for r in file['rims'] if r[0] not in KINDS]
     file['under'] = [girders(b, *pair, ground) for b in bridges for pair in b.pairs] + banks(lines, bridges, ground)

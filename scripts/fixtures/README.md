@@ -10,7 +10,7 @@ These scripts write `public/data/fixtures.json`, which the game loads once the t
     python3 scripts/fixtures/bake.py things.json <work>/lone.npz
     python3 scripts/fixtures/strings.py                          # which trees wear lights in December
 
-`bake.py` takes a few seconds and gives the same file every time. It also marks the street lamps in `posts.json` that
+`bake.py` takes a minute and gives the same file every time. It also marks the street lamps in `posts.json` that
 hang on a wooden pole, so the game draws no steel one under them. Run it again after a change to `roads.json`, to the
 street tiles or to the lamps. `strings.py` only needs the game's own files. Run it again after a change to the trees.
 
@@ -34,6 +34,7 @@ street tiles or to the lamps. `strings.py` only needs the game's own files. Run 
 | Which tree on the plaza is lit | made up: [one is](https://lamorindaweekly.com/archive/issue1420/Lafayette-lights-up-with-Holiday-cheer.html), but nobody says which |
 
 Under trees the scan does not see wires, so a line is carried on between two places where it does, for up to 460 m.
+Only two lines cross Highway 24. The rest pass it underground.
 Mount Diablo Boulevard's lines are underground but for three short pieces in the west. Nothing is taken from Google or
 Apple.
 

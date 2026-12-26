@@ -1,7 +1,7 @@
 """The barrier along the median of Highway 24, and the shoulder in front of it, where the laser hit them.
 
     pip install numpy scipy opencv-python-headless shapely triangle laspy[lazrs]
-    python3 scripts/streets/barriers.py            # before spans.py, safe to run again, takes two minutes
+    python3 scripts/streets/barriers.py            # before spans.py, takes two minutes, does nothing the second time
 
 The first survey took the edge of the asphalt from how the ground reflects, and beside the yellow lines that went
 wrong: gravel passed for asphalt, bushes hid it, and so the barrier wound its way from one metre beside the paint to
@@ -39,6 +39,8 @@ BARE = [
     (EAST, (1827.8, -957), (2219.5, -1037.9), [((1827.8, -957), 3.3), ((1857.2, -963.1), 2.9), ((2204.8, -1035), 2.9), ((2219.5, -1037.9), 3.3), ((2253.9, -1044.3), 3.5)]),
     (EAST, (2695.4, -1075.4), None, [((2695.4, -1075.4), 3.4), ((2710.4, -1075.9), 2.7), ((2894.3, -1082.3), 2.9)]),
 ]
+NEWS = 1000
+"""Square metres of asphalt that have to be missing."""
 SHORT, SEEN, HEDGE = 8, {BARRIER: 0.4, RAIL: 0.12}, 2.5
 """Barriers and rails that do not lead onto a bridge have to be that long in metres, and to have hits on this share of
 them, of which a thin rail catches few, and twice as many as the ground beside it. With that many hits above each metre
@@ -260,6 +262,9 @@ def main():
         a, b = shoulders(side, Way(points(file['ways'][side]), 9), sign, file, road)
         made += a
         lines += b
+    if areas(shapely.difference(shapely.union_all([b.fill for b in made], grid_size=1), road.shape, grid_size=1)).area < 1e4 * NEWS:
+        print('The shoulders are paved already')
+        return
     v, tri, pale, out = lay(road, made)
     file['tiles'] = tiles(file, road, v, tri, pale, tones(road, made, v), out)
     file['rims'] = borders(file['rims'], made, lines)

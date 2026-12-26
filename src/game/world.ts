@@ -271,7 +271,8 @@ export class World {
     }
     this.blockers.rails = (x, z, radius, y) => {
       if (this.memoryFloor !== null) return null
-      return this.railings.push(x, z, radius, y) ?? (this.freewayOpen ? (this.freeway?.guard.push(x, z, radius, y) ?? null) : null)
+      const own = this.railings.push(x, z, radius, y) ?? (this.freewayOpen ? this.freeway?.guard.push(x, z, radius, y) : null)
+      return own ?? (this.eraYear < BART_YEAR ? null : this.bart?.guard.push(x, z, radius, y)) ?? null
     }
     scene.add(this.root)
 

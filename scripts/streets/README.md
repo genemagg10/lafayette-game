@@ -39,8 +39,7 @@ Nothing is taken from Google or Apple.
    the rest of it into tile 3_5 from the 2018 and 2021 aerials, and evened out the bank at the waterline, once.
 11. **Clear lanes.** `clear.py` moves lanes that strayed off the asphalt, over a median or through a house back onto
    open road, each on its own side, then moves trunks, signs, signals, lamps, poles and hydrants out of the lanes,
-   those of the freeway too, and off the trails. It can be run again after any change to the streets. Bake the bus line of `fixtures.json` again
-   after it.
+   those of the freeway too, and off the trails. It can be run again after any change to the streets.
 12. **Lamps in the lots.** `lots.py` puts 319 lamps at the heads of the stall rows, about 25 m apart. Neither the map
    nor the scan has them, so they are a guess, and it can be run again.
 
@@ -66,12 +65,24 @@ Nothing is taken from Google or Apple.
    house. The game digs out the creeks under its bridges itself (`src/game/bridges.ts`).
 20. **Creek signs.** `creeksigns.py` finds where a street with a name, a trail or a walk crosses a creek with a name
     and stands a sign on the closest free ground beside it.
+21. **Streets under the freeway.** The first survey led five of them through there at half their width. The laser did
+    reach them, through the gaps between the decks, and `below.py` lays them as wide as it found them.
+22. **The barrier in the middle.** It wound from one metre beside the yellow line to seven and back. `barriers.py`
+    follows its row of hits through the scan, 3.5 m from the line, and paves the shoulder up to it. Five stretches have
+    none. Barriers and rails elsewhere that the laser never hit are gone.
+23. **The bridges.** `spans.py` lays all 22 decks again between the edges that the laser hit, with the gaps between
+    them, their girders and columns.
+24. **Lane lines of the freeway.** `stripes.py` closes their gaps, takes out what the first survey took for lines, and
+    paints the crossings at the ramps.
+25. **The ground under the freeway.** `bed.py` lowers cells of 3 m that came through the asphalt where the road runs in
+    a cut or along a bank.
 
-After any change to the streets run `stalls.py`, `islands.py`, `patch.py`, `walks.py`, `ramps.py`, `middles.py`,
-`stalls.py` without the heights, which only moves cars, and `clear.py`, in this order, then bake the bus line. All of
-them can be run again, and so can `creeks.py` and `creeksigns.py`. How far a sidewalk really goes is settled in the
-game: `fit` in `pavement.ts` stops each one where the walk across from it begins, and paves small islands from curb
-to curb.
+After any change to the streets run `below.py`, `barriers.py`, `spans.py`, `stripes.py`, `bed.py`, `stalls.py`,
+`islands.py`, `patch.py`, `walks.py`, `ramps.py`, `middles.py`, `stalls.py` without the heights, which only moves cars,
+`scripts/fixtures/bake.py` and `clear.py`, in this order. After a change to the freeway alone the second to the fifth
+and `clear.py` are enough. All of them can be run again, and so can `creeks.py` and `creeksigns.py`. How far a sidewalk
+really goes is settled in the game: `fit` in `pavement.ts` stops each one where the walk across from it begins, and
+paves small islands from curb to curb.
 
 ## The files
 
@@ -89,7 +100,7 @@ the rest as steps, in the order x, z, y. The rims have the outside on their left
 
 ## What is measured, and what is not
 
-Pavement, curbs, lines, stalls, bridges and tracks are where the scan saw them in 2018. Anything repaved,
+Pavement, curbs, lines, stalls, bridges, tracks and the fence beside them are where the scan saw them in 2018. Anything repaved,
 restriped or rebuilt since then is missing. Sidewalks that the scan shows poorly get an ordinary width. Islands under
 thick trees, where the scan saw no curb, keep the rough outline of the first survey. The
 timing of the signals, the traffic, the trains and the lamps in parking lots are made up.

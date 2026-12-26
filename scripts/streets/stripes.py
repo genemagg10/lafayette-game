@@ -6,7 +6,8 @@ The first survey read the paint from aerial photographs. On the pale concrete of
 it took worn yellow ones for white, and where it had lost a line it sometimes wandered half a lane before it found the
 next. The lanes of this road are 3.73 metres wide from one end of town to the other, and a line keeps its distance from
 the yellow one along the median. So this takes out what runs down the middle of a lane, and draws every other line
-through to where it goes on. It also paints the crossings where a sidewalk meets a ramp.
+through to where it goes on. It also paints the crossings where a sidewalk meets a ramp, and in `roads.json` it moves
+the lanes of the ramps between their lines.
 """
 import gzip
 import json
@@ -14,7 +15,9 @@ import json
 import numpy as np
 import shapely
 from scipy.ndimage import gaussian_filter1d, maximum_filter1d
-from spans import CORNER, FILE, Way, areas, even, points, runs, sheet, steps, thin
+from clear import along, on_map, stops
+from spans import CORNER, FILE, Road, Way, areas, even, points, runs, sheet, steps, thin
+from town import PUBLIC, Ground
 
 LADDER, DASHED, YELLOW = 7, 9, 10
 """How a line is painted, as in paint.ts."""
@@ -26,6 +29,8 @@ CROSSINGS = [
 LANE = 3.73
 SIDE = 14.3
 """Metres from the yellow line to where shoulders and ramps begin."""
+LOOK = -1.4, 5
+"""Metres to the right of a ramp's line on the map in which its yellow line has no business."""
 STEP = 2
 """Metres between two looks at a line."""
 FAR = 360
@@ -139,6 +144,43 @@ def pack(style, p):
     return [style, *steps(q[np.r_[True, (np.diff(q, axis=0) != 0).any(1)]])]
 
 
+def ramps(tiles, lines):
+    """Where to drive on the ramps. OpenStreetMap leads along the yellow line of some, or on the wrong side of it."""
+    road, ground = Road(tiles), Ground()
+    paint = [shapely.LineString(np.cumsum(np.reshape(row[1:], (-1, 2)), 0)) for row in lines if row[0] == YELLOW]
+    tree = shapely.STRtree(paint)
+    file = PUBLIC / 'data/roads.json'
+    rows = json.loads(file.read_text())
+    moved = 0
+    for row in rows:
+        if row['t'] != 'motorway_link':
+            continue
+        p = np.cumsum(np.reshape(row['p'], (-1, 2)), 0) / 10
+        long, at = along(p)
+        far = stops(long)
+        right, aside = np.zeros(len(far)), []
+        for spot, way in zip(*at(far)):
+            look = shapely.LineString(sheet([spot + way * m for m in LOOK]))
+            found = shapely.get_coordinates([paint[k].intersection(look) for k in tree.query(look, 'intersects')])
+            aside.append(np.dot(found[0] / 100 + CORNER - spot, way) if len(found) == 1 else np.nan)
+        for a, b in runs(~np.isnan(aside)):
+            # A line that only crosses is another ramp's.
+            if b - a > 2:
+                own = np.array(aside[a:b])[:, None] + LANE / 2 - np.abs(far[a:b, None] - far) * 0.1
+                right = np.maximum(right, own.max(0))
+        row.pop('l', None)
+        if right.any():
+            row['l'] = np.round(right * 10).astype(int).tolist() * 2
+            moved += 1
+        if 'y' in row:
+            # The end of one that starts on the street under a bridge hung halfway up to it.
+            y, low = np.cumsum(row['y']) / 100, ground.at(*p.T)
+            hung = on_map(p) & (np.abs(low - y) > 0.6) & ~(np.abs(road.at(p) - y) < 0.6)
+            row['y'] = steps(np.round(np.where(hung, low, y) * 100).astype(int)[:, None])
+    file.write_text(json.dumps(rows, separators=(',', ':')))
+    print(moved, 'ramps have a lane beside the line of the map')
+
+
 def main():
     file = json.loads(gzip.decompress(FILE.read_bytes()))
     ways = [Way(points(way), 9) for way in file['ways']]
@@ -151,6 +193,7 @@ def main():
     traced = [(row, trace(row, ways)) for row in file['lines'] if row[0] != LADDER]
     file['lines'] = [row for row, line in traced if not line] + mend([part for _, line in traced if line for part in steady(line)], road)
     file['lines'] += [pack(LADDER, np.array(ends)) for ends in CROSSINGS]
+    ramps(file['tiles'], file['lines'])
     FILE.write_bytes(gzip.compress(json.dumps(file, separators=(',', ':')).encode(), 9, mtime=0))
 
 

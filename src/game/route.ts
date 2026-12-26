@@ -592,10 +592,11 @@ interface Snap {
 function lanes({ lanes, o, w, d }: Road, along: number): [number, number] {
   if (d) return [0, 0]
   if (!lanes?.length) return o ? [0, 0] : [Math.min(1.9, w / 4), Math.min(1.9, w / 4)]
-  const wide = o ? 2 : 4
-  const row = Math.min(lanes.length / wide - 1, Math.round(along / 10))
-  const right = lanes[row * wide + 1]
-  return [right, o ? -right : lanes[row * wide + 3]]
+  // A value every ten metres for the left lane, then for the right one, then the same for the way back.
+  const count = lanes.length / (o ? 2 : 4)
+  const at = Math.min(count - 1, Math.round(along / 10))
+  const right = lanes[count + at]
+  return [right, o ? -right : lanes[count * 3 + at]]
 }
 
 /** A turn of so many radians in words. */

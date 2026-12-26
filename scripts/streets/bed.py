@@ -17,6 +17,7 @@ from town import Ground, off_street
 
 DEEP = 0.03
 """Metres that the ground stays below the asphalt."""
+ROUND = 0.02
 NEAR = 4.5
 """Metres from a street within which the ground is that street's own."""
 
@@ -44,15 +45,20 @@ def main():
     loose = share * free[corner]
     h = ground.heights.astype(float).ravel()
     before = h.copy()
+    # The file rounds heights, so what a run has left behind is not worth another one.
+    todo = ((h[corner] * share).sum(1) - y > ROUND) & (loose.max(1) > 0.3)
     for _ in range(200):
         over = (h[corner] * share).sum(1) - y
-        bad = (over > 0.004) & (loose.max(1) > 0.3)
+        bad = todo & (over > 0.004)
         if not bad.any():
             break
         by = np.zeros(len(h))
         np.maximum.at(by, corner[bad].ravel(), (over[bad, None] * loose[bad] / (loose[bad] ** 2).sum(1)[:, None]).ravel())
         h -= by * 0.8
     moved = before - h
+    if not moved.any():
+        print('No ground comes through the freeway')
+        return
     print(int((moved > 0.005).sum()), 'corners of the grid are lower, by', round(float(np.median(moved[moved > 0.005])), 2), 'm, at most', round(float(moved.max()), 2), 'm')
     ground.heights = h.reshape(ground.rows, ground.cols).astype(np.float32)
     pack(ground)
