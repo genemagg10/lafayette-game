@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { mix, texture, uv, vec3 } from 'three/tsl'
-import { buildConcourse, floorAt, roofed, within, type Concourse } from './concourse.ts'
+import { BART_YEAR, buildConcourse, floorAt, roofed, within, type Concourse } from './concourse.ts'
 import { Floor } from './floor.ts'
 import { BART_COLUMN, Casts, LEDGE, SIDE, trace, type FreewayFile } from './freeway.ts'
 import { MeshBuilder } from './geom.ts'
@@ -21,8 +21,6 @@ import { Track, type Line } from './track.ts'
  * platform of Lafayette Station, and the trains that call there.
  */
 
-/** When trains first called at Lafayette. */
-export const BART_YEAR = 1973
 /** BART's own broad gauge, five and a half feet. */
 const GAUGE = 1.676
 /** Top of the rail above the bed. */

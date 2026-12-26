@@ -132,7 +132,8 @@ export function createSky() {
     const cities = smoothstep(float(-0.3), float(1), dir.x.negate()).mul(0.8).add(smoothstep(float(0.1), float(1), dir.x).mul(0.5)).add(0.25)
     col.addAssign(vec3(0.1, 0.066, 0.04).mul(pow(low, float(8))).mul(cities).mul(late))
 
-    const across = normalize(vec3(sun.z, 0, sun.x.negate()))
+    // The first probe is taken before there is a clock, with the sun straight up, and then it has no side.
+    const across = normalize(vec3(sun.z.add(0.0001), 0, sun.x.negate()))
     const spot = vec2(dot(dir, across), dot(dir, cross(sun, across))).div(MOON)
     const inDisc = spot.length()
     const moonDot = max(dot(dir, sun).negate(), float(0))

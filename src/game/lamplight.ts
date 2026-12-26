@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { AnalyticLightNode, type Node, type NodeBuilder, type WebGPURenderer } from 'three/webgpu'
 import { D_GGX, F_Schlick, If, V_GGX_SmithCorrelated, cameraPosition, float, mix, normalWorld, positionWorld, roughness, smoothstep, specularColorBlended, texture, uniform, vec2, vec3 } from 'three/tsl'
+import { BART_YEAR, hallLight, inHall } from './concourse.ts'
 import { ROOM_H, ROOM_W } from './facades.ts'
 import type { Blockers, MeshBuilder } from './geom.ts'
 import type { Heightfield } from './height.ts'
@@ -99,6 +100,8 @@ export class Lamplight extends THREE.Light {
   private readonly spare = new Float32Array(WIDE * WIDE * 12)
   private year = 2026
   private winter = false
+  /** 1 once there is a station. */
+  private readonly station = uniform(1)
 
   constructor(height: Heightfield, blockers: Blockers) {
     super(0xffffff, 1)
@@ -144,6 +147,7 @@ export class Lamplight extends THREE.Light {
     if (year === this.year && winter === this.winter) return
     this.year = year
     this.winter = winter
+    this.station.value = year < BART_YEAR ? 0 : 1
     this.sums.fill(0)
     for (const shine of this.shines) this.scatter(shine)
     this.spread = false
@@ -314,6 +318,7 @@ export class Lamplight extends THREE.Light {
   /** How well lit the streets around a place are. About 1 where there are lamps on both sides. */
   around(x: number, z: number): number {
     const { height, cols, rows, sums } = this
+    if (this.station.value && inHall(x, z)) return 1
     const [i, j] = [Math.floor((x - height.originX) / COARSE), Math.floor((z - height.originZ) / COARSE)]
     let [all, n] = [0, 0]
     for (let r = Math.max(0, j - 4); r <= Math.min(rows - 1, j + 4); r++) {
@@ -452,6 +457,7 @@ export class Lamplight extends THREE.Light {
         sum.addAssign(light.mul(n.y.max(0).mul(0.9).add(onto.mul(2.1))))
         shine.addAssign(gloss(light.mul(2), vec3(toward.x.negate(), 0.05, toward.y.negate()).normalize(), eye))
       })
+      sum.addAssign(hallLight(p, n).mul(this.station))
       irradiance.addAssign(sum.mul(power))
       reflectedLight.directSpecular.addAssign(shine.mul(power))
     })

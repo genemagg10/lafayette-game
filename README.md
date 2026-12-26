@@ -89,6 +89,7 @@ Streets, buildings, trees and hills are measured from public laser scans and aer
 
 - Every patch of asphalt is drawn in the shape the 2018 laser scan saw it, with its curbs, sidewalks, medians, lane lines, crosswalks, turn arrows, bike lanes and parking stalls ([how](scripts/streets/README.md)). Anything rebuilt or restriped since is missing. The signals, stop signs and lamps stand where the map and the scan put them; the timing of the lights is made up.
 - Highway 24 stands on its real bridges, so every underpass is open to walk and drive through, and BART runs in its median. The barriers hold a car in on the median side. On the outside they stand only where the scan shows one.
+- After dark the lamps on the map, the signals, shop windows and headlamps light the streets around them. Neither map nor scan shows a lamp in a parking lot or on a porch, so those are placed by rule. In winter the trees on Mt. Diablo Boulevard's islands, the redwood at Diablo Foods and a tree on the plaza wear lights, as they do in town every December ([sources](scripts/fixtures/README.md)).
 - Paved trails follow the strip of asphalt the scan saw. The others keep the map's line. Footways, paths, and tracks are drawn at least 2.65 m wide, and steps at least 2.05 m, so a bike fits a path the map recorded as narrower.
 - The ground is a 3 m grid made from the same scan. Streets are level across and smooth along, and creeks run in their channels, out of sight where they pass under a street or a house.
 - The file has an edge. Inside a band about 64 m wide the hills ease you back along your walk, ride, or flight, and a line 12 m in keeps you on the heightfield. The note you get is that the real hills continue. There is no fail state for wandering, and flight is left intact.
@@ -122,7 +123,7 @@ Shapes and heights come from the USGS 3DEP laser scan of 2018, colors from USDA 
 | `public/data/atlas.json` | Places on the map with their badges, and the outlines of parks, fields and school grounds |
 | `public/data/addresses.json` | House numbers by street, for the map's search |
 | `public/data/posts.json` | Signals, stop signs, street name signs, lamps, benches and planters |
-| `public/data/fixtures.json` | Utility poles and their wires, hydrants, bus stops and the way of bus 6, docks and boats |
+| `public/data/fixtures.json` | Utility poles and their wires, hydrants, bus stops and the way of bus 6, docks and boats, and the trees that wear December lights |
 | `public/data/walked-{n}.lft` | Carries walked streets over from an older road list |
 | `public/data/chunks.json` | Source bake for buildings and parking. The game streams the packed tiles instead. |
 | `public/data/tileset.json` | OpenMapTiles-style index: zoom, origin, which tiles exist |
@@ -252,7 +253,9 @@ Every tier ends in the same colour grade, worked out in display space so the lig
 
 Computers start on Sharpest and phones on Balanced. If the frame rate drops, the game gives up sharpness first, then shadows and bloom, then a tier, and takes them back when the picture has been smooth for a while. A phone in low-power mode draws 30 frames a second whatever the game does, so it is left alone. Settings (F3) has the time of day, the weather, the hills and the picture, plus a list of places. The fps line and the WebGPU adapter dump stay behind `?debug`. `?gpu=webgl` starts on WebGL, `?gpu=lose` drops the device twice so recovery can be checked, and `?gpu=info` prints the adapter line.
 
-The sun follows the real Lafayette solar position. One wind bends the grass, the crowns, the boulevard flags, and Milo’s cape or Juniper’s scarf together. Summer hills go gold, winter hills go green, and spring adds flowers. The skyline is the real one, from Mt. Diablo to the bay, and fades with the distance. At dusk geese cross in a V, the street lamps come on, and cars switch on their headlamps. Settings has a button for each season. The colors, lettering and pieces of the interface are described in [docs/interface.md](docs/interface.md).
+The sun follows the real Lafayette solar position. One wind bends the grass, the crowns, the boulevard flags, and Milo’s cape or Juniper’s scarf together. Summer hills go gold, winter hills go green, and spring adds flowers. The skyline is the real one, from Mt. Diablo to the bay, and fades with the distance. At dusk geese cross in a V, the street lamps come on, cars switch on their headlamps, and a full moon rises across from the sunset. In winter the boulevard hangs up its December lights. Settings has a button for each season. The colors, lettering and pieces of the interface are described in [docs/interface.md](docs/interface.md).
+
+At night some 1,300 street and parking-lot lamps, thousands of porches and every lit window light the town as one light (`src/game/lamplight.ts`). What each lamp puts on the ground, with the buildings in its way, is worked out once for each square of 32 m, in quiet moments, and kept in a sheet that also says which way the light comes from. The shaders read that sheet, so a wall, a car or a face is lit from the right side at the price of one lamp. A coarse sheet of the whole town takes over further out, and moving headlamps have a sheet of their own. `src/game/halos.ts` draws the glow around the lamps themselves, all in a few draws.
 
 ### Loading
 

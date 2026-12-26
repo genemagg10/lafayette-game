@@ -1,6 +1,6 @@
 import * as THREE from 'three'
-import { MeshStandardNodeMaterial } from 'three/webgpu'
-import { texture, uv } from 'three/tsl'
+import { MeshStandardNodeMaterial, type Node } from 'three/webgpu'
+import { cos, float, mix, sign, smoothstep, texture, uv, vec3 } from 'three/tsl'
 import { MeshBuilder } from './geom.ts'
 import { groundMaterial } from './ground.ts'
 import type { Heightfield } from './height.ts'
@@ -15,6 +15,9 @@ import type { Deck } from './shore.ts'
  * gates. The three mosaic columns are Helen Webber's; the pictures on them here are our own, and so are the
  * fittings. The survey has no ground under a road, so the hall is dug out of it here.
  */
+
+/** When trains first called at Lafayette. */
+export const BART_YEAR = 1973
 
 /** Everything is placed by metres along the freeway, `c`, and through the hall from north to south, `t`. */
 const FROM = [30.6, -613]
@@ -46,6 +49,31 @@ const ARMS = { from: 29, to: 42, half: 17.5 }
 /** It falls a little towards town, and in front of the north door down to the street. */
 export const floorAt = (t: number) => 107.04 - Math.max(0, Math.min(SOUTH, t) - NORTH) * 0.0125 - Math.max(0, -1 - t) * 0.0165
 
+/**
+ * What the lamps in the ceiling give to a point at `p` that faces `n`. The town's own lamplight is kept on
+ * the ground above, so the hall brings its light along. It spills out of both doors.
+ */
+export function hallLight(p: Node<'vec3'>, n: Node<'vec3'>): Node<'vec3'> {
+  const [dx, dz] = [p.x.sub(FROM[0]), p.z.sub(FROM[1])]
+  const area = ALONG[0] * THROUGH[1] - ALONG[1] * THROUGH[0]
+  const c = dx.mul(THROUGH[1] / area).sub(dz.mul(THROUGH[0] / area))
+  const t = dz.mul(ALONG[0] / area).sub(dx.mul(ALONG[1] / area))
+  const high = p.y.sub(float(floorAt(NORTH)).sub(t.clamp(NORTH, SOUTH).sub(NORTH).mul(0.0125)))
+  const out = t.sub(SOUTH).max(float(NORTH).sub(t)).max(0)
+  // The wings with the stairs are wider than the rest.
+  const half = mix(HALF + 0.6, ARMS.half + 0.6, smoothstep(ARMS.from - 1.5, ARMS.from, t).mul(smoothstep(ARMS.to + 1.5, ARMS.to, t)))
+  const inside = smoothstep(half.add(1), half, c.abs())
+  // Past a door it fans out, and what looks away from the door gets only what the paving sends back.
+  const past = smoothstep(0, 0.3, out)
+  const spread = c.abs().sub(out.mul(0.8))
+  const back = n.x.mul(THROUGH[0]).add(n.z.mul(THROUGH[1])).mul(sign(float((NORTH + SOUTH) / 2).sub(t)))
+  const fan = smoothstep(DOOR.half + 2.6, DOOR.half - 1, spread).mul(smoothstep(12, 5, out)).div(out.mul(out).mul(0.06).add(1)).mul(smoothstep(-0.9, 0.3, back).mul(0.86).add(0.14))
+  const reach = mix(inside, fan, past).mul(smoothstep(TALL + 0.8, TALL + 0.3, high)).mul(smoothstep(-2.5, -0.6, high))
+  // Three rows of tubes: brightest under each, and what the floor sends back lights the ceiling.
+  const rows = cos(c.mul((Math.PI * 2) / 5.2)).mul(smoothstep(0, TALL, high)).mul(0.22).add(1)
+  return vec3(1.8, 1.69, 1.46).mul(reach.mul(rows).mul(n.y.mul(0.32).add(0.68)))
+}
+
 /** Dig the hall out of the embankment, and remember how the ground lay over it. */
 export function digConcourse(height: Heightfield): void {
   height.dig([-4, -628, 80, -515], (x, z) => {
@@ -63,6 +91,12 @@ export function digConcourse(height: Heightfield): void {
 export function roofed(x: number, z: number): boolean {
   const [, t] = within(x, z)
   return t >= NORTH && t <= SOUTH
+}
+
+/** Whether a place is under the hall's ceiling. */
+export function inHall(x: number, z: number): boolean {
+  const [c, t] = within(x, z)
+  return Math.abs(c) < HALF && t >= NORTH && t <= SOUTH
 }
 
 type V = [x: number, y: number, z: number]

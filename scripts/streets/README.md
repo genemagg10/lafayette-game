@@ -40,6 +40,8 @@ Nothing is taken from Google or Apple.
 11. **Clear lanes.** `clear.py` moves lanes that strayed off the asphalt back onto it, then moves trunks, signs,
    poles and hydrants out of the lanes and off the trails: 184 streets, 230 trees and about 70 posts, poles and hydrants. It can be run
    again after any change to the streets. Bake the bus line of `fixtures.json` again after it.
+12. **Lamps in the lots.** `lots.py` puts 319 lamps at the heads of the stall rows, about 25 m apart. Neither the map
+   nor the scan has them, so they are a guess, and it can be run again.
 
 ## The files
 
@@ -59,4 +61,4 @@ the rest as steps, in the order x, z, y. The rims have the outside on their left
 
 Pavement, curbs, lines, stalls, bridges and tracks are where the scan saw them in 2018. Anything repaved,
 restriped or rebuilt since then is missing. Sidewalks that the scan shows poorly get an ordinary width. The
-timing of the signals, the traffic and the trains are made up.
+timing of the signals, the traffic, the trains and the lamps in parking lots are made up.

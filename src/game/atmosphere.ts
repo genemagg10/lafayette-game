@@ -51,9 +51,9 @@ export class Atmosphere {
   private readonly dayFog = new THREE.Color(0xb3cbe4)
   private readonly sunNoon = new THREE.Color(0xfff5e8)
   private readonly sunGold = new THREE.Color(0xffa45c)
-  private readonly moonlight = new THREE.Color(0xb6c5e8)
+  private readonly moonlight = new THREE.Color(0xc6d0e2)
   private readonly skyFill = new THREE.Color(0xc3d3e6)
-  private readonly nightFill = new THREE.Color(0x8a9bc6)
+  private readonly nightFill = new THREE.Color(0x93a2c6)
   private readonly dayGround = new THREE.Color(0x8a7a5c)
   private readonly nightGround = new THREE.Color(0x39404f)
   private readonly nightFog = new THREE.Color(0x1b2433)
@@ -211,10 +211,10 @@ export class Atmosphere {
     this.aimShadow(focus)
     // Key light carries the picture. Sky light fills the shade blue instead of a flat lift.
     const veil = (1 - this.overcast * 0.82) * (1 - this.fog * 0.4)
-    this.sun.intensity = (day * (5.4 - golden * 1.5) + moonUp * 1.1) * veil
+    this.sun.intensity = (day * (5.4 - golden * 1.5) + moonUp * 0.62) * veil
     this.sun.color.copy(this.sunNoon).lerp(this.sunGold, golden)
     if (moonUp > 0) this.sun.color.copy(this.moonlight)
-    if (moonUp > 0) leafGlow.value.copy(this.moonlight).multiplyScalar(moonUp * veil * 0.12)
+    if (moonUp > 0) leafGlow.value.copy(this.moonlight).multiplyScalar(moonUp * veil * 0.07)
     else leafGlow.value.set(0xffffff).multiplyScalar(veil * THREE.MathUtils.smoothstep(this.sunAlt, DOWN, 0.05))
     this.hemi.color.copy(this.skyFill).lerp(this.nightFill, this.night).lerp(this.grayFog, this.overcast * day)
     this.hemi.groundColor.copy(this.dayGround).lerp(this.nightGround, this.night)
