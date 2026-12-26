@@ -50,6 +50,7 @@ import { rest, type Work } from './slices.ts'
 import { START } from './start.ts'
 import { Posts, type PostsFile, type Signal } from './posts.ts'
 import { Halos, dusk } from './halos.ts'
+import { Glints } from './glints.ts'
 import { Lamplight, throughGlass, type Shine } from './lamplight.ts'
 import { StreetLamps } from './lamps.ts'
 import { STRINGS_SINCE, Strings } from './strings.ts'
@@ -134,6 +135,7 @@ export class World {
   lamps: StreetLamps | null = null
   /** What they, the shop windows and the headlamps light up. */
   readonly lamplight: Lamplight
+  readonly glints = new Glints()
   /** Glare that goes on and off with the street lamps. */
   private readonly glare: Halos[] = []
   /** Lights in the boulevard's trees around the holidays. */
@@ -592,6 +594,12 @@ export class World {
     return this.posts?.signals ?? []
   }
 
+  /** Start on the streaks that lamps leave on a wet street, with everything that never moves. */
+  glisten(eye: THREE.Vector3, ahead: THREE.Vector3, lit: number, wet: number, time: number): void {
+    this.glints.begin(eye, ahead, lit, wet)
+    if (wet > 0.02 && this.posts?.root.visible) this.posts.lenses.shining(time, eye, 150, (...spark) => this.glints.offer(...spark))
+  }
+
   /** Where traffic halts for a sign, and the way it is going. */
   halts(): readonly { x: number; z: number; dx: number; dz: number }[] {
     return this.posts?.stops ?? []
@@ -663,6 +671,13 @@ export class World {
     const road = this.highway(x, z) ?? over
     if (road === null) return ground
     return (refY === null ? road <= ground + 2.4 : refY > road - 2.1) ? road : ground
+  }
+
+  /** Where a raindrop ends: on the street, a roof, a bridge or the water. */
+  topAt(x: number, z: number): { y: number; water: boolean } {
+    const y = Math.max(this.surface(x, z, Infinity), this.blockers.lidAt(x, z))
+    const water = this.memoryFloor === null && y < this.waterline && (this.height.flag(x, z) & F_WATER) !== 0
+    return { y: water ? this.waterline : y, water }
   }
 
   /** Asphalt under someone at height `y`, on the ground or on a bridge. */
@@ -1376,6 +1391,7 @@ export class World {
     this.lamps = new StreetLamps(this.root, posts.lamps, this.height, this.lampMat)
     this.glare.push(this.lamps.halos)
     this.lamplight.kindle(this.lamps.shines())
+    this.glints.stand(this.lamps.shines(), (x, z) => this.height.sample(x, z))
     for (const lamp of posts.lamps) if (!lamp.hung) this.poles.push({ x: lamp.x, z: lamp.z, r: lamp.acorn ? 0.5 : 0.8 })
     yield* posts.build(file, this.height)
     this.root.add(posts.root)
@@ -1422,6 +1438,7 @@ export class World {
       text: lettering,
       ground,
       block: (poly, top) => this.blockers.add(key, poly, top, null),
+      cover: (poly, top) => this.blockers.cover(key, poly, top),
       // The survey already has every tree in town, in its own spot.
       bush: (x, y, z, wide, tall, tint) => bushes.push({ x, y, z, wide, tall, tint }),
       clump: (x, y, z, wide, tall, tint) => clumps.push({ x, y, z, wide, tall, tint }),

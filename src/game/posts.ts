@@ -280,6 +280,20 @@ class Lenses {
     return halos
   }
 
+  /** Every lens that is lit, for whoever it faces at `eye`. */
+  shining(time: number, eye: THREE.Vector3, reach: number, use: (x: number, y: number, z: number, r: number, g: number, b: number) => void): void {
+    const { round } = this
+    for (let k = 0; k < round.length; k += 10) {
+      const [dx, dz] = [eye.x - round[k], eye.z - round[k + 2]]
+      if (Math.abs(dx) > reach || Math.abs(dz) > reach) continue
+      const t = (time / CYCLE + 1 - round[k + 8]) % 1
+      if (round[k + 9] !== (t < GREEN ? 2 : t < AMBER ? 1 : 0)) continue
+      const facing = (dx * round[k + 6] + dz * round[k + 7]) / Math.hypot(dx, dz)
+      const power = Math.min(1, Math.max(0, (facing - 0.1) * 2.5)) * 22
+      if (power > 0) use(round[k], round[k + 1], round[k + 2], round[k + 3] * power, round[k + 4] * power, round[k + 5] * power)
+    }
+  }
+
   /** The hand and the walking figure share one window. */
   figure(at: Place, r: number, y: number, d: number, start: number): void {
     const bar = (x0: number, y0: number, x1: number, y1: number, w: number, color: THREE.Color, which: number) => {
@@ -360,6 +374,7 @@ const ARM_Y = 5.6
 export class Posts {
   readonly root = new THREE.Group()
   readonly signals: Signal[] = []
+  readonly lenses = new Lenses()
   halos: Halos | null = null
   /** Every street lamp, with the ones on top of signal poles. */
   readonly lamps: Lamp[]
@@ -458,7 +473,7 @@ export class Posts {
       if (++n % 60 === 0) yield
     }
     yield
-    const lenses = new Lenses()
+    const { lenses } = this
     const junctions = new Map<number, Metal>()
     const poles = new Set<string>()
     for (const [i, row] of file.signals.entries()) {

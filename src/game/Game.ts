@@ -44,7 +44,7 @@ import { Garage, CAR_NAMES } from './garage.ts'
 import { Litter } from './litter.ts'
 import { forwardFromHeading, rightFromHeading } from './math.ts'
 import type { TileSet } from './tiles.ts'
-import { headlamps, loadCar, loadCraft } from './cars.ts'
+import { carGlints, headlamps, loadCar, loadCraft } from './cars.ts'
 import { KIDS, loadKid, loadKids, saveKid, type KidId } from './kids.ts'
 import { MemoryPortals, loadSplatManifest } from './splats.ts'
 import { ERA_BY_ID, asToday, loadEra, loadEraCopy, saveEra, type EraId, type EraSpec, type ThenNow } from './eras.ts'
@@ -64,6 +64,7 @@ import { feet, mph } from './units.ts'
 import { Colors } from './fun/colors.ts'
 import type { FixturesFile } from './fixtures.ts'
 import { loadDoors } from './numbers.ts'
+import { Rain } from './rain.ts'
 import { Fun } from './fun/fun.ts'
 import type { Who } from './fun/types.ts'
 import { finish, frameDone, lendScheduler, rest, type Work } from './slices.ts'
@@ -111,6 +112,7 @@ export class Game {
   private readonly focus = new THREE.Vector3()
   private world!: World
   private atmo!: Atmosphere
+  private rain!: Rain
   private walker!: Walker
   private bike!: Bike
   private car!: Car
@@ -131,6 +133,7 @@ export class Game {
   private feel!: Feel
   private litter!: Litter
   private readonly eye = new THREE.Vector3()
+  private readonly gaze = new THREE.Vector3()
   private busSeat!: BusSeat
   private garage!: Garage
   /** Slowing down to hop out. */
@@ -344,6 +347,7 @@ export class Game {
       digConcourse(height)
       const roads = layRoads(rows, height)
       this.world = new World(this.scene, meta, height, roads, tileset, homes, shops, halls, posts, textures, base)
+      this.rain = new Rain(this.scene, this.world, prefersMobile() || this.quality === 'low')
       this.world.setQuality(this.quality)
       this.world.setStorefronts(storefronts)
       this.world.fetchAround(START.x, START.z, NEIGHBOURS)
@@ -1035,11 +1039,16 @@ export class Game {
     const { lamplight } = this.world
     lamplight.update(this.camera.position, this.atmo.lamps)
     lamplight.begin(this.camera.position)
-    if (this.active instanceof Car) headlamps(lamplight, this.active, this.active.long / 2)
+    this.world.glisten(this.camera.position, this.camera.getWorldDirection(this.gaze), this.atmo.lamps, memory ? 0 : this.atmo.wet, this.atmo.time)
+    if (this.active instanceof Car) {
+      headlamps(lamplight, this.active, this.active.long / 2)
+      carGlints(this.world.glints, this.active, this.camera.position, this.active.long / 2, this.active.wide / 2, this.active.braking)
+    }
     this.traffic.hour = this.atmo.minutes / 60
     if (this.mode === 'play') this.traffic.update(dt, this.atmo.time, pos.x, pos.z, pos.y, this.ride === 'foot', this.mover())
     else this.traffic.hold()
     lamplight.send()
+    this.world.glints.send()
     if (playing) {
       this.stir(dt, pos)
       this.introduce(dt, pos)
@@ -1108,9 +1117,11 @@ export class Game {
     }
     this.picture.syncBloom(gradeGolden.value)
     this.world.orientStreetNames(this.camera)
+    this.rain.update(dt, this.camera.position, memory ? 0 : this.atmo.rain, this.atmo.air, this.atmo.gust, this.active)
     this.world.bart?.update(dt, this.camera.position)
     this.chevrons?.update(dt, this.lead?.progress ?? null, pos.y)
     if (this.mode === 'play' || this.mapped) this.map?.update(dt)
+    this.picture.wet = this.atmo.wet > 0.01 && !memory
     // Nothing of the town shows behind the big map.
     if (!this.mapped) this.picture.render()
     this.input.endFrame()

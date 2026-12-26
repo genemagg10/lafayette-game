@@ -5,6 +5,7 @@ import { carLamps, carMaterial, glassMaterial } from './carpaint.ts'
 import { SHADOW_LAYER } from './forest.ts'
 import { Instances } from './instances.ts'
 import { Halos, glareMaterial } from './halos.ts'
+import type { Glints } from './glints.ts'
 import type { Lamplight } from './lamplight.ts'
 import type { GroundPatches } from './shade.ts'
 
@@ -193,6 +194,7 @@ export class Fleet {
   private readonly close: { car: CarState; d: number }[] = []
   private readonly shade: GroundPatches
   private readonly lamplight: Lamplight
+  private readonly glints: Glints
   private readonly halos = new Halos(900, glareMaterial(() => carLamps), true)
   private readonly frame = new THREE.Object3D()
   private readonly axle = new THREE.Object3D()
@@ -202,9 +204,10 @@ export class Fleet {
   private readonly spot = new THREE.Vector3()
   private reach = REACH.high
 
-  constructor(scene: THREE.Scene, base: string, shade: GroundPatches, lamplight: Lamplight) {
+  constructor(scene: THREE.Scene, base: string, shade: GroundPatches, lamplight: Lamplight, glints: Glints) {
     this.shade = shade
     this.lamplight = lamplight
+    this.glints = glints
     scene.add(this.halos.mesh)
     this.frame.rotation.order = 'YXZ'
     this.axle.rotation.order = 'YXZ'
@@ -329,6 +332,7 @@ export class Fleet {
     const ahead = facing > 0
     const power = Math.min(1, Math.abs(facing) * 1.6) * (ahead ? 1 : car.brake ? 1.5 : 0.7)
     if (power < 0.05) return
+    carGlints(this.glints, car, eye, long, wide, car.brake > 0)
     const reach = (ahead ? long : -long) * 1.01
     const [x, z] = [car.x + sin * reach, car.z + cos * reach]
     const y = car.y + (ahead ? 0.68 : 0.86) + Math.sin(car.pitch) * reach
@@ -399,6 +403,23 @@ const TRAIL_PAINTS = [0xb9a27c, 0x4c5a3d, 0xd1531f, 0x8fa3a8, 0xe9eaea, 0x17181a
 const FLEET_PAINTS = [0xe9eaea, 0xe9eaea, 0xe9eaea, 0x24425e, 0xb8bbbd]
 /** The share of each kind on the street, adding up to 1. */
 const MIX: [CarKind, number][] = [['suv', 0.32], ['sedan', 0.17], ['ev', 0.14], ['hatch', 0.1], ['pickup', 0.09], ['minivan', 0.08], ['offroad', 0.06], ['van', 0.04]]
+
+/** The streaks its lamps leave on a wet street: white from ahead, red from behind. */
+export function carGlints(glints: Glints, car: { x: number; y: number; z: number; heading: number }, eye: THREE.Vector3, long: number, wide: number, brake: boolean): void {
+  if (carLamps.value < 0.02) return
+  const [sin, cos] = [Math.sin(car.heading), -Math.cos(car.heading)]
+  const d = Math.max(1, Math.hypot(eye.x - car.x, eye.z - car.z))
+  const facing = ((eye.x - car.x) * sin + (eye.z - car.z) * cos) / d
+  const ahead = facing > 0
+  const power = Math.min(1, Math.abs(facing) * 1.6) * carLamps.value * (ahead ? 15 : brake ? 9 : 4)
+  const [x, z] = [car.x + sin * (ahead ? long : -long), car.z + cos * (ahead ? long : -long)]
+  const pair = d < 45
+  for (const side of pair ? [-1, 1] : [0]) {
+    const out = side * (wide - 0.24)
+    const k = pair ? power : power * 2
+    glints.offer(x - cos * out, car.y + (ahead ? 0.68 : 0.86), z + sin * out, k, k * (ahead ? 0.94 : 0.045), k * (ahead ? 0.84 : 0.02))
+  }
+}
 
 /** What a car's headlamps light up. `nose` is how far its front is from its middle. */
 export function headlamps(lamplight: Lamplight, car: { x: number; y: number; z: number; heading: number }, nose = 2.3): void {

@@ -6,8 +6,9 @@ import { createSky } from './sky.ts'
 import { sunForClock } from './sun.ts'
 import { damp } from './math.ts'
 import { carLamps } from './cars.ts'
-import { gradeGolden, gradeNight, roomLight, roomsLit, wetness } from './materials.ts'
+import { gradeGolden, gradeNight, roomLight, roomsLit } from './materials.ts'
 import { aerial, fogDensity, fogHeight, fogTint } from './grade.ts'
+import { rainfall, wetness } from './wet.ts'
 import { bounceTint, farHaze, leafGlow, overcastShade, shaftColor, shaftGain, valleyFog, windDir, windStrength, windTime } from './wind.ts'
 
 /** How far below the horizon the sun is, in radians, when its last light has gone. */
@@ -42,8 +43,6 @@ export class Atmosphere {
   readonly sky: ReturnType<typeof createSky>
   readonly sun: THREE.DirectionalLight
   private readonly hemi: THREE.HemisphereLight
-  private readonly rainPoints: THREE.Points
-  private readonly rainPos: Float32Array
   private readonly puffs: THREE.Mesh[] = []
   private clock = 0
   private readonly fogColor = new THREE.Color()
@@ -59,8 +58,15 @@ export class Atmosphere {
   private readonly nightFog = new THREE.Color(0x1b2433)
   private readonly grayFog = new THREE.Color(0xaeb6bf)
   private readonly bankFog = new THREE.Color(0xd5dde4)
+  /** The same two after dark, with nothing to light them but the town. */
+  private readonly nightGray = new THREE.Color(0x272c37)
+  private readonly nightBank = new THREE.Color(0x343a46)
+  private readonly mist = new THREE.Color()
   private readonly morningFog = new THREE.Color(0xe7eef2)
-  private readonly wetRoad = new THREE.Color(0x2a2e33)
+  /** The light that rain catches out in the open. */
+  readonly air = new THREE.Color()
+  /** Where the wind goes, in metres per second. */
+  readonly gust = new THREE.Vector2()
 
   constructor(scene: THREE.Scene, soft: THREE.Texture) {
     this.scene = scene
@@ -86,20 +92,6 @@ export class Atmosphere {
     const fogScene = scene as THREE.Scene & { fogNode: unknown }
     fogScene.fog = null
     fogScene.fogNode = vec4(mix(output.rgb, fogTint, aerial(length(positionWorld.sub(cameraPosition)))), output.a)
-
-    const count = 1600
-    this.rainPos = new Float32Array(count * 3)
-    for (let i = 0; i < count; i++) {
-      this.rainPos[i * 3] = (Math.random() - 0.5) * 80
-      this.rainPos[i * 3 + 1] = Math.random() * 40
-      this.rainPos[i * 3 + 2] = (Math.random() - 0.5) * 80
-    }
-    const geo = new THREE.BufferGeometry()
-    geo.setAttribute('position', new THREE.BufferAttribute(this.rainPos, 3))
-    const mat = new THREE.PointsMaterial({ color: 0xd5e4ee, size: 0.12, transparent: true, opacity: 0, depthWrite: false })
-    this.rainPoints = new THREE.Points(geo, mat)
-    this.rainPoints.frustumCulled = false
-    scene.add(this.rainPoints)
 
     for (let i = 0; i < 7; i++) {
       const puff = new THREE.Mesh(new THREE.PlaneGeometry(520, 180), new THREE.MeshBasicMaterial({
@@ -184,13 +176,15 @@ export class Atmosphere {
       clear: [0, 0, 0, 0.22],
       fog: [1, 0.28, 0, 0.16],
       overcast: [0.2, 1, 0, 0.38],
-      rain: [0.28, 0.85, 1, 0.72],
+      rain: [0.28, 1, 1, 0.72],
     }[this.weather]
     this.fog = damp(this.fog, goal[0], 0.32, dt)
     this.overcast = damp(this.overcast, goal[1], 0.32, dt)
     this.rain = damp(this.rain, goal[2], 0.4, dt)
     this.wind = damp(this.wind, goal[3], 0.3, dt)
-    this.wet = damp(this.wet, this.rain * 0.85 + this.fog * 0.15, 0.25, dt)
+    // A street is wet within seconds and takes a good minute to dry.
+    const soaking = this.rain * 0.9 + this.fog * 0.06
+    this.wet = damp(this.wet, soaking, soaking > this.wet ? 0.25 : 0.028, dt)
 
     const solar = sunForClock(this.minutes, this.season)
     const altitude = solar.altitude
@@ -243,8 +237,8 @@ export class Atmosphere {
     shaftColor.value.set(golden > 0.2 ? 1 : 0.9, golden > 0.2 ? 0.68 : 0.9, golden > 0.2 ? 0.34 : 0.78)
 
     this.fogColor.copy(this.nightFog).lerp(this.dayFog, day).lerp(this.dusk, golden * 0.8)
-    if (this.overcast > 0.4) this.fogColor.lerp(this.grayFog, this.overcast)
-    if (this.fog > 0.2) this.fogColor.lerp(this.bankFog, this.fog * 0.7)
+    if (this.overcast > 0.4) this.fogColor.lerp(this.mist.copy(this.nightGray).lerp(this.grayFog, day), this.overcast)
+    if (this.fog > 0.2) this.fogColor.lerp(this.mist.copy(this.nightBank).lerp(this.bankFog, day), this.fog * 0.7)
     if (this.morning > 0.2) this.fogColor.lerp(this.morningFog, this.morning * 0.45)
     fogTint.value.copy(this.fogColor)
     const dark = 1 - Math.min(1, world.lamplight.around(focus.x, focus.z) / 0.9)
@@ -252,6 +246,7 @@ export class Atmosphere {
     renderer.toneMappingExposure = 0.88 + golden * 0.12 + this.night * (0.5 + this.sight * 0.7) + this.overcast * 0.12
 
     wetness.value = this.wet
+    rainfall.value = this.rain
     carLamps.value = Math.min(1, this.night + golden * 0.35 + this.rain * 0.4)
     const windows = Math.max(this.night * 1.7, golden * 0.95 + blue * 1.25)
     world.windowMat.emissiveIntensity = windows
@@ -261,19 +256,8 @@ export class Atmosphere {
     this.lamps = Math.min(1, Math.max(this.night, golden * 0.7 + blue))
     world.lampMat.emissiveIntensity = this.lamps * 2.4
     world.light(this.lamps)
-    world.roadMat.roughness = 0.94 - this.wet * 0.55
-    world.roadMat.color.setRGB(1, 1, 1).lerp(this.wetRoad, this.wet * 0.45)
-
-    const attr = this.rainPoints.geometry.getAttribute('position') as THREE.BufferAttribute
-    const arr = attr.array as Float32Array
-    for (let i = 0; i < arr.length; i += 3) {
-      arr[i + 1] -= (18 + (i % 7)) * dt * (0.35 + this.rain)
-      if (arr[i + 1] < 0) arr[i + 1] = 36
-    }
-    attr.needsUpdate = true
-    this.rainPoints.position.set(focus.x, focus.y + 8, focus.z)
-    const rainMat = this.rainPoints.material as THREE.PointsMaterial
-    rainMat.opacity = this.rain * 0.55
+    this.air.copy(this.fogColor).multiplyScalar(1.5)
+    this.gust.copy(windDir.value).multiplyScalar(0.5 + this.wind * 2.6)
 
     this.puffs.forEach((puff, i) => {
       puff.position.x += dt * (6 + this.wind * 10)

@@ -1,8 +1,9 @@
 import * as THREE from 'three'
-import { MeshStandardNodeMaterial } from 'three/webgpu'
-import { positionWorld, texture, uv, vec2, vertexColor } from 'three/tsl'
+import { MeshStandardNodeMaterial, type Node as Shade } from 'three/webgpu'
+import { float, positionWorld, texture, uv, vec2, vertexColor } from 'three/tsl'
 import { hash01 } from './math.ts'
 import { fineNoise, gradeNight } from './materials.ts'
+import { WetMaterial, soak } from './wet.ts'
 
 /**
  * Building skins the photo set does not cover: clay tile, wood shingle, standing-seam metal,
@@ -229,10 +230,10 @@ export const stoneMaterial = () => skin(512, stone, 0.9, 0, 0.6)
 /** Laid by world position, so the pattern runs on round corners and between ribbons. */
 export function paverMaterial(): MeshStandardNodeMaterial {
   const { map } = sheet(512, paver)
-  const material = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.93, metalness: 0, vertexColors: true })
+  const material = new WetMaterial({ color: 0xffffff, roughness: 0.93, metalness: 0, vertexColors: true })
   const at = vec2(positionWorld.x, positionWorld.z)
   const worn = fineNoise(at.mul(0.07))
-  material.colorNode = texture(map, at.div(1.6)).rgb.mul(worn.mul(0.5).add(0.72)) as never
+  soak(material, { color: texture(map, at.div(1.6)).rgb.mul(worn.mul(0.5).add(0.72)) as Shade<'vec3'>, roughness: float(0.93), drink: 0.36, film: 0.17, pools: 0.7 })
   return material
 }
 

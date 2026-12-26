@@ -32,6 +32,8 @@ export abstract class Vehicle {
   readonly out = { side: 1.9, ahead: 0 }
   /** Where the first-person view sits, or null for the rider's own eyes. */
   eye: THREE.Vector3 | null = null
+  /** What keeps the rain off: how wide and long the roof is, and how high. */
+  readonly roof: { wide: number; long: number; high: number } | null = null
   x = 0
   y = 0
   z = 0
@@ -485,6 +487,7 @@ export class Car extends Vehicle {
   /** From bumper to bumper, and from door to door. */
   long = 4.6
   wide = 1.85
+  override readonly roof = { wide: 1.6, long: 3, high: 1.55 }
   private feel = FEEL.suv
   private yaw = 0
   private charge = 0
@@ -496,6 +499,11 @@ export class Car extends Vehicle {
   private body: THREE.Group
   private paint: THREE.BufferAttribute[] = []
   private brake = 0
+  /** The driver's foot is on it. */
+  get braking(): boolean {
+    return this.brake > 0.5
+  }
+
   private radius = 0.34
 
   constructor(look: { name: string; eraRide: 'car' | 'vintage' } | null = null) {
@@ -695,6 +703,7 @@ const SKIDS = 0.24
 
 export class Helicopter extends Vehicle {
   readonly kind = 'heli' as const
+  override readonly roof = { wide: 1.5, long: 4.4, high: 2 }
   /** Rotor speed, 0 to 1. It has to spool up before it lifts. */
   power = 0
   private yaw = 0
