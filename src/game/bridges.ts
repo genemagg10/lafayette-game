@@ -94,6 +94,8 @@ const PATHS: Path[] = [
 
 /** Metres that the wall at each corner reaches into the bank, and that a deck evens out where it meets the street. */
 const WING = 3.2
+/** Metres before a bridge over which the ground beside the middle of the street comes up to it. */
+const EASE = 8
 /** Metres that a deck reaches past the top of the bank under it. The ground is known every three metres, so it slopes off sooner. */
 const HOLD = 1
 /** Metres that a deck is followed along its street either way. */
@@ -280,7 +282,7 @@ class StreetBridge implements Bridge, Span {
     this.levels = Array.from({ length: REACH * 2 + 1 }, (_, i) => height.sample(x + ux * (i - REACH), z + uz * (i - REACH)))
     const ends = [row.left, row.right].flatMap((edge) => [edge[0], edge[edge.length - 1]])
     const reach = [...ends, ...[-1, 1].flatMap((k): Edge => [[s0 + k * row.half, c0], [s1 + k * row.half, c1]])]
-    this.box = boxAround(reach.map(([s, c]) => this.place(s, c)), WING + 4)
+    this.box = boxAround(reach.map(([s, c]) => this.place(s, c)), EASE)
     const [a, b] = endsBy(water, x, z)
     // The last few points of either piece lie on what used to be the filled ground.
     const loose = (p: number[], i: number) => {
@@ -294,6 +296,7 @@ class StreetBridge implements Bridge, Span {
     const from = Math.hypot(lx - sides[0][0], lz - sides[0][1]) < Math.hypot(lx - sides[1][0], lz - sides[1][1]) ? 0 : 1
     this.wet = from ? [b.p[2], a.p[a.p.length - 2]] : [a.p[a.p.length - 2], b.p[2]]
     join(water, a, b, from ? sides.reverse() : sides)
+    height.fill(this.box, (px, pz) => this.ramp(px, pz))
     height.carry(this, (px, pz) => this.bed(px, pz))
   }
 
@@ -329,10 +332,23 @@ class StreetBridge implements Bridge, Span {
     return lerp(low, this.level(s), clamp((off - BED) / (half - HOLD - BED), 0, 1))
   }
 
+  /** Metres past the end of the deck, less than nothing on it, or null beside the street. */
+  private past(s: number, c: number): number | null {
+    const { left, right, half } = this.row
+    return c < along(left, s) - 0.8 || c > along(right, s) + 0.8 ? null : Math.abs(s - this.middle(c)) - half
+  }
+
+  /** How high the ground has to be at either end. */
+  private ramp(x: number, z: number): number | null {
+    const [s, c] = this.local(x, z)
+    const past = this.past(s, c)
+    return past === null || past < 0 || past > EASE ? null : lerp(this.level(s) - 0.02, this.height.sample(x, z), past / EASE)
+  }
+
   floor(x: number, z: number): number | null {
     const [s, c] = this.local(x, z)
-    const past = Math.abs(s - this.middle(c)) - this.row.half
-    if (past > WING || c < along(this.row.left, s) - 0.8 || c > along(this.row.right, s) + 0.8) return null
+    const past = this.past(s, c)
+    if (past === null || past > WING) return null
     // The street is level from side to side here, and turns back into the ground beyond.
     return past < 0 ? this.level(s) : lerp(this.level(s), this.height.filled(x, z), past / WING)
   }

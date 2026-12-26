@@ -243,10 +243,13 @@ export function waterMaterial(glass: Glass | null = null, scale = 1): MeshStanda
   return material
 }
 
+/** How much wider a creek is with the wet gravel along it. */
+export const BESIDE = 1.4
+
 /**
  * A creek: clear over its stones by the banks, brown and green in the middle, with riffles that run downstream.
- * `flow` has the way across from -1 to 1, metres downstream and across, and 0 where it goes into a pipe. `way` is
- * the direction it runs.
+ * `flow` has the way across from -1 to 1, gravel included, metres downstream and across, and 0 where it goes into
+ * a pipe. `way` is the direction it runs.
  */
 export function creekMaterial(): MeshStandardNodeMaterial {
   const material = new WaterMaterial({ color: 0xffffff, metalness: 0 })
@@ -255,8 +258,12 @@ export function creekMaterial(): MeshStandardNodeMaterial {
   const way = varying(attribute<'vec2'>('way', 'vec2'))
   const xz = vec2(positionWorld.x, positionWorld.z) as unknown as Vec2
   // Its banks wander in and out by more than the map knows.
-  const off = flow.x.abs().add(noiseAt(xz.mul(0.13)).r.sub(0.5).mul(0.55)).add(noiseAt(xz.mul(0.7)).g.sub(0.5).mul(0.2)).toVar()
+  const off = flow.x.abs().mul(BESIDE).add(noiseAt(xz.mul(0.13)).r.sub(0.5).mul(0.55)).add(noiseAt(xz.mul(0.7)).g.sub(0.5).mul(0.2)).toVar()
   const share = smoothstep(0.98, 0.84, off).mul(smoothstep(0, 1, flow.w)).toVar()
+  // Gravel and mud under it and along it, which stay wet.
+  const grit = noiseAt(xz.mul(1.7) as unknown as Vec2).toVar()
+  const gravel = smoothstep(1.32, 0.95, off.add(grit.b.sub(0.5).mul(0.5))).mul(smoothstep(0, 1, flow.w)).mul(0.8).toVar()
+  const stones = mix(vec3(0.05, 0.041, 0.029), vec3(0.17, 0.155, 0.13), smoothstep(0.52, 0.72, grit.r).mul(grit.g))
   const deep = smoothstep(0.95, 0.2, off).mul(0.62)
   // Pools lie still, and between them the water hurries over stones.
   const haste = smoothstep(0.42, 0.66, noiseAt(vec2(flow.y.mul(0.021), 0.37) as unknown as Vec2).r).mul(0.85).add(0.15).toVar()
@@ -277,15 +284,17 @@ export function creekMaterial(): MeshStandardNodeMaterial {
   const tilt = vec2(way.x.mul(local.x).sub(way.y.mul(local.y)), way.y.mul(local.x).add(way.x.mul(local.y))).sub(pelted(xz, away as never).mul(0.4))
   const normal = vec3(tilt.x.negate(), 1, tilt.y.negate()).normalize().toVar()
   material.normalNode = cameraViewMatrix.transformDirection(normal) as never
-  material.roughnessNode = spread.mul(2).add(0.003).sqrt().sqrt() as never
+  material.roughnessNode = mix(0.75, spread.mul(2).add(0.003).sqrt().sqrt(), share) as never
   material.look = { level: positionWorld.y as unknown as Float, rough: spread.sqrt() as unknown as Float, glass: null, scale: 1, share: share as unknown as Float }
 
   const clear = exp(deep.mul(-3.4)).toVar()
   const facing = normal.dot(cameraPosition.sub(positionWorld).normalize()).clamp()
   const glance = facing.oneMinus().pow(5).mul(0.98).add(0.02)
   const body = mix(vec3(0.03, 0.036, 0.022), vec3(0.052, 0.05, 0.028), noiseAt(xz.mul(0.09) as unknown as Vec2).b)
-  material.colorNode = body.mul(clear.oneMinus()).mul(share) as never
-  material.opacityNode = clear.mul(glance.oneMinus()).oneMinus().mul(share) as never
+  // How much of what lies below comes through.
+  const through = mix(1, clear.mul(glance.oneMinus()), share).toVar()
+  material.colorNode = body.mul(clear.oneMinus()).mul(share).add(stones.mul(gravel).mul(through)) as never
+  material.opacityNode = through.mul(gravel.oneMinus()).oneMinus() as never
   material.transparent = true
   material.depthWrite = false
   material.blending = CustomBlending

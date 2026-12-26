@@ -1,11 +1,11 @@
 import { BufferAttribute, BufferGeometry, Mesh } from 'three/webgpu'
 import type { WaterFile } from './types.ts'
-import { creekMaterial } from './water.ts'
+import { BESIDE, creekMaterial } from './water.ts'
 
 /** Side of a square of `Creeks.cells`, in metres. No question reaches farther than one of them. */
 const CELL = 12
-/** The water is drawn this much wider than it is, and thins out toward its banks. */
-const SPREAD = 1.3
+/** The water is drawn this much wider than it is, and thins out toward its banks, with a strip of gravel on either side. */
+const SPREAD = 1.3 * BESIDE
 /** Metres over which a creek fades out where it goes into a pipe. */
 const MOUTH = 1.4
 

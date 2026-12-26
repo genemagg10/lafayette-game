@@ -59,10 +59,14 @@ def dig(ground, lines):
     far, k, spot = far[near], k[near], grid[near]
     bed = water[k, 2] - DEEP + np.maximum(0, far - HALF) * BANK
     now = ground.heights.reshape(-1)[near]
-    paths = np.concatenate([even(np.pad(row["p"], ((0, 0), (0, 2))))[:, :2] for row in town.roads() if row["path"]])
     free = (now > bed) & (now - bed < MOST)
     ring = [town.indoors(spot[:, 0] + a, spot[:, 1] + b) for a in (-2.5, 0, 2.5) for b in (-2.5, 0, 2.5)]
-    free &= (town.off_street(*spot.T) > 3.2) & (cKDTree(paths).query(spot)[0] > 3.5) & ~np.any(ring, 0)
+    free &= (town.off_street(*spot.T) > 3.2) & ~np.any(ring, 0)
+    # Some driveways and all dirt trails have no asphalt.
+    for row in town.roads():
+        if not row["over"]:
+            line = even(np.pad(row["p"], ((0, 0), (0, 2))))[:, :2]
+            free &= cKDTree(line).query(spot, distance_upper_bound=row["w"] / 2 + 2.5)[0] == np.inf
     ground.heights.reshape(-1)[near[free]] = bed[free]
     return int(free.sum()), float((now - bed)[free].max(initial=0))
 

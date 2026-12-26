@@ -84,16 +84,26 @@ export class Heightfield {
   private readonly spans = new Map<number, Span[]>()
 
   /** Lower the ground inside a box of the map, west, north, east and south, where `floor` gives a height below it. */
-  dig([x0, z0, x1, z1]: number[], floor: (x: number, z: number) => number | null, was = this.dug): void {
-    const { cols, rows, heights } = this
+  dig(box: number[], floor: (x: number, z: number) => number | null, was = this.dug): void {
+    this.shape(box, floor, (k, to) => {
+      if (to >= this.heights[k]) return
+      if (!was.has(k)) was.set(k, this.heights[k])
+      this.heights[k] = to
+    })
+  }
+
+  /** Raise it where `floor` gives a height above it. */
+  fill(box: number[], floor: (x: number, z: number) => number | null): void {
+    this.shape(box, floor, (k, to) => (this.heights[k] = Math.max(this.heights[k], to)))
+  }
+
+  private shape([x0, z0, x1, z1]: number[], floor: (x: number, z: number) => number | null, put: (k: number, to: number) => void): void {
+    const { cols, rows } = this
     const [wide, deep] = [this.sizeX / (cols - 1), this.sizeZ / (rows - 1)]
     for (let j = Math.floor((z0 - this.originZ) / deep); j <= (z1 - this.originZ) / deep; j++) {
       for (let i = Math.floor((x0 - this.originX) / wide); i <= (x1 - this.originX) / wide; i++) {
-        const k = j * cols + i
         const to = floor(this.originX + i * wide, this.originZ + j * deep)
-        if (to === null || to >= heights[k]) continue
-        if (!was.has(k)) was.set(k, heights[k])
-        heights[k] = to
+        if (to !== null) put(j * cols + i, to)
       }
     }
   }
