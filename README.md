@@ -248,7 +248,7 @@ Every tier ends in the same colour grade, worked out in display space so the lig
 | Shadows | 2048, three cascades on desktop WebGPU | 1024 | Contact shade under cars and people only |
 | Bloom and edge smoothing | Yes | Yes | No |
 | Ambient occlusion | WebGPU | WebGPU | No |
-| Reservoir | Mirrors the hills on a computer | Rippled sky | Rippled sky |
+| Reservoir and wet streets | Mirror the hills and the town on WebGPU, the sky on WebGL | The same, a little softer | Mirror the sky |
 | Grass reach | 62 m | 42 m | 26 m |
 
 Computers start on Sharpest and phones on Balanced. If the frame rate drops, the game gives up sharpness first, then shadows and bloom, then a tier, and takes them back when the picture has been smooth for a while. A phone in low-power mode draws 30 frames a second whatever the game does, so it is left alone. Settings (F3) has the time of day, the weather, the hills and the picture, plus a list of places. The fps line and the WebGPU adapter dump stay behind `?debug`. `?gpu=webgl` starts on WebGL, `?gpu=lose` drops the device twice so recovery can be checked, and `?gpu=info` prints the adapter line.
@@ -256,6 +256,10 @@ Computers start on Sharpest and phones on Balanced. If the frame rate drops, the
 The sun follows the real Lafayette solar position. One wind bends the grass, the crowns, the boulevard flags, and Milo’s cape or Juniper’s scarf together. Summer hills go gold, winter hills go green, and spring adds flowers. The skyline is the real one, from Mt. Diablo to the bay, and fades with the distance. At dusk geese cross in a V, the street lamps come on, cars switch on their headlamps, and a full moon rises across from the sunset. In winter the boulevard hangs up its December lights. Settings has a button for each season. The colors, lettering and pieces of the interface are described in [docs/interface.md](docs/interface.md).
 
 At night some 1,300 street and parking-lot lamps, thousands of porches and every lit window light the town as one light (`src/game/lamplight.ts`). What each lamp puts on the ground, with the buildings in its way, is worked out once for each square of 32 m, in quiet moments, and kept in a sheet that also says which way the light comes from. The shaders read that sheet, so a wall, a car or a face is lit from the right side at the price of one lamp. A coarse sheet of the whole town takes over further out, and moving headlamps have a sheet of their own. `src/game/halos.ts` draws the glow around the lamps themselves, all in a few draws.
+
+Rain falls in two curtains around you (`src/game/rain.ts`), one draw each. A coarse map of what is overhead stops it at roofs, bridges and canopies, so it is dry in the station and under the freeway, and it splashes where it lands. Water darkens each material by how much that material drinks, gathers in the low spots of the asphalt, and lies there a minute or so after the rain has gone (`src/game/wet.ts`). A wet street mirrors the last picture that was drawn (`src/game/mirror.ts`), which costs no second look at the town, and lamps, signals and tail lights pull their long streaks across it (`src/game/glints.ts`). When the sun comes out over a wet town, and stands low enough, there is a rainbow across from it, at the angle a real one has.
+
+The reservoir is `src/game/water.ts`: three layers of ripples that drift apart so nothing repeats, gusts that run over them, a bed that shows through near the shore, and glitter where the sun stands. Ripples too small for a pixel are not dropped but blur what the water mirrors, which is what a real lake does with distance.
 
 ### Loading
 

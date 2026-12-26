@@ -38,6 +38,7 @@ import { streamSurfaces } from './cc0.ts'
 import { loadCover, loadGround } from './ground.ts'
 import { digConcourse } from './concourse.ts'
 import { loadFreeway } from './freeway.ts'
+import { rainfall, wetness } from './wet.ts'
 import { projectSun, shaftGain, valleyFog } from './wind.ts'
 import { Feel } from './feel.ts'
 import { Garage, CAR_NAMES } from './garage.ts'
@@ -284,7 +285,7 @@ export class Game {
       const canvas = document.querySelector('#view') as HTMLCanvasElement
       const gpu = new URLSearchParams(window.location.search).get('gpu')
       const textures = createTextures()
-      this.atmo = new Atmosphere(this.scene, textures.soft)
+      this.atmo = new Atmosphere(this.scene)
       this.picture = new Picture(canvas, this.scene, this.camera, this.atmo.sun, this.quality, gpu)
       this.picture.onCanvas = (next) => this.input.retarget(next)
       this.picture.onRecovered = () => {
@@ -1026,6 +1027,8 @@ export class Game {
     }
     const portals = this.portals
     const memory = portals?.inside === true
+    // It does not rain into a memory.
+    if (memory) wetness.value = rainfall.value = 0
     const streamX = this.mode === 'title' ? this.camera.position.x : memory && portals ? portals.holdX : pos.x
     const streamZ = this.mode === 'title' ? this.camera.position.z : memory && portals ? portals.holdZ : pos.z
     const airborne = this.mode === 'title' || this.ride === 'heli' || this.walker.flying

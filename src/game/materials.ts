@@ -272,16 +272,7 @@ export function createTextures() {
     ]
     for (const [x, y, w, h] of panes) g.fillRect(x, y, w, h)
   })
-  const soft = canvasTex((g, s) => {
-    const grd = g.createRadialGradient(s / 2, s / 2, 8, s / 2, s / 2, s / 2)
-    grd.addColorStop(0, 'rgba(255,255,255,0.95)')
-    grd.addColorStop(1, 'rgba(255,255,255,0)')
-    g.fillStyle = grd
-    g.fillRect(0, 0, s, s)
-  }, 128)
-  soft.wrapS = ClampToEdgeWrapping
-  soft.wrapT = ClampToEdgeWrapping
-  return { wall, store, windows: windowsEmissive, soft }
+  return { wall, store, windows: windowsEmissive }
 }
 
 export type Textures = ReturnType<typeof createTextures>
@@ -519,7 +510,7 @@ export function concreteMaterial(): MeshStandardNodeMaterial {
   // Laid flat on top, and along the wall on the sides of a step.
   const flat = mix(wallMetres(), vec2(positionWorld.x, positionWorld.z), step(0.5, normalWorldGeometry.y))
   const color = vec3(0.5, 0.48, 0.44).mul(grain('concrete', flat.mul(0.3), 0.6)).mul(noiseAt(flat.mul(0.13)).g.mul(0.35).add(0.8)) as Node<'vec3'>
-  soak(material, { color, roughness: materialRoughness, drink: 0.4, film: 0.2, pools: 0.6 })
+  soak(material, { color, roughness: materialRoughness, drink: 0.5, film: 0.19, pools: 0.6 })
   return material
 }
 
@@ -663,7 +654,7 @@ export function flatworkMaterial(): MeshStandardNodeMaterial {
   const silt = smoothstep(-0.34, -0.02, out).mul(step(out, 0.02)).mul(noiseAt(xz.mul(0.31)).g.mul(0.5).add(0.18))
   const cut = mix(joint(along, 3, 0.012), joint(along, 1.5, 0.014).max(joint(out.sub(1), 1.5, 0.014)), flat)
   const tone = poured.add(stain).add(1).mul(mix(float(1.12), float(1), flat)).mul(silt.oneMinus()).mul(cut.mul(0.55).oneMinus())
-  soak(material, { color: materialColor.mul(grain('concrete', xz.mul(0.42))).mul(tone) as Node<'vec3'>, roughness: materialRoughness, drink: 0.4, film: 0.18, pools: 0.7 })
+  soak(material, { color: materialColor.mul(grain('concrete', xz.mul(0.42))).mul(tone) as Node<'vec3'>, roughness: materialRoughness, drink: 0.5, film: 0.17, pools: 0.7 })
   return material
 }
 
@@ -791,7 +782,7 @@ export function pavingMaterial(map: SurfaceName, roughness: number, scale: numbe
   const patch = noiseAt(xz.mul(0.13)).g
   const color = materialColor.mul(grain(map, xz.mul(scale))).mul(wear.mul(0.5).add(patch.mul(0.24)).add(0.64)) as Node<'vec3'>
   if (map === 'grass') material.colorNode = dampened(color, 0.2) as never
-  else soak(material, { color, roughness: materialRoughness, drink: 0.4, film: 0.18, pools: 0.8 })
+  else soak(material, { color, roughness: materialRoughness, drink: 0.52, film: 0.16, pools: 0.8 })
   return material
 }
 

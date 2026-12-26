@@ -49,7 +49,6 @@ export class Atmosphere {
   readonly sky: ReturnType<typeof createSky>
   readonly sun: THREE.DirectionalLight
   private readonly hemi: THREE.HemisphereLight
-  private readonly puffs: THREE.Mesh[] = []
   private clock = 0
   private readonly fogColor = new THREE.Color()
   private readonly dusk = new THREE.Color(0xe0a67c)
@@ -74,7 +73,7 @@ export class Atmosphere {
   /** Where the wind goes, in metres per second. */
   readonly gust = new THREE.Vector2()
 
-  constructor(scene: THREE.Scene, soft: THREE.Texture) {
+  constructor(scene: THREE.Scene) {
     this.scene = scene
     this.sky = createSky()
     scene.add(this.sky.mesh)
@@ -98,20 +97,6 @@ export class Atmosphere {
     const fogScene = scene as THREE.Scene & { fogNode: unknown }
     fogScene.fog = null
     fogScene.fogNode = vec4(mix(output.rgb, fogTint, aerial(length(positionWorld.sub(cameraPosition)))), output.a)
-
-    for (let i = 0; i < 7; i++) {
-      const puff = new THREE.Mesh(new THREE.PlaneGeometry(520, 180), new THREE.MeshBasicMaterial({
-        map: soft,
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-        color: 0xd5dde3,
-      }))
-      puff.position.set(-900 + i * 180, 230 + (i % 3) * 18, -200 + (i - 3) * 140)
-      puff.rotation.x = -0.15
-      scene.add(puff)
-      this.puffs.push(puff)
-    }
   }
 
   /** Half-width of the shadow box, in metres. The tier picks it. */
@@ -267,13 +252,6 @@ export class Atmosphere {
     this.sheen = this.wet > 0.02 ? 1 - day * (1 - this.overcast) * 0.8 : 0
     this.bow = this.drops * (1 - this.overcast) ** 1.5 * (1 - this.fog) * THREE.MathUtils.smoothstep(this.sunAlt, 0.03, 0.14)
     this.gust.copy(windDir.value).multiplyScalar(0.5 + this.wind * 2.6)
-
-    this.puffs.forEach((puff, i) => {
-      puff.position.x += dt * (6 + this.wind * 10)
-      if (puff.position.x > 1600) puff.position.x = -1600
-      const mat = puff.material as THREE.MeshBasicMaterial
-      mat.opacity = this.fog * (0.28 + (i % 3) * 0.05)
-    })
   }
 }
 
