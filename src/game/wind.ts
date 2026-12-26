@@ -92,10 +92,11 @@ export const sunClip = uniform(new Vector2(0.5, 0.65))
 export const sunOn = uniform(0)
 export const sunDirShade = uniform(new Vector3(0.25, 0.85, 0.2))
 export const bounceTint = uniform(new Color(0xd4b36a))
-export const shaftGain = uniform(0.35)
+export const shaftGain = uniform(0)
 export const shaftColor = uniform(new Vector3(1, 0.78, 0.42))
-export const valleyFog = uniform(0)
 export const farHaze = uniform(0)
+/** How far the air spreads the glare of a lamp: haze and fog together. */
+export const murk = uniform(0)
 export const invProj = uniform(new Matrix4())
 export const camWorld = uniform(new Matrix4())
 export const overcastShade = uniform(0)
@@ -104,8 +105,9 @@ export function projectSun(camera: PerspectiveCamera, sun: Vector3): void {
   const ahead = camera.position.clone().addScaledVector(sun, 480)
   ahead.project(camera)
   sunClip.value.set(ahead.x * 0.5 + 0.5, ahead.y * 0.5 + 0.5)
-  const onScreen = ahead.z < 1 && Math.abs(ahead.x) < 1.45 && Math.abs(ahead.y) < 1.45 && sun.y > -0.04
-  sunOn.value = onScreen ? 1 : 0
+  // It fades as it leaves the picture, so nothing it lights goes out at once.
+  const out = Math.max(Math.abs(ahead.x), Math.abs(ahead.y))
+  sunOn.value = ahead.z < 1 && sun.y > -0.04 ? Math.min(1, Math.max(0, (1.45 - out) / 0.4)) : 0
   sunDirShade.value.copy(sun)
   viewProj.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
   camPos.value.copy(camera.position)

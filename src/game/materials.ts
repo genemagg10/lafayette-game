@@ -53,7 +53,7 @@ import {
 import { hash01 } from './math.ts'
 import { town } from './palette.ts'
 import { ROOM_H, ROOM_W } from './facades.ts'
-import { noiseTexture } from './sky.ts'
+import { noiseTexture } from './noise.ts'
 import { canopySway, sunDirShade, swayFromHeight, swayFromTip } from './wind.ts'
 import { raised } from './sink.ts'
 import { SHEET } from './paint.ts'

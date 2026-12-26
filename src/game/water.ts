@@ -4,7 +4,7 @@ import type { Heightfield } from './height.ts'
 import { hash01 } from './math.ts'
 import { mirrored } from './mirror.ts'
 import { sunk } from './sink.ts'
-import { noiseTexture } from './sky.ts'
+import { noiseTexture } from './noise.ts'
 import { pelted, rainfall, type Gathered } from './wet.ts'
 import { overcastShade, windStrength, windTime } from './wind.ts'
 

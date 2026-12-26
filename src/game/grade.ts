@@ -2,10 +2,8 @@ import { Color } from 'three/webgpu'
 import { exp, length, smoothstep, uniform, vec3 } from 'three/tsl'
 import { farHaze } from './wind.ts'
 
-/** Fog color shared by the height fog and the god-ray march. */
+/** The color of far-off air. */
 export const fogTint = uniform(new Color(0xc5d7ea))
-export const fogHeight = uniform(104)
-export const fogDensity = uniform(0.00115)
 
 /**
  * How much of a thing the air hides at a distance, for red, green and blue. Clear air takes the

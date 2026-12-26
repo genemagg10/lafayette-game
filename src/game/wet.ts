@@ -2,7 +2,7 @@ import { MeshStandardNodeMaterial, PhysicalLightingModel, type Node, type NodeBu
 import { Fn, If, cameraPosition, cameraViewMatrix, float, fract, hash, mix, normalViewGeometry, normalWorld, normalWorldGeometry, positionWorld, roughness, sin, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { streaks } from './glints.ts'
 import { mirrored } from './mirror.ts'
-import { noiseTexture } from './sky.ts'
+import { noiseTexture } from './noise.ts'
 import { overcastShade, windTime } from './wind.ts'
 
 type Float = Node<'float'>

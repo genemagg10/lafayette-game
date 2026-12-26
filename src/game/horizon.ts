@@ -1,6 +1,6 @@
 import { BufferAttribute, BufferGeometry, DataTexture, Group, Mesh, MeshStandardNodeMaterial, RepeatWrapping, SRGBColorSpace, type Object3D, type WebGPURenderer } from 'three/webgpu'
 import { cameraPosition, exp, hash, mix, output, positionGeometry, smoothstep, texture, uv, varying, vec2, vec3, vec4 } from 'three/tsl'
-import { aerial, fogTint } from './grade.ts'
+import { throughAir } from './fog.ts'
 import { kindOf, seasonal } from './ground.ts'
 import { loadKtx } from './ktx.ts'
 import { fineNoise, gradeNight } from './materials.ts'
@@ -47,7 +47,7 @@ function farMaterial(): MeshStandardNodeMaterial {
   const tone = mix(vec3(1, 0.62, 0.28), vec3(0.95, 0.95, 0.9), hash(cell.x.add(cell.y.mul(5200)).add(77)))
   mat.emissiveNode = tone.mul(lamp).mul(1.5) as never
 
-  mat.outputNode = vec4(mix(output.rgb, fogTint, aerial(far)), 1) as never
+  mat.outputNode = vec4(throughAir(output.rgb, varying(positionGeometry)), 1) as never
   return mat
 }
 
