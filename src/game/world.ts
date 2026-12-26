@@ -1252,6 +1252,11 @@ export class World {
     this.built.delete(key)
   }
 
+  /** Height of the water you see on the reservoir. */
+  get waterline(): number {
+    return this.reservoir?.position.y ?? this.waterLevel
+  }
+
   /** What grows at a point. See `Cover`. */
   coverAt(x: number, z: number): number {
     return this.cover?.at(x, z) ?? Cover.straw

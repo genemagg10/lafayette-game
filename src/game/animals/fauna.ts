@@ -1,4 +1,4 @@
-import { Group, Vector3, type Camera } from 'three'
+import { Color, Group, Vector3, type Camera } from 'three'
 import { Cover } from '../ground.ts'
 import { F_WATER } from '../height.ts'
 import { hash01 } from '../math.ts'
@@ -40,12 +40,13 @@ const PIGEON_SPOTS = [[584, -428], [42, -560], [652, -386], [446, -470], [800, -
 /** How many animals are drawn, and how far off they appear. */
 const CROWD: Record<Quality, { most: number; reach: number }> = { low: { most: 18, reach: 0.7 }, medium: { most: 34, reach: 0.85 }, high: { most: 60, reach: 1 } }
 /** Feathers of the small birds that sit on wires: blackbirds, starlings and finches. */
-const SMALL = [0x2c2b31, 0x35343d, 0x8a7a6b, 0xa9806c]
-const COATS: Partial<Record<KindName, readonly number[]>> = { small: SMALL }
+const SMALL = [0x2c2b31, 0x35343d, 0x8a7a6b, 0xa9806c].map((hex) => new Color(hex))
+/** Most pigeons are blue-gray. Some are sooty, rusty or nearly white. */
+const PIGEON = [[1, 1, 1], [1, 1, 1], [1.1, 1.08, 1.05], [0.5, 0.5, 0.52], [0.42, 0.42, 0.45], [1.25, 0.92, 0.74], [1.9, 1.85, 1.75]].map(([r, g, b]) => new Color(r, g, b))
+const COATS: Partial<Record<KindName, readonly Color[]>> = { small: SMALL, pigeon: PIGEON }
 
 export class Fauna implements Country {
   readonly root = new Group()
-  readonly lake: number
   private readonly world: World
   private readonly camera: Camera
   private readonly speak: (voice: Voice, at: { x: number; y: number; z: number }, loud: number) => unknown
@@ -63,7 +64,6 @@ export class Fauna implements Country {
     this.world = world
     this.camera = camera
     this.speak = speak
-    this.lake = world.waterLevel
     this.root.name = 'animals'
     this.habitats = this.places()
   }
@@ -83,6 +83,10 @@ export class Fauna implements Country {
   }
 
   // What the animals can ask about the town.
+
+  get lake(): number {
+    return this.world.waterline
+  }
 
   floor(x: number, z: number, y: number | null): number {
     return this.world.surface(x, z, y)
@@ -203,7 +207,7 @@ export class Fauna implements Country {
   private animal(kind: KindName, scale = 1): Animal {
     const animal = new Animal(kind, scale)
     const coats = COATS[kind]
-    if (coats) animal.tint.setHex(pick(coats))
+    if (coats) animal.tint.copy(pick(coats))
     // No two quite alike.
     animal.tint.multiplyScalar(0.88 + animal.seed * 0.24)
     return animal
@@ -299,7 +303,7 @@ export class Fauna implements Country {
       const crows = luck < 0.035
       const coat = pick(SMALL)
       const members = Array.from({ length: Math.round(crows ? between(1, 4) : between(4, 13)) }, () => this.animal(crows ? 'crow' : 'small', crows ? 1 : 1.12))
-      if (!crows) for (const bird of members) bird.tint.setHex(coat).multiplyScalar(0.85 + bird.seed * 0.3)
+      if (!crows) for (const bird of members) bird.tint.copy(coat).multiplyScalar(0.85 + bird.seed * 0.3)
       this.bands.push({ band: new Perched(members, rest, rests), key, habitat: this.onWires })
       here++
     }

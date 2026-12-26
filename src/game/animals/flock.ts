@@ -1,6 +1,6 @@
 import { clamp, damp, wrapAngle } from '../math.ts'
 import type { Voice } from '../voices.ts'
-import { Wing } from './birds.ts'
+import { DUCK_LEGS, Wing } from './birds.ts'
 import { Animal, around, between, pick, type Band, type Country, type Now } from './life.ts'
 import { peck, settle, soar, strut } from './poses.ts'
 
@@ -15,6 +15,11 @@ export interface Manners {
   tip: number
   /** Height of the hips. */
   hips: number
+  /** A bird modeled afloat stands this much higher, in its own size. */
+  legs?: number
+  /** How much of the time it pecks, and how much it looks about. It walks the rest. */
+  feed?: number
+  watch?: number
   /** Metres between birds. */
   room: number
   /** They step aside for somebody this close who is walking. */
@@ -38,13 +43,13 @@ export const TURKEYS: Manners = {
 }
 
 export const GEESE: Manners = {
-  stride: 0.42, walk: 0.6, run: 2.6, reach: 1.9, tip: 0.3, hips: 0.02, room: 1.4, shy: 2.6, bolt: 6, warn: 0.8,
+  stride: 0.42, walk: 0.6, run: 2.6, reach: 1.9, tip: 0.3, hips: 0.02, legs: DUCK_LEGS, room: 1.4, shy: 2.6, bolt: 6, warn: 0.8,
   wing: { speed: 14, up: 7, far: 60, bow: 10, beat: 3.4 }, roam: 45,
   say: { idle: 'honk', alarm: 'honk', loud: 0.32, every: [9, 26] }, stretch: 1.25,
 }
 
 export const PIGEONS: Manners = {
-  stride: 0.15, walk: 0.42, run: 1.2, reach: 1.5, tip: 0.35, hips: 0.07, room: 0.42, shy: 1.5, bolt: 2.4, warn: 0.62,
+  stride: 0.15, walk: 0.42, run: 1.2, reach: 1.5, tip: 0.35, hips: 0.07, feed: 0.4, watch: 0.1, room: 0.42, shy: 1.5, bolt: 2.4, warn: 0.62,
   wing: { speed: 11, up: 9, far: 26, bow: 11, beat: 6.5 }, roam: 22,
 }
 
@@ -86,6 +91,7 @@ export class Flock implements Band {
       const y = land.floor(spot.x, spot.z, null)
       bird.put(land.open(spot.x, spot.z, y) ? spot.x : at.x, y, spot.z, between(0, 6.28))
       bird.y = land.floor(bird.x, bird.z, null)
+      bird.lift = (manners.legs ?? 0) * bird.size
       bird.mood = 'feed'
       bird.t = between(0, 5)
     })
@@ -211,7 +217,8 @@ export class Flock implements Band {
       if (off > manners.room * 1.6) [bird.mood, bird.t] = ['walk', between(2, 6)]
       else {
         const roll = Math.random()
-        ;[bird.mood, bird.t] = roll < 0.62 ? ['feed', between(2, 6)] : roll < 0.82 ? ['watch', between(1, 3)] : ['walk', between(0.8, 2)]
+        const { feed = 0.62, watch = 0.2 } = manners
+        ;[bird.mood, bird.t] = roll < feed ? ['feed', between(2, 6)] : roll < feed + watch ? ['watch', between(1, 3)] : ['walk', between(0.8, 2)]
       }
     }
     // Room for everybody.
