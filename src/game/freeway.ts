@@ -118,10 +118,11 @@ export class Cast {
     this.index.push(o, o + 1, o + 2, o, o + 2, o + 3)
   }
 
-  /** A shape from the file, smooth along its length. */
+  /** A shape from the file, smooth along its length. What looks down keeps the way it runs instead of a height. */
   shape(points: { x: number[]; y: number[]; z: number[] }, steps: number[], open: number): void {
     const o = this.position.length / 3
     const { x, y, z } = points
+    const runs = (heading(x, z) / Math.PI) * 255
     const normal = new Float32Array(x.length * 3)
     const at: number[] = []
     let sum = 0
@@ -141,7 +142,8 @@ export class Cast {
       const len = Math.hypot(normal[p * 3], normal[p * 3 + 1], normal[p * 3 + 2]) || 1
       this.position.push(x[p], y[p], z[p])
       this.normal.push(normal[p * 3] / len, normal[p * 3 + 1] / len, normal[p * 3 + 2] / len)
-      this.mark.push(118, 255, 0, open * 255)
+      const below = normal[p * 3 + 1] / len < -0.7
+      this.mark.push(118, below ? runs : 255, 0, below ? 200 : open * 255)
     }
   }
 
@@ -357,6 +359,19 @@ export class Freeway {
       yield
     }
   }
+}
+
+/** The way a long shape runs, as an angle from the x axis towards z, from 0 to pi. */
+function heading(x: number[], z: number[]): number {
+  const mean = (list: number[]) => list.reduce((sum, v) => sum + v, 0) / list.length
+  const [mx, mz] = [mean(x), mean(z)]
+  let [xx, xz, zz] = [0, 0, 0]
+  for (let k = 0; k < x.length; k++) {
+    xx += (x[k] - mx) ** 2
+    xz += (x[k] - mx) * (z[k] - mz)
+    zz += (z[k] - mz) ** 2
+  }
+  return (Math.atan2(2 * xz, xx - zz) / 2 + Math.PI) % Math.PI
 }
 
 /** One length of barrier, parapet or guard rail. */
