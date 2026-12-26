@@ -25,7 +25,7 @@ import { parseOsmColor, town } from './palette.ts'
 import { DECK_FLOORS } from './deck.ts'
 import { coreBoulevard, inDowntown, plantBushes, plantClumps, type Bush } from './downtown.ts'
 import type { Forest } from './forest.ts'
-import { Cover, type GroundCover } from './ground.ts'
+import { Cover, type GroundCover, wetBank } from './ground.ts'
 import { TENANTS, lookFor, type Look } from './blocks.ts'
 import { Shops, coverOf, raiseShop, type ShopRow } from './shops.ts'
 import { partOf } from './whereabouts.ts'
@@ -33,7 +33,7 @@ import { SKINS, makeSkins, type SkinName, type Skins } from './kit.ts'
 import { landmarkAt, looseLandmarks } from './landmarks.ts'
 import { Pavement, type Edging, type PavingMaterials } from './pavement.ts'
 import { bends } from './roads.ts'
-import { drape, faces, heart, toEdge, within, type Ring } from './paving.ts'
+import { area, drape, faces, heart, toEdge, within, type Ring } from './paving.ts'
 import { plantIsland } from './planting.ts'
 import { layPaint, symbolSheet } from './paint.ts'
 import { layTrails, trailMaterial } from './trails.ts'
@@ -44,7 +44,7 @@ import { CarPark } from './carpark.ts'
 import { parkedCar, type CarState } from './cars.ts'
 import { Instances } from './instances.ts'
 import { UI_FONT } from './pieces.ts'
-import { buildShore, deckTop, type Deck } from './shore.ts'
+import { buildShore, deckTop, toBank, type Deck } from './shore.ts'
 import { rest, type Work } from './slices.ts'
 import { START } from './start.ts'
 import { Posts, type PostsFile, type Signal } from './posts.ts'
@@ -110,6 +110,8 @@ interface Upright {
 /** Side of a square of `stood`, in metres, and the widest reach it answers for. */
 const STAND = 6
 const NARROW = 2
+/** Square metres of the largest hole in a street that is taken for a gap in the survey. */
+const LARGEST_GAP = 120
 /** Side of a square of `wheels`, in metres. */
 const LANE_CELL = 32
 /** As steep as a parked car stands. Where it would be more, the stall was traced over a bank or a curb. */
@@ -1266,19 +1268,20 @@ export class World {
     const group = new THREE.Group()
     let widest = 0
     for (const body of water.bodies) {
-      const n = body.p.length / 2
-      if (n < 3) continue
+      if (body.p.length < 6) continue
+      const level = (body.level || this.waterLevel) + 0.12
+      const rim = toBank(body.p, level, this.height)
       // Drawn flat in x and y, then laid down by the mesh, which is how the mirror finds its plane.
       const shape = new THREE.Shape()
-      shape.moveTo(body.p[0], -body.p[1])
-      for (let i = 1; i < n; i++) shape.lineTo(body.p[i * 2], -body.p[i * 2 + 1])
+      for (const [i, [x, z]] of rim.entries()) i ? shape.lineTo(x, -z) : shape.moveTo(x, -z)
       const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), this.waterMat)
       mesh.rotation.x = -Math.PI / 2
-      mesh.position.y = (body.level || this.waterLevel) + 0.12
+      mesh.position.y = level
       mesh.name = 'water'
       if (body.p.length > widest) {
         widest = body.p.length
         this.reservoir = mesh
+        wetBank(level, rim)
       }
       group.add(mesh)
     }
@@ -1375,6 +1378,16 @@ export class World {
       },
     }
     yield* this.settle(group, key)
+    yield
+    yield* this.noteWheels()
+    this.pavement.mend(tx, tz, (hole, curbed) => {
+      if (Math.abs(area(hole)) > LARGEST_GAP) return false
+      if (this.drivenOver(hole)) return true
+      // Without a curb it is nothing anybody built, unless a tree stands in it.
+      const [x, z] = heart(hole)
+      const reach = Math.max(...hole.map((p) => Math.hypot(p[0] - x, p[1] - z)))
+      return !curbed && !this.forest?.trunks(x, z, reach).some((trunk) => within(hole, trunk.x, trunk.z))
+    })
     yield
     yield* this.pavement.build(tx, tz, group, this.streetMats, this.edging)
     const paint = this.pavement.paint(tx, tz)
@@ -1475,7 +1488,6 @@ export class World {
       place.build(site)
       yield
     }
-    yield* this.noteWheels()
     for (const rim of this.pavement.islands(tx, tz)) {
       // The plaza lays its own, and what stands under a station's canopy is no garden. A few islands were
       // measured where cars drive, so they stay bare.
