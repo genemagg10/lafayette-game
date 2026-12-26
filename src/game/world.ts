@@ -48,6 +48,7 @@ import { buildShore, deckTop, toBank, type Deck } from './shore.ts'
 import { rest, type Work } from './slices.ts'
 import { START } from './start.ts'
 import { Posts, type PostsFile, type Signal } from './posts.ts'
+import { Lamplight, throughGlass } from './lamplight.ts'
 import { StreetLamps } from './lamps.ts'
 import { onTank } from './tanks.ts'
 import { Wires } from './wires.ts'
@@ -129,6 +130,8 @@ export class World {
   readonly lampMat: THREE.MeshStandardMaterial
   /** Lights along the main streets. Null until the roads are read. */
   lamps: StreetLamps | null = null
+  /** What they, the shop windows and the headlamps light up. */
+  readonly lamplight: Lamplight
   private readonly meta: Meta
   private readonly tileset: TileSet
   private readonly present = new Set<string>()
@@ -137,6 +140,8 @@ export class World {
   /** The streets as surveyed. */
   readonly pavement: Pavement
   private readonly built = new Map<string, THREE.Group>()
+  /** Tiles whose windows are among the lights. */
+  private readonly lit = new Set<string>()
   private readonly empty = new Set<string>()
   private readonly inflight = new Map<string, Promise<void>>()
   private readonly fails = new Map<string, number>()
@@ -228,6 +233,8 @@ export class World {
     for (const pair of tileset.paved) this.pavedTiles.add(tileKey(pair[0], pair[1]))
     this.pavement = new Pavement(height)
     this.waterLevel = height.waterLevel
+    this.lamplight = new Lamplight(height, this.blockers)
+    scene.add(this.lamplight)
     this.blockers.posts = (x, z, reach) => this.uprights(x, z, reach)
     this.blockers.rails = (x, z, radius, y) => (this.freewayOpen ? (this.freeway?.guard.push(x, z, radius, y) ?? null) : null)
     scene.add(this.root)
@@ -370,7 +377,7 @@ export class World {
   /** Scenery for the slack in later frames. */
   furnish(): void {
     const { spawn } = this.meta
-    this.chores.push(this.homes.raise(spawn.x, spawn.z))
+    this.chores.push(this.homes.raise(spawn.x, spawn.z), this.lamplight.prepare())
     this.later((stage) => {
       dressDistricts(stage, this.height)
       this.poles.push({ x: 1124, z: 130, r: 1.15 }, { x: 1140, z: 118, r: 1.15 })
@@ -430,6 +437,7 @@ export class World {
   setEra(year: number): void {
     this.eraYear = year
     this.blockers.setYear(year)
+    this.lamplight.forget()
     for (const bit of this.eraBits) bit.obj.visible = spanVisible(bit, year)
   }
 
@@ -935,9 +943,12 @@ export class World {
     return (this.height.flag(x, z) & F_WATER) !== 0 && this.height.sample(x, z) < this.waterLevel - 0.6 && this.deckAt(x, z) === -Infinity
   }
 
-  setSun(dir: THREE.Vector3): void {
+  /** Where the light that glitters on the water comes from, and how bright it is. */
+  setSun(dir: THREE.Vector3, strength: number): void {
     this.sunDir.copy(dir)
-    if (this.reflective) this.reflective.sunDirection.value.copy(dir)
+    if (!this.reflective) return
+    this.reflective.sunDirection.value.copy(dir)
+    this.reflective.sunColor.value.set(0xfff1dd).multiplyScalar(strength)
   }
 
   useReflections(normals: THREE.Texture, scale: number): void {
@@ -1318,6 +1329,7 @@ export class World {
     const posts = new Posts(file, this.height)
     this.posts = posts
     this.lamps = new StreetLamps(this.root, posts.lamps, this.height, this.lampMat)
+    this.lamplight.kindle(this.lamps.shines())
     for (const lamp of posts.lamps) if (!lamp.hung) this.poles.push({ x: lamp.x, z: lamp.z, r: lamp.acorn ? 0.5 : 0.8 })
     yield* posts.build(file, this.height)
     this.root.add(posts.root)
@@ -1538,6 +1550,9 @@ export class World {
     if (data.reed?.length) this.addReeds(group, data.reed)
     this.built.set(key, group)
     this.finished.push(group)
+    if (!this.lit.has(key)) this.lamplight.kindle(throughGlass(skins.glass, ground))
+    this.lit.add(key)
+    this.lamplight.redo(left, near, left + side, near + side)
   }
 
   /** What a tile owes its houses: solid walls, driveways, cars and garden trees. The houses themselves are in `homes`. */

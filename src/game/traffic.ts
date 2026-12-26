@@ -279,7 +279,6 @@ export class Traffic {
   private readonly fleet: Fleet
   /** Add your own patches before `update`. It draws them with the rest. */
   readonly shade: GroundPatches
-  readonly glow: GroundPatches
   private readonly world: World
   private readonly drivers: Driver[] = []
   private readonly walkers: Walker[] = []
@@ -318,9 +317,8 @@ export class Traffic {
   constructor(scene: THREE.Scene, roads: Road[], world: World, camera: THREE.Camera, base: string) {
     this.world = world
     this.camera = camera
-    this.shade = new GroundPatches(scene, 'shade')
-    this.glow = new GroundPatches(scene, 'glow')
-    this.fleet = new Fleet(scene, base, this.shade, this.glow)
+    this.shade = new GroundPatches(scene)
+    this.fleet = new Fleet(scene, base, this.shade, world.lamplight)
     this.flow = world.freeway ? new Flow(world.freeway) : null
     if (this.flow) this.flow.onHorn = (distance) => this.onHorn?.(distance)
     const drive = chain(roads.filter((r) => r.d === 0 && r.b === 0 && r.w >= 6 && /primary|secondary|tertiary|residential|unclassified/.test(r.t)))
@@ -663,7 +661,6 @@ export class Traffic {
   hold(): void {
     this.fleet.draw(this.everyCar(), this.camera)
     this.shade.flush()
-    this.glow.flush()
   }
 
   private *everyCar(): Iterable<CarState> {

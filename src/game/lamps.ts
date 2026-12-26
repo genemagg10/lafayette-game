@@ -1,8 +1,9 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { Halos } from './halos.ts'
 import type { Heightfield } from './height.ts'
 import { Instances } from './instances.ts'
-import type { GroundPatches } from './shade.ts'
+import type { Shine } from './lamplight.ts'
 
 export interface Lamp {
   x: number
@@ -19,6 +20,11 @@ export interface Lamp {
 
 /** Height of the lamp on top of a signal pole, and how far it leans out. */
 export const MAST_LAMP = { y: 8.95, reach: 2.7 }
+
+/** What each kind of lamp throws. The street lamps are LEDs by now, a little cooler than the lanterns downtown. */
+const ROAD = [3.4, 2.72, 1.86] as const
+const MAST = [3.8, 3.1, 2.2] as const
+const ACORN = [3.9, 2.62, 1.36] as const
 
 const HEIGHT = 7.4
 const ARM = 2.2
@@ -116,12 +122,11 @@ export class StreetLamps {
   private readonly globes: Instances
   private readonly cloths: Instances
   private readonly lit: (Lamp & { y: number })[] = []
+  private readonly halos: Halos
   private readonly at = new THREE.Vector2(Infinity, Infinity)
-  private readonly glowMat: THREE.MeshStandardMaterial
 
   constructor(root: THREE.Object3D, lamps: Lamp[], height: Heightfield, glowMat: THREE.MeshStandardMaterial) {
     this.lamps = lamps.map((lamp) => ({ ...lamp, y: height.sample(lamp.x, lamp.z) }))
-    this.glowMat = glowMat
     const iron = new THREE.MeshStandardMaterial({ color: 0x23292a, roughness: 0.55, metalness: 0.35 })
     this.poles = new Instances(poleGeometry(), iron, CAPACITY)
     this.arms = new Instances(armGeometry(), iron, 60)
@@ -143,6 +148,15 @@ export class StreetLamps {
       mesh.shown = 0
       root.add(mesh)
     }
+    this.halos = new Halos(this.lamps.length)
+    for (const { x, y, z, color, kind } of this.shines()) this.halos.put(x, y, z, kind === 'globe' ? 0.95 : 0.8, color[0] * 0.3, color[1] * 0.3, color[2] * 0.3)
+    this.halos.send()
+    root.add(this.halos.mesh)
+  }
+
+  /** Every lamp on, or off. */
+  light(power: number): void {
+    this.halos.light(power)
   }
 
   private meshes(): Instances[] {
@@ -185,19 +199,15 @@ export class StreetLamps {
     }
   }
 
-  /** Lay this frame's pools of light. */
-  shine(glow: GroundPatches, eye: THREE.Vector3): void {
-    const power = this.glowMat.emissiveIntensity
-    if (power < 0.05) return
-    for (const lamp of this.lit) {
-      if (Math.hypot(lamp.x - eye.x, lamp.z - eye.z) > 190) continue
-      if (lamp.acorn) {
-        glow.put(lamp.x, lamp.y + 0.1, lamp.z, lamp.heading, 11, 11, power * 4)
+  /** Where every light in town is, and what it throws. */
+  *shines(): Iterable<Shine> {
+    for (const { x, y, z, heading, acorn, mast } of this.lamps) {
+      if (acorn) {
+        yield { x, y: y + POST + 0.27, z, color: ACORN, reach: 17, kind: 'globe' }
         continue
       }
-      const reach = (lamp.mast ? MAST_LAMP.reach : ARM) + 0.6
-      const wide = lamp.mast ? 1.3 : 1
-      glow.put(lamp.x + Math.sin(lamp.heading) * reach, lamp.y + 0.1, lamp.z - Math.cos(lamp.heading) * reach, lamp.heading, 17 * wide, 15 * wide, power * 5)
+      const [out, up] = mast ? [MAST_LAMP.reach, MAST_LAMP.y] : [ARM, HEIGHT + 0.15]
+      yield { x: x + Math.sin(heading) * out, y: y + up, z: z - Math.cos(heading) * out, color: mast ? MAST : ROAD, reach: mast ? 31 : 28, kind: 'road', heading }
     }
   }
 }

@@ -271,6 +271,29 @@ export class Blockers {
     return out
   }
 
+  /** Heights of the roofs over a square of `size` metres, one to a metre, west to east and then north to south. */
+  roofs(west: number, north: number, size: number): Float32Array {
+    const out = new Float32Array(size * size).fill(-Infinity)
+    const cross: number[] = []
+    for (const { poly, roof, squish, minX, maxX, minZ, maxZ, startYear } of this.nearby(west + size / 2, north + size / 2, size / 2)) {
+      if (squish || !Number.isFinite(roof) || (startYear != null && this.year < startYear)) continue
+      if (maxX < west || minX > west + size || maxZ < north || minZ > north + size) continue
+      for (let j = Math.max(0, Math.ceil(minZ - north - 0.5)); j < size && north + j + 0.5 <= maxZ; j++) {
+        const z = north + j + 0.5
+        cross.length = 0
+        for (let i = 0, k = poly.length - 2; i < poly.length; k = i, i += 2) {
+          const [az, bz] = [poly[k + 1], poly[i + 1]]
+          if (az > z !== bz > z) cross.push(poly[k] + ((z - az) / (bz - az)) * (poly[i] - poly[k]))
+        }
+        cross.sort((a, b) => a - b)
+        for (let c = 0; c + 1 < cross.length; c += 2) {
+          for (let i = Math.max(0, Math.ceil(cross[c] - west - 0.5)); i < size && west + i + 0.5 <= cross[c + 1]; i++) if (roof > out[j * size + i]) out[j * size + i] = roof
+        }
+      }
+    }
+    return out
+  }
+
   /** Highest roof whose footprint contains this point, or null when clear. */
   roofAt(x: number, z: number): number | null {
     let best: number | null = null

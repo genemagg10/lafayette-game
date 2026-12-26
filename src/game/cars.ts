@@ -4,6 +4,8 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { carLamps, carMaterial, glassMaterial } from './carpaint.ts'
 import { SHADOW_LAYER } from './forest.ts'
 import { Instances } from './instances.ts'
+import { Halos } from './halos.ts'
+import type { Lamplight } from './lamplight.ts'
 import type { GroundPatches } from './shade.ts'
 
 export { carLamps } from './carpaint.ts'
@@ -190,7 +192,8 @@ export class Fleet {
   /** Cars close enough to be drawn in full, and how far off each is. Kept between frames to save making them again. */
   private readonly close: { car: CarState; d: number }[] = []
   private readonly shade: GroundPatches
-  private readonly glow: GroundPatches
+  private readonly lamplight: Lamplight
+  private readonly halos = new Halos(900, true)
   private readonly frame = new THREE.Object3D()
   private readonly axle = new THREE.Object3D()
   private readonly out = new THREE.Matrix4()
@@ -199,9 +202,10 @@ export class Fleet {
   private readonly spot = new THREE.Vector3()
   private reach = REACH.high
 
-  constructor(scene: THREE.Scene, base: string, shade: GroundPatches, glow: GroundPatches) {
+  constructor(scene: THREE.Scene, base: string, shade: GroundPatches, lamplight: Lamplight) {
     this.shade = shade
-    this.glow = glow
+    this.lamplight = lamplight
+    scene.add(this.halos.mesh)
     this.frame.rotation.order = 'YXZ'
     this.axle.rotation.order = 'YXZ'
     this.scene = scene
@@ -266,9 +270,12 @@ export class Fleet {
     camera.updateWorldMatrix(true, false)
     this.view.setFromProjectionMatrix(this.out.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
     const { full, near, mid, middle, range } = this.reach
+    const night = carLamps.value > 0.02
+    this.halos.power.value = carLamps.value
     let close = 0
     for (const car of cars) {
       const d = Math.hypot(car.x - eye.x, car.z - eye.z)
+      if (night && car.v !== undefined && d < 1800) this.glare(car, eye, d)
       if (d > (car.reach ?? range)) continue
       const model = this.models.get(car.kind)
       if (!model) {
@@ -276,7 +283,7 @@ export class Fleet {
         continue
       }
       // Parked cars never move, so their lamps are off.
-      if (d < 130 && car.v !== undefined) beam(this.glow, car.x, car.y, car.z, car.heading, car.pitch, model.long / 2)
+      if (d < 110 && car.v !== undefined) headlamps(this.lamplight, car, model.long / 2)
       this.spot.set(car.x, car.y + 0.8, car.z)
       // A car just out of view can still throw its shadow into it.
       const inside = this.margin()
@@ -294,6 +301,7 @@ export class Fleet {
       } else if (d < mid && this.put(`${car.kind}:mid`, this.frame.matrix, car)) continue
       else if (d > middle || !this.put(`${car.kind}:far`, this.frame.matrix, car)) this.put(`${car.kind}:low`, this.frame.matrix, car)
     }
+    this.halos.send()
     this.close.length = close
     this.close.sort((a, b) => a.d - b.d)
     for (const [i, { car }] of this.close.entries()) {
@@ -310,6 +318,26 @@ export class Fleet {
       paint.clearUpdateRanges()
       paint.addUpdateRange(0, n * 4)
       paint.needsUpdate = true
+    }
+  }
+
+  /** The glare of its lamps: white from ahead, red from behind. Far off the two on each end are one. */
+  private glare(car: CarState, eye: THREE.Vector3, d: number): void {
+    const [sin, cos] = [Math.sin(car.heading), -Math.cos(car.heading)]
+    const facing = ((eye.x - car.x) * sin + (eye.z - car.z) * cos) / Math.max(1, d)
+    const [long, wide] = this.half(car.kind)
+    const ahead = facing > 0
+    const power = Math.min(1, Math.abs(facing) * 1.6) * (ahead ? 1 : car.brake ? 1.5 : 0.7)
+    if (power < 0.05) return
+    const reach = (ahead ? long : -long) * 1.01
+    const [x, z] = [car.x + sin * reach, car.z + cos * reach]
+    const y = car.y + (ahead ? 0.68 : 0.86) + Math.sin(car.pitch) * reach
+    const pair = d < 160
+    for (const side of pair ? [-1, 1] : [0]) {
+      const out = side * (wide - 0.24)
+      const k = pair ? power : power * 1.6
+      if (ahead) this.halos.put(x - cos * out, y, z + sin * out, 0.5, k * 1.25, k * 1.18, k * 1.05)
+      else this.halos.put(x - cos * out, y, z + sin * out, 0.34, k * 1.1, k * 0.05, k * 0.025)
     }
   }
 
@@ -372,10 +400,9 @@ const FLEET_PAINTS = [0xe9eaea, 0xe9eaea, 0xe9eaea, 0x24425e, 0xb8bbbd]
 /** The share of each kind on the street, adding up to 1. */
 const MIX: [CarKind, number][] = [['suv', 0.32], ['sedan', 0.17], ['ev', 0.14], ['hatch', 0.1], ['pickup', 0.09], ['minivan', 0.08], ['offroad', 0.06], ['van', 0.04]]
 
-/** Headlamps on the road ahead of a car. `nose` is how far its front is from its middle. */
-export function beam(glow: GroundPatches, x: number, y: number, z: number, heading: number, pitch: number, nose = 2.3): void {
-  const reach = nose + 6.3
-  glow.put(x + Math.sin(heading) * reach, y + Math.sin(pitch) * reach, z - Math.cos(heading) * reach, heading, 6.4, 14, carLamps.value * 9, pitch)
+/** What a car's headlamps light up. `nose` is how far its front is from its middle. */
+export function headlamps(lamplight: Lamplight, car: { x: number; y: number; z: number; heading: number }, nose = 2.3): void {
+  if (carLamps.value > 0.02) lamplight.beam(car.x + Math.sin(car.heading) * nose, car.y, car.z - Math.cos(car.heading) * nose, car.heading, carLamps.value)
 }
 
 export function carLook(seed: number, year: number): { kind: CarKind; paint: THREE.Color } {
