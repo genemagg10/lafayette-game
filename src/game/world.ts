@@ -165,7 +165,7 @@ export class World {
   freeway: Freeway | null = null
   bart: Bart | null = null
   /** Poles and wires, and what else stands by the road. Null until their file is in. */
-  private wires: Wires | null = null
+  wires: Wires | null = null
   private fixtures: Fixtures | null = null
   private readonly poles: { x: number; z: number; r: number }[] = []
   private readonly drivePolys: number[][] = []
@@ -623,6 +623,11 @@ export class World {
     return road !== null && Math.abs(road - y) < 2.2
   }
 
+  /** On the planks of a pier or a dock. */
+  onBoards(x: number, z: number, y: number): boolean {
+    return this.decks.some((deck) => deck.boards && Math.abs(deckTop(deck, x, z) - y) < 0.6)
+  }
+
   /** Whether Highway 24 has been built yet, and is where you are. */
   get freewayOpen(): boolean {
     return this.eraYear >= FREEWAY_YEAR && this.memoryFloor === null
@@ -632,6 +637,11 @@ export class World {
   private highway(x: number, z: number): number | null {
     if (this.eraYear < FREEWAY_YEAR) return null
     return (this.eraYear < BART_YEAR ? null : this.bart?.at(x, z)) ?? this.freeway?.at(x, z) ?? null
+  }
+
+  /** On the freeway or the tracks, or right under them, where no animal goes. */
+  barred(x: number, z: number): boolean {
+    return this.highway(x, z) !== null
   }
 
   /** Closest paved approach, used to keep a house off the asphalt. */
@@ -1242,6 +1252,11 @@ export class World {
       }
     })
     this.built.delete(key)
+  }
+
+  /** Height of the water you see on the reservoir. */
+  get waterline(): number {
+    return this.reservoir?.position.y ?? this.waterLevel
   }
 
   /** What grows at a point. See `Cover`. */

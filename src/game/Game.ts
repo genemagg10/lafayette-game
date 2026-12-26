@@ -8,6 +8,11 @@ import type { ShopRow } from './shops.ts'
 import { whereabouts } from './whereabouts.ts'
 import { unpack } from './unpack.ts'
 import { World } from './world.ts'
+import { Ambience, type Underfoot } from './ambience.ts'
+import { Fauna } from './animals/fauna.ts'
+import type { Dog } from './animals/dog.ts'
+import { Neighbors } from './animals/notes.ts'
+import { Cover } from './ground.ts'
 import { Walker, type FlightInput } from './actor.ts'
 import { Bike, Car, Helicopter, NO_HANDS, Wagon, type VehicleInput } from './vehicles.ts'
 import { ChaseCamera, type Motion } from './camera.ts'
@@ -32,7 +37,6 @@ import { streamSurfaces } from './cc0.ts'
 import { loadCover, loadGround } from './ground.ts'
 import { digConcourse } from './concourse.ts'
 import { loadFreeway } from './freeway.ts'
-import { Wildlife } from './wildlife.ts'
 import { addBanners } from './banners.ts'
 import { projectSun, shaftGain, valleyFog } from './wind.ts'
 import { Feel } from './feel.ts'
@@ -95,7 +99,8 @@ const KID_HEIGHT = 1.5
 export class Game {
   private picture!: Picture
   private meadow: Meadow | null = null
-  private wildlife: Wildlife | null = null
+  private fauna: Fauna | null = null
+  private ambience: Ambience | null = null
   private readonly look = new THREE.Vector3()
   private readonly scene = new THREE.Scene()
   private readonly camera: THREE.PerspectiveCamera
@@ -179,7 +184,6 @@ export class Game {
   private frameStand: { x: number; z: number; lookX: number; lookZ: number } | null = null
   private pendingFace: { x: number; z: number } | null = null
   private step = 0
-  private bird = 2
   private readonly coarse = matchMedia('(pointer: coarse)').matches
   private quality: Quality = prefersMobile() ? 'medium' : 'high'
   /** The tier before any slow frames pulled it down. */
@@ -390,8 +394,7 @@ export class Game {
       this.townClock = createTownClock()
       this.townClock.position.set(clockAt.x, clockY, clockAt.z)
       this.scene.add(this.townClock)
-      const lake = this.lakeCenter(water)
-      this.traffic = new Traffic(this.scene, roads, this.world, lake, this.camera, base)
+      this.traffic = new Traffic(this.scene, roads, this.world, this.camera, base)
       this.traffic.setQuality(this.quality)
       this.traffic.onHorn = (distance) => {
         this.audio.passingHorn(distance)
@@ -461,6 +464,7 @@ export class Game {
       this.input.allowLock = false
       this.focus.set(START.x, 160, START.z)
       this.furnish(height)
+      this.ambience = this.listen(water)
       void this.getJSON<FixturesFile>(`${base}data/fixtures.json`)
         .then((file) => {
           this.world.chore(this.world.equip(file))
@@ -507,9 +511,95 @@ export class Game {
       this.meadow.cover = (x, z) => world.coverAt(x, z)
       this.meadow.setSeason(this.atmo.season)
     })
-    world.later((stage) => {
-      this.wildlife = new Wildlife(stage)
-      this.wildlife.onHonk = () => this.audio.honkGoose()
+    world.chore(this.stock())
+  }
+
+  /** Let the animals live a moment further. There are none in a memory. */
+  private stir(dt: number, { x, y, z }: { x: number; y: number; z: number }): void {
+    const { fauna, atmo } = this
+    if (!fauna) return
+    if (this.portals?.inside) {
+      fauna.clear()
+      return
+    }
+    const { vx, vz } = this.mover()
+    fauna.update(dt, { sunAlt: atmo.sunAlt, season: atmo.season, rain: atmo.rain, year: ERA_BY_ID[this.eraId].year, time: atmo.time, you: { x, y, z, vx, vz, speed: Math.hypot(vx, vz) } })
+  }
+
+  /** Bring in the animals. */
+  private *stock(): Work {
+    const { world } = this
+    const fauna = new Fauna(world, this.camera, (voice, at, loud) => this.ambience?.call(voice, at, loud))
+    yield* fauna.build()
+    world.finished.push(fauna.root)
+    fauna.setQuality(this.quality)
+    this.traffic.beasts = (x, z, reach) => fauna.underfoot(x, z, reach)
+    fauna.keepers = () => this.traffic.keepers()
+    fauna.cars = (x, z, reach) => this.traffic.rolling(x, z, reach)
+    this.fauna = fauna
+  }
+
+  private readonly neighbors = new Neighbors()
+  /** Seconds until the next look for an animal you have not met. */
+  private lookout = 4
+
+  /** Say who that is, the first time you see one well. */
+  private introduce(dt: number, pos: { x: number; z: number; speed: number }): void {
+    const { fauna, neighbors } = this
+    this.lookout -= dt
+    if (this.lookout > 0 || !fauna) return
+    this.lookout = 0.4
+    if (pos.speed > 6 || this.portals?.inside || this.fun?.busy || neighbors.wild === neighbors.total) return
+    const kind = fauna.meeting(pos, (it) => neighbors.knows(it))
+    const note = kind && neighbors.meet(kind)
+    if (!note) return
+    // One at a time.
+    this.lookout = 14
+    this.hud.showStory({ kicker: `Wild neighbors, ${neighbors.wild} of ${neighbors.total}`, title: note.name, line: note.line })
+    this.rewards.add(1)
+  }
+
+  /** A dog within reach of somebody on foot. */
+  private dogHere(): Dog | null {
+    const { walker } = this
+    if (this.ride !== 'foot' || walker.flying || walker.swimming || this.portals?.inside || walker.manner.patting) return null
+    return this.fauna?.dogAt(walker.x, walker.y, walker.z) ?? null
+  }
+
+  private pet(dog: Dog): void {
+    const { name } = dog.keeper.pet
+    dog.pat()
+    this.walker.manner.pat(dog)
+    if (this.neighbors.add(name)) {
+      this.hud.toast(`This is ${name}. ${name} is a very good dog.`)
+      this.rewards.grant(1, 'New friend +1')
+    } else this.hud.toast([`${name} remembers you.`, `${name} leans on your leg.`, `${name}’s tail is going very fast.`][Math.floor(Math.random() * 3)], 3)
+  }
+
+  /** What the kid is walking on. */
+  private underfoot(): Underfoot {
+    const { world } = this
+    const { x, y, z } = this.walker
+    if (this.portals?.inside) return 'pave'
+    if (world.onBoards(x, z, y)) return 'plank'
+    if (world.onPaved(x, z, y) || world.paved(x, z)) return 'pave'
+    const cover = world.coverAt(x, z)
+    return cover === Cover.lawn ? 'grass' : cover === Cover.paved ? 'pave' : 'crunch'
+  }
+
+  /** What the ear can ask about the town. */
+  private listen(water: WaterFile): Ambience {
+    const { world, traffic } = this
+    return new Ambience({
+      water,
+      cover: (x, z) => (world.height.flag(x, z) & F_WATER ? null : world.coverAt(x, z)),
+      floor: (x, z) => world.height.sample(x, z),
+      perch: (x, z, near, far) => world.forest?.perch(x, z, near, far) ?? null,
+      trees: (x, z, reach) => world.forest?.count(x, z, reach) ?? 0,
+      freeway: () => traffic.beside,
+      train: () => (world.bart?.root.visible ? world.bart.noise : null),
+      rolling: (x, z, reach) => traffic.rolling(x, z, reach),
+      towers: () => world.wires?.towers ?? [],
     })
   }
 
@@ -764,19 +854,6 @@ export class Game {
     return (await res.json()) as T
   }
 
-  private lakeCenter(water: WaterFile): { x: number; z: number } {
-    const body = water.bodies[0]
-    if (!body) return { x: 0, z: 0 }
-    let x = 0
-    let z = 0
-    const n = body.p.length / 2
-    for (let i = 0; i < n; i++) {
-      x += body.p[i * 2]
-      z += body.p[i * 2 + 1]
-    }
-    return { x: x / n, z: z / n }
-  }
-
   private picking = false
   /** Play was pressed before the street was ready. */
   private eager = false
@@ -839,6 +916,7 @@ export class Game {
     this.atmo.shadows = quality !== 'low' && !this.picture.economy
     this.meadow?.setQuality(quality)
     this.traffic?.setQuality(quality)
+    this.fauna?.setQuality(quality)
     this.world?.setQuality(quality)
     this.picture.setQuality(quality)
     this.syncWater()
@@ -920,6 +998,7 @@ export class Game {
     if (this.input.debugEdge && this.mode !== 'pause' && !this.photo) this.hud.toggleDebug()
     if (this.input.hudEdge && !this.photo) this.hud.setHudHidden(this.hudHidden())
     const playing = this.mode === 'play' && !this.mapped && !this.photo && !this.fun?.panel.open
+    this.audio.dim(!playing && !this.photo)
     if (this.mode === 'play' || this.mode === 'pause') this.tickEra(Math.min(0.35, raw))
     if (playing && this.input.travel) this.chooseTravel(this.input.travel)
     if (playing) this.simulate(dt)
@@ -958,6 +1037,10 @@ export class Game {
     this.traffic.hour = this.atmo.minutes / 60
     if (this.mode === 'play') this.traffic.update(dt, this.atmo.time, pos.x, pos.z, pos.y, this.ride === 'foot', this.mover())
     else this.traffic.hold()
+    if (playing) {
+      this.stir(dt, pos)
+      this.introduce(dt, pos)
+    }
     if (this.mode === 'title' && !this.picking) {
       this.milo.group.visible = false
       this.juniper.group.visible = false
@@ -985,7 +1068,7 @@ export class Game {
         this.hud.toast(done ? `${note} That’s every keepsake.` : note)
       })
       this.lookAbout(dt, pos)
-      this.mixAudio(pos)
+      this.mixAudio(dt, pos)
       this.present(pos)
       this.maybeAdapt(dt)
     } else if (this.photo) {
@@ -1009,7 +1092,6 @@ export class Game {
     const agl = this.mode === 'title' ? this.camera.position.y - ground : pos.agl
     projectSun(this.camera, this.atmo.sunDir)
     this.world.forest?.update(this.camera, this.atmo.sunDir, this.mode === 'play' && !this.photo ? this.cam.subject : null)
-    this.wildlife?.update(dt, this.atmo.time, this.atmo.sunAlt, { x: pos.x, z: pos.z })
     const watch = this.townClock?.getObjectByName('watch')
     if (watch) watch.rotation.y = Math.sin(now / 900) * 0.35
     if (!this.picture.busy) {
@@ -1090,14 +1172,9 @@ export class Game {
         this.litter.blast(this.walker.x, this.walker.z, 11, 9)
       } else if (this.walker.landFx === 'soft') this.audio.whoosh(0.45)
       else if (wasGrounded && !this.walker.onGround && !this.walker.flying) this.audio.blip('jump', this.walker.kid.bright)
-      if (this.walker.onGround && !this.walker.flying && this.walker.speed > 1.8 && !this.walker.swimming) {
-        this.step -= dt
-        if (this.step <= 0) {
-          this.audio.foot(this.walker.kid.bright)
-          const quick = this.walker.kid.stride
-          this.step = (this.input.sprint ? 0.26 : 0.4) / quick
-        }
-      }
+      const { steps, speed } = this.walker
+      if (steps !== this.step && this.walker.onGround && !this.walker.flying && !this.walker.swimming && speed > 0.8) this.ambience?.step(this.underfoot(), Math.min(0.17, 0.08 + speed * 0.012))
+      this.step = steps
     } else if (this.active) {
       this.active.update(dt, this.hands(this.active), this.world)
       if (this.active instanceof BusSeat) this.rideBus(this.active)
@@ -1142,13 +1219,6 @@ export class Game {
     }
     if (this.portals?.inside) this.portals.contain(this.walker.x, this.walker.z, (dx, dz) => this.walker.ease(dx, dz))
     else this.softenEdge(dt)
-    if (this.atmo.sunAlt > 0.05) {
-      this.bird -= dt
-      if (this.bird <= 0) {
-        this.audio.chirp()
-        this.bird = 4 + Math.random() * 7
-      }
-    }
   }
 
   /** Said once a session for each kind of ride. */
@@ -1344,6 +1414,11 @@ export class Game {
       this.mount(ride, true)
       return
     }
+    const dog = this.dogHere()
+    if (dog) {
+      this.pet(dog)
+      return
+    }
     const offer = this.garage.offer(this.walker.x, this.walker.z, this.walker.y)
     const loan = offer && this.garage.borrow(offer)
     if (!loan) return
@@ -1476,6 +1551,7 @@ export class Game {
     else if (this.ride === 'car') this.audio.horn()
     else if (this.ride === 'heli') this.audio.horn()
     this.traffic.honk(pos.x, pos.z)
+    this.fauna?.startle(pos.x, pos.z)
   }
 
   /** Both arms in the air for something won or found. */
@@ -1495,6 +1571,7 @@ export class Game {
     this.sights.update(dt, walker.manner, { ...pos, busy: this.ride !== 'foot' || walker.flying || walker.swimming }, this.camera.position, (into) => {
       this.collect.sights(pos.x, pos.z, into)
       this.traffic.sights(pos.x, pos.z, into)
+      this.fauna?.sights(pos.x, pos.z, into)
     })
   }
 
@@ -1679,20 +1756,28 @@ export class Game {
 
   private readonly ear = new THREE.Vector3()
 
-  private mixAudio(pos: { x: number; z: number; speed: number }): void {
-    const rush = this.walker.flying ? Math.min(1.8, this.walker.airSpeed / 22) : Math.min(1, pos.speed / 34)
-    this.audio.wind(0.15 + this.atmo.wind * 0.6 + (this.ride === 'heli' ? 0.35 : 0) + rush)
-    this.audio.rotor(0.7, this.heli.rpm())
-    this.camera.getWorldDirection(this.ear)
-    this.audio.hear(this.camera.position, this.ear, this.heli, this.active ?? this.car)
-    const lake = this.meta?.places.find((place) => place.id === 'reservoir')
-    const station = this.meta?.places.find((place) => place.id === 'bart')
-    const waterNear = lake ? Math.max(0, 1 - Math.hypot(pos.x - lake.x, pos.z - lake.z) / 280) : 0
-    const stationNear = station ? Math.max(0, 1 - Math.hypot(pos.x - station.x, pos.z - station.z) / 220) : 0
-    const townNear = Math.max(0, 1 - Math.hypot(pos.x - 453, pos.z + 430) / 420)
-    const kind = waterNear > 0.35 ? 'water' : stationNear > 0.4 ? 'station' : townNear > 0.25 ? 'town' : 'hills'
-    const near = Math.max(waterNear, stationNear, townNear, 0.35)
-    this.audio.placeBed(kind, this.atmo.night, near)
+  private mixAudio(dt: number, pos: { x: number; y: number; z: number; speed: number }): void {
+    const { audio, atmo, camera, walker } = this
+    const rush = walker.flying ? Math.min(1.8, walker.airSpeed / 22) : Math.min(1, pos.speed / 34)
+    audio.wind(0.15 + atmo.wind * 0.6 + (this.ride === 'heli' ? 0.35 : 0) + rush)
+    audio.rotor(0.7, this.heli.rpm())
+    camera.getWorldDirection(this.ear)
+    audio.hear(camera.position, this.ear, this.heli, this.active ?? this.car)
+    if (audio.bed) this.ambience?.open(audio.bed)
+    const inside = this.active instanceof BusSeat || (this.cam.mode === 'first' && (this.active instanceof Car || this.active === this.heli))
+    this.ambience?.update(dt, {
+      ear: camera.position,
+      you: pos,
+      sunAlt: atmo.sunAlt,
+      hour: atmo.minutes / 60,
+      season: atmo.season,
+      rain: atmo.rain,
+      wet: atmo.wet,
+      wind: atmo.wind,
+      shut: inside,
+      drowned: this.ride === 'heli' ? 0.8 : Math.min(1, rush * 0.8),
+      away: this.portals?.inside === true,
+    })
   }
 
   private swapMemory(swap: { kind: 'enter' | 'exit'; x: number; y: number; z: number; heading: number; title: string; blurb: string; credit: string }): void {
@@ -1736,8 +1821,9 @@ export class Game {
     const line = this.portals?.inside ? null : this.traffic.buses
     const bus = !todo && !portal.use ? this.busHere() : null
     const stop = this.ride === 'foot' && !flying && !bus && !near && !todo ? (line?.stopAt(pos.x, pos.z, 5) ?? null) : null
-    const offer = this.ride === 'foot' && !flying && !bus && !stop && !near && !clock && !this.portals?.inside ? this.garage.offer(pos.x, pos.z, pos.y) : null
-    const pill = portal.use ?? todo ?? (aboard?.bus ? (aboard.bus.open > 0 ? 'Get off' : aboard.rung ? 'Stay on' : 'Ring the bell') : bus ? 'Ride the bus' : offer ? `Borrow this ${CAR_NAMES[offer.kind]}` : clock ? 'Town clock' : near ? `Hop on ${this.rideName(near)}` : swap ? 'Hop out' : this.ride !== 'foot' ? 'Hop out' : null)
+    const dog = !todo && !portal.use && !bus && !near && !clock ? this.dogHere() : null
+    const offer = this.ride === 'foot' && !flying && !bus && !stop && !near && !clock && !dog && !this.walker.manner.patting && !this.portals?.inside ? this.garage.offer(pos.x, pos.z, pos.y) : null
+    const pill = portal.use ?? todo ?? (aboard?.bus ? (aboard.bus.open > 0 ? 'Get off' : aboard.rung ? 'Stay on' : 'Ring the bell') : bus ? 'Ride the bus' : dog ? `Pet ${dog.keeper.pet.name}` : offer ? `Borrow this ${CAR_NAMES[offer.kind]}` : clock ? 'Town clock' : near ? `Hop on ${this.rideName(near)}` : swap ? 'Hop out' : this.ride !== 'foot' ? 'Hop out' : null)
     this.hud.setUseLabel(pill)
     const wheels = this.ride !== 'foot' && this.ride !== 'heli' && !aboard
     this.hud.setContext(flying || this.ride === 'heli' ? 'Up' : this.active instanceof Car ? 'Drift' : this.ride === 'bike' ? 'Hop' : wheels || aboard ? null : 'Jump')
@@ -1753,6 +1839,10 @@ export class Game {
       ? this.busNote(aboard, aboard.bus, touch)
       : bus
       ? `${touch ? 'The' : 'Press E to ride the'} 6 to ${this.busBound(bus)}`
+      : dog
+      ? touch
+        ? ''
+        : `Press E to pet ${dog.keeper.pet.name}`
       : stop && line
       ? this.stopNote(stop, line)
       : near
@@ -1809,7 +1899,7 @@ export class Game {
       weather: `${weather}${this.atmo.season === 'summer' ? '' : this.atmo.season === 'winter' ? ' · winter hills' : ' · spring hills'}`,
       place,
       area: this.portals?.label ? '' : whereabouts(pos.x, pos.z, this.eraId === 'today', where),
-      found: `Places ${places.found}/${places.total} · Keepsakes ${keeps.found}/${keeps.total}`,
+      found: `Places ${places.found}/${places.total} · Keepsakes ${keeps.found}/${keeps.total} · Wild neighbors ${this.neighbors.wild}/${this.neighbors.total}`,
       prompt,
       hint,
       speed,

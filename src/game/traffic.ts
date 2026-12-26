@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { Road } from './types.ts'
 import type { World } from './world.ts'
+import type { Keeper, Pet } from './animals/dog.ts'
 import { BUSES_SINCE, Buses, type Bus, type BusFile, type Call } from './buses.ts'
 import { carLook, Fleet, type CarState } from './cars.ts'
 import { Flow, type Hurdle } from './flow.ts'
@@ -243,6 +244,21 @@ interface Walker {
   v: number
   pace: number
   phase: number
+  /** The dog they walk, if they have one. */
+  pet: Pet | null
+  /** Whether they are out on a walk, where a dog can come along. */
+  out: boolean
+  linger: number
+  pull: number
+  hand: Keeper['hand']
+}
+
+/** The dogs in town, by the place their person has in `LOOKS`. */
+const PETS: Partial<Record<number, Pet>> = {
+  1: { name: 'Biscuit', breed: 'golden' },
+  3: { name: 'Olive', breed: 'lab' },
+  6: { name: 'Scout', breed: 'shepherd' },
+  8: { name: 'Maple', breed: 'lab', tint: [1.75, 1.05, 0.62] },
 }
 
 const LOOKS: { model: string; look: Look }[] = [
@@ -276,9 +292,8 @@ export class Traffic {
   private seed = 1
   private quota = { cars: 22, people: 12 }
   private camera: THREE.Camera
-  private birds: { mesh: THREE.Group; ang: number; rad: number; y: number; cx: number; cz: number; rate: number }[] = []
-  private ducks: { mesh: THREE.Group; ang: number; rad: number; scare: number }[] = []
-  private duckCenter = new THREE.Vector3()
+  /** Animals in the street near a spot. Drivers wait for them. */
+  beasts: ((x: number, z: number, reach: number) => Iterable<{ x: number; y: number; z: number }>) | null = null
   /** Called when a driver leans on the horn. */
   onHorn: ((distance: number) => void) | null = null
   /** Called when a knocked car starts to blink and chirp. */
@@ -300,7 +315,7 @@ export class Traffic {
   /** Seconds somebody on foot has stood at a bus stop. */
   private stood = 0
 
-  constructor(scene: THREE.Scene, roads: Road[], world: World, lake: { x: number; z: number }, camera: THREE.Camera, base: string) {
+  constructor(scene: THREE.Scene, roads: Road[], world: World, camera: THREE.Camera, base: string) {
     this.world = world
     this.camera = camera
     this.shade = new GroundPatches(scene, 'shade')
@@ -325,11 +340,11 @@ export class Traffic {
           person.root.scale.setScalar(0.96 + hash01(i * 5) * 0.08)
           person.root.visible = false
           scene.add(person.root)
-          this.walkers.push({ person, route: null, stop: null, gone: 0, d: 0, dir: 1, side: 1, offset: 0, keep: 0, look: 0, held: 0, up: 0, hop: 0, x: 0, y: 0, z: 0, heading: 0, v: 0, pace: 1.15 + hash01(i * 11) * 0.4, phase: i * 1.3 })
+          const hand = person.bone.hand_r
+          this.walkers.push({ pet: PETS[i] ?? null, out: false, linger: 0, pull: 0, hand: (into) => (hand.updateWorldMatrix(true, false), into.setFromMatrixPosition(hand.matrixWorld)), person, route: null, stop: null, gone: 0, d: 0, dir: 1, side: 1, offset: 0, keep: 0, look: 0, held: 0, up: 0, hop: 0, x: 0, y: 0, z: 0, heading: 0, v: 0, pace: 1.15 + hash01(i * 11) * 0.4, phase: i * 1.3 })
         })
         .catch((err) => console.warn('person unavailable', model, err))
     })
-    this.addBirds(scene, world, lake)
   }
 
   /** Fewer neighbours on a small device. */
@@ -362,16 +377,19 @@ export class Traffic {
     for (const car of this.world.parked()) Object.assign(car, carLook(car.x * 0.37 + car.z, year))
   }
 
-  /** People, moving cars and ducks near enough to turn a head. */
+  /** Everybody with a dog. */
+  *keepers(): Iterable<Keeper> {
+    for (const walker of this.walkers) if (walker.pet) yield walker as Walker & { pet: Pet }
+  }
+
+  /** People and moving cars near enough to turn a head. */
   sights(x: number, z: number, into: Draw[]): void {
     const near = (at: { x: number; z: number }, reach: number) => Math.hypot(at.x - x, at.z - z) < reach
     for (const walker of this.walkers) if (walker.person.root.visible && near(walker, 11)) into.push({ at: walker, lift: 1.5, pull: 1.4, reach: 11, mood: 'warm' })
     for (const car of this.drivers) if (car.v > 2 && near(car, 24)) into.push({ at: car, lift: 1, pull: Math.min(1.6, car.v / 8), reach: 24 })
-    for (const { mesh } of this.ducks) if (mesh.visible && near(mesh.position, 16)) into.push({ at: mesh.position, lift: 0.1, pull: 1.3, reach: 16, mood: 'warm' })
   }
 
   honk(x: number, z: number): void {
-    if (Math.hypot(x - this.duckCenter.x, z - this.duckCenter.z) < 80) for (const duck of this.ducks) duck.scare = 1
     // A driver stuck behind you hears it and holds a little longer.
     for (const car of this.drivers) if (Math.hypot(car.x - x, car.z - z) < 14) car.wait = Math.max(car.wait, 0.6)
   }
@@ -599,6 +617,16 @@ export class Traffic {
     if (this.flow) yield* this.flow.near(x, z, reach)
   }
 
+  /** The same, for the ear. */
+  rolling(x: number, z: number, reach: number): Iterable<CarState & { v: number }> {
+    return this.moving(x, z, reach)
+  }
+
+  /** The nearest point of the freeway and how busy it is, while there is one. */
+  get beside(): Flow['beside'] {
+    return this.flow?.beside ?? null
+  }
+
   /** Every car nobody is driving, within about `reach` of a spot. */
   private *standing(x: number, z: number, reach: number): Iterable<CarState> {
     for (const car of this.world.parked(x, z, reach)) if (!this.empty.length || !this.empty.some((at) => Math.abs(at.x - car.x) < 0.6 && Math.abs(at.z - car.z) < 0.6)) yield car
@@ -617,7 +645,6 @@ export class Traffic {
     this.updateFlow(dt, px, pz, py, player)
     this.slideCars(dt)
     this.updatePeople(dt, px, pz, py, player)
-    this.updateBirds(dt)
     this.hold()
   }
 
@@ -859,6 +886,7 @@ export class Traffic {
     }
     for (const { car, driver } of this.strays) if (!driver && Math.abs(car.y - bus.y) < 3) yield { x: car.x, z: car.z, r: 1.2 }
     for (const walker of this.walkers) if (walker.route && Math.abs(walker.y - bus.y) < 3) yield { x: walker.x, z: walker.z, r: 0.6 }
+    for (const beast of this.beasts?.(bus.x, bus.z, 40) ?? []) if (Math.abs(beast.y - bus.y) < 2) yield { x: beast.x, z: beast.z, r: 0.5 }
     if (player && Math.abs(player.y - bus.y) < 3) yield player
   }
 
@@ -923,6 +951,7 @@ export class Traffic {
       if (clear < before && clear < 7 && car.v < 0.4 && hash01(this.seed++ * 3) > 0.998) this.onHorn?.(clear)
     }
     for (const walker of this.walkers) if (walker.route) check(walker.x, walker.z, 1.5, 0)
+    if (this.beasts && Math.hypot(car.x - px, car.z - pz) < 130) for (const beast of this.beasts(car.x, car.z, 34)) if (Math.abs(beast.y - car.y) < 2) check(beast.x, beast.z, 1.45, -0.6)
     return clear
   }
 
@@ -973,6 +1002,7 @@ export class Traffic {
     const speed = Math.hypot(player.vx, player.vz)
     this.walkers.forEach((walker, index) => {
       const { person } = walker
+      walker.out = false
       if (index >= this.quota.people) {
         walker.route = walker.stop = null
         person.root.visible = false
@@ -996,8 +1026,8 @@ export class Traffic {
         if (this.queue(walker, px, pz)) return
         const town = this.walking.around(px, pz, walker.route ? 60 : 9, 110)
         const choices = town.length ? town : this.paths.around(px, pz, 30, 110)
-        // Out on the trails you meet a couple of people, not a crowd.
-        if (!choices.length || (!town.length && index > 2)) {
+        // Out on the trails you meet a couple of people and whoever has a dog, not a crowd.
+        if (!choices.length || (!town.length && !walker.pet && index > 1)) {
           walker.route = null
           person.root.visible = false
           return
@@ -1039,6 +1069,11 @@ export class Traffic {
           want += 0.5 * walker.side
         }
       }
+      if (walker.linger > 0) {
+        // The dog has found something, or somebody.
+        walker.linger -= dt
+        pace = 0
+      }
       if (speed > 5 && Math.abs(py - walker.y) < 2) {
         // Somebody is coming at them fast. Work out where they will pass, and jump clear of it.
         const ux = player.vx / speed
@@ -1073,7 +1108,9 @@ export class Traffic {
       walker.phase += (dt * Math.PI * walker.v) / (0.76 + run * 0.6)
       this.show(walker)
       if (walker.v > 0.12) person.stride(walker.phase, clamp(walker.v / 1.1, 0, 1), run)
-      else person.idle(walker.phase + walker.pace * 9)
+      else person.idle((walker.phase += dt * 0.6) + walker.pace * 9)
+      walker.out = walker.pet !== null
+      if (walker.pet) person.lead(walker.pull)
       if (near && pace < 1) person.bone.head.rotation.y = clamp(-wrapAngle(headingFromForward(px - walker.x, pz - walker.z) - walker.heading), -1, 1) * 0.8
     })
   }
@@ -1099,7 +1136,7 @@ export class Traffic {
   /** Have somebody wait for the bus instead of strolling about. */
   private queue(walker: Walker, px: number, pz: number): boolean {
     const { buses } = this
-    if (!buses || hash01(this.seed++ * 37) > 0.4) return false
+    if (!buses || walker.pet || hash01(this.seed++ * 37) > 0.4) return false
     for (const call of buses.calls) {
       const d = Math.hypot(call.x - px, call.z - pz)
       if (d < 16 || d > 118) continue
@@ -1220,51 +1257,5 @@ export class Traffic {
       if (edge === null && out > route.width * 0.35) edge = side * (out + 0.7)
     }
     return edge
-  }
-
-  private addBirds(scene: THREE.Scene, world: World, lake: { x: number; z: number }): void {
-    const feather = new THREE.MeshStandardMaterial({ color: 0x2c3338, roughness: 0.9, side: THREE.DoubleSide })
-    for (let i = 0; i < 8; i++) {
-      const mesh = new THREE.Group()
-      const wing = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.8, 3), feather)
-      wing.scale.z = 0.12
-      wing.rotation.set(Math.PI / 2, 0, -Math.PI / 2 + 0.25)
-      wing.position.x = -0.36
-      const wing2 = wing.clone()
-      wing2.rotation.z = Math.PI / 2 - 0.25
-      wing2.position.x = 0.36
-      mesh.add(wing, wing2)
-      scene.add(mesh)
-      this.birds.push({ mesh, ang: (i / 8) * Math.PI * 2, rad: 40 + i * 12, y: 70 + (i % 3) * 18, cx: -200 + i * 80, cz: -200, rate: 0.25 + (i % 3) * 0.08 })
-    }
-    this.duckCenter.set(lake.x, world.waterLevel + 0.2, lake.z)
-    for (let i = 0; i < 5; i++) {
-      const mesh = new THREE.Group()
-      const body = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 8), new THREE.MeshStandardMaterial({ color: 0x8c7d68, roughness: 0.8 }))
-      body.scale.set(0.8, 0.62, 1.3)
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 8), new THREE.MeshStandardMaterial({ color: 0x1f4a34, roughness: 0.45 }))
-      head.position.set(0, 0.19, -0.25)
-      const bill = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.02, 0.09), new THREE.MeshStandardMaterial({ color: 0xc9a13a, roughness: 0.6 }))
-      bill.position.set(0, 0.17, -0.36)
-      mesh.add(body, head, bill)
-      scene.add(mesh)
-      this.ducks.push({ mesh, ang: (i / 5) * Math.PI * 2, rad: 6 + i * 1.4, scare: 0 })
-    }
-  }
-
-  private updateBirds(dt: number): void {
-    for (const bird of this.birds) {
-      bird.ang += dt * bird.rate
-      bird.cx += dt * 1.5
-      bird.mesh.position.set(bird.cx + Math.cos(bird.ang) * bird.rad, this.world.height.sample(bird.cx, bird.cz) + bird.y, bird.cz + Math.sin(bird.ang) * bird.rad)
-      bird.mesh.rotation.y = -bird.ang
-    }
-    for (const duck of this.ducks) {
-      duck.scare = Math.max(0, duck.scare - dt * 0.3)
-      duck.ang += dt * (0.35 + duck.scare) * 0.3
-      const r = duck.rad + duck.scare * 8
-      duck.mesh.position.set(this.duckCenter.x + Math.cos(duck.ang) * r, this.world.waterLevel + 0.15, this.duckCenter.z + Math.sin(duck.ang) * r)
-      duck.mesh.rotation.y = -duck.ang + Math.PI
-    }
   }
 }

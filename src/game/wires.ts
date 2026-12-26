@@ -29,6 +29,15 @@ interface Pole {
   dx: number
   dz: number
   seed: number
+  /** The one the wires go on to. */
+  next?: Pole
+}
+
+/** A run of wire a bird could sit on: its ends, and how far it sags. */
+export interface Rest {
+  a: THREE.Vector3
+  b: THREE.Vector3
+  sag: number
 }
 
 /** The pole is modelled this tall and stretched to fit. */
@@ -174,7 +183,7 @@ class Threads {
 }
 
 /** Seen from `from` metres on, and gone by `to`. */
-function threadMaterial(from: number, fade: number, to: number): MeshBasicNodeMaterial {
+export function threadMaterial(from: number, fade: number, to: number): MeshBasicNodeMaterial {
   const mat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide })
   mat.forceSinglePass = true
   const way = attribute<'vec4'>('aWay', 'vec4')
@@ -197,6 +206,18 @@ function threadMaterial(from: number, fade: number, to: number): MeshBasicNodeMa
   return mat
 }
 
+/** A spot on a pole: metres to the right of the line, height over the ground, and metres along the line. */
+const on = (p: Pole, right: number, up: number, ahead = 0) => new THREE.Vector3(p.x - p.dz * right + p.dx * ahead, p.y + up, p.z + p.dx * right + p.dz * ahead)
+
+/** One of the wires between two poles, the same one every time. */
+function sit(a: Pole, b: Pole): Rest {
+  const [right, down, thick, slack] = HANG[Math.floor(a.seed * 5)]
+  const up = (p: Pole) => p.h - (down * p.h) / TALL + thick
+  return { a: on(a, right, up(a), down ? 0 : 0.155), b: on(b, right, up(b), down ? 0 : 0.155), sag: ((b.x - a.x) ** 2 + (b.z - a.z) ** 2) * SAG * slack }
+}
+
+/** How far a wire sags, per square metre of its length. */
+const SAG = 0.00034
 /** Dark against the sky, as wire is. */
 const WIRE = 0.032
 const STEEL = 0.3
@@ -204,9 +225,11 @@ const STEEL = 0.3
 export class Wires {
   readonly root = new THREE.Group()
   readonly poles: Pole[] = []
-  private readonly towers: Pole[] = []
+  /** Steel ones, of the high-voltage line. */
+  readonly towers: Pole[] = []
   private readonly file: WiresFile
   private readonly cells = new Map<string, Pole[]>()
+  private readonly sits = new Map<Pole, Rest>()
   private readonly at = new THREE.Vector2(Infinity, Infinity)
   private readonly spans: THREE.Mesh[] = []
   private near: Instances | null = null
@@ -234,7 +257,11 @@ export class Wires {
         into.push({ x, y: height.sample(x, z), z, h: at[i * 3 + 2], dx: dx / l, dz: dz / l, seed: hash01(x * 1.7 + z * 3.1) })
       }
     }
-    for (const line of file.lines) row(line, this.poles)
+    for (const line of file.lines) {
+      const first = this.poles.length
+      row(line, this.poles)
+      for (let i = first; i + 1 < this.poles.length; i++) this.poles[i].next = this.poles[i + 1]
+    }
     row(file.grid, this.towers)
     for (const pole of this.poles) {
       const key = `${Math.floor(pole.x / 64)},${Math.floor(pole.z / 64)}`
@@ -254,6 +281,20 @@ export class Wires {
     }
   }
 
+  /** Wires that start at a pole within reach of a spot, one from each. */
+  *rests(x: number, z: number, reach: number): Iterable<Rest> {
+    for (let j = Math.floor((z - reach) / 64); j <= Math.floor((z + reach) / 64); j++) {
+      for (let i = Math.floor((x - reach) / 64); i <= Math.floor((x + reach) / 64); i++) {
+        for (const a of this.cells.get(`${i},${j}`) ?? []) {
+          if (!a.next || Math.hypot(a.x - x, a.z - z) > reach) continue
+          let rest = this.sits.get(a)
+          if (!rest) this.sits.set(a, (rest = sit(a, a.next)))
+          yield rest
+        }
+      }
+    }
+  }
+
   /** Put it all up, a slice at a time. */
   *build(): Work {
     const cells = new Map<string, Threads>()
@@ -263,8 +304,6 @@ export class Wires {
       if (!made) cells.set(key, (made = new Threads()))
       return made
     }
-    /** A spot on a pole: metres to the right of the line, and height over the ground. */
-    const on = (p: Pole, right: number, up: number, ahead = 0) => new THREE.Vector3(p.x - p.dz * right + p.dx * ahead, p.y + up, p.z + p.dx * right + p.dz * ahead)
     let k = 0
     for (const line of this.file.lines) {
       const n = line.length / 3
@@ -275,7 +314,7 @@ export class Wires {
         for (const [right, down, thick, slack] of HANG) {
           // Long hops over the freeway carry the power alone.
           if (span > 90 && down) continue
-          threads.add(on(a, right, a.h - (down * a.h) / TALL, down ? 0 : 0.155), on(b, right, b.h - (down * b.h) / TALL, down ? 0 : 0.155), thick, span * span * 0.00034 * slack, Math.max(4, Math.round(span / 7)), WIRE)
+          threads.add(on(a, right, a.h - (down * a.h) / TALL, down ? 0 : 0.155), on(b, right, b.h - (down * b.h) / TALL, down ? 0 : 0.155), thick, span * span * SAG * slack, Math.max(4, Math.round(span / 7)), WIRE)
         }
       }
       // A stay holds each end up against the pull.

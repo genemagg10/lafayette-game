@@ -76,8 +76,8 @@ function rush(hour: number, side: Side): number {
 export class Flow {
   /** Called when somebody has waited behind you long enough. */
   onHorn: ((distance: number) => void) | null = null
-  /** How loud the road is where you are, from 0 to about 1. */
-  hum = 0
+  /** The nearest point of the road, and how busy it is: 1 is a normal afternoon. Null while there is none. */
+  beside: { x: number; y: number; z: number; busy: number } | null = null
   private readonly road: Freeway
   private readonly ways: Way[]
   private tier = TIERS.high
@@ -125,20 +125,24 @@ export class Flow {
       way.cars.length = 0
       way.live = false
     }
-    this.hum = 0
+    this.beside = null
   }
 
   /** `you` is the first of the hurdles. `sliding` says which cars something else is moving. */
   update(dt: number, hour: number, eye: { x: number; z: number }, hurdles: Hurdle[], sliding: (car: CarState) => boolean): void {
-    this.hum = 0
     const { range, gap } = this.tier
     const afresh = this.tick++ % 20 === 0
+    let closest = Infinity
     this.ways.forEach((way, side) => {
       const { track, cars } = way
       const before = way.at
       way.at = track.nearest(eye.x, eye.z, afresh ? undefined : before)
       track.point(way.at, p)
       const off = Math.hypot(p.x - eye.x, p.z - eye.z)
+      if (off < closest) {
+        closest = off
+        this.beside = { x: p.x, y: p.y, z: p.z, busy: (rush(hour, 0) + rush(hour, 1)) / 2 }
+      }
       const half = off < range ? Math.sqrt(range * range - off * off) : 0
       if (half < 60) {
         cars.length = 0
@@ -175,7 +179,6 @@ export class Flow {
       })
       for (let i = 0; i < cars.length; i++) if (cars[i].on) this.drive(way, i, dt, eye, sliding(cars[i]))
     })
-    this.hum = this.hum / (1 + this.hum)
   }
 
   private car(): Cruiser {
@@ -312,6 +315,5 @@ export class Flow {
       car.y = level(0, 0)
       car.pitch = Math.atan(q.y)
     }
-    this.hum += (car.v / 30) / (1 + (d / 22) ** 2)
   }
 }

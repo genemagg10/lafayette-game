@@ -76,7 +76,7 @@ export class Fishing implements Pastime {
     this.deck = Math.max(world.waterLevel + 0.55, Math.min(world.waterLevel + 1.3, world.height.sample(PIER.x, PIER.shore)))
     const walk = { x: PIER.x, z: (PIER.shore + 2 + PIER.end) / 2, w: PIER.half * 2, d: PIER.shore + 2 - PIER.end, y: this.deck }
     const bar = { x: PIER.x, z: PIER.end, w: PIER.bar * 2, d: PIER.deep, y: this.deck }
-    world.decks.push(walk, bar)
+    world.decks.push({ ...walk, boards: true }, { ...bar, boards: true })
     this.rod = rod()
   }
 

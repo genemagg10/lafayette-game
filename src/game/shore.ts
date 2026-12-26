@@ -31,6 +31,8 @@ export interface Deck {
   turn?: number
   /** How much higher the far end is than the near one, along `d`. */
   rise?: number
+  /** Made of planks, which sound like it. */
+  boards?: true
 }
 
 /** How high the deck is under a spot, or -Infinity beside it. */
@@ -266,7 +268,7 @@ export function* buildShore(stage: THREE.Object3D, file: ShoreFile, height: Heig
   const top = height.waterLevel + FLOAT
   const pile = new Parts()
   const floor = (from: THREE.Vector3, to: THREE.Vector3, w: number) => {
-    decks.push({ x: (from.x + to.x) / 2, z: (from.z + to.z) / 2, w, d: Math.hypot(to.x - from.x, to.z - from.z) + 0.1, y: (from.y + to.y) / 2, turn: Math.atan2(to.x - from.x, from.z - to.z), rise: to.y - from.y })
+    decks.push({ x: (from.x + to.x) / 2, z: (from.z + to.z) / 2, w, d: Math.hypot(to.x - from.x, to.z - from.z) + 0.1, y: (from.y + to.y) / 2, turn: Math.atan2(to.x - from.x, from.z - to.z), rise: to.y - from.y, boards: true })
   }
   const wet = (x: number, z: number) => height.sample(x, z) < height.waterLevel - 0.12
   for (const [wide, rail, ...at] of file.walks) {
@@ -305,7 +307,7 @@ export function* buildShore(stage: THREE.Object3D, file: ShoreFile, height: Heig
       if (d < best) [best, gate] = [d, { x: ex, z: ez }]
     }
     platform(pile, x, top + 0.02, z, half * 2, side * 2, turn, gate)
-    decks.push({ x, z, w: side * 2, d: half * 2, y: top + 0.02, turn })
+    decks.push({ x, z, w: side * 2, d: half * 2, y: top + 0.02, turn, boards: true })
   }
   yield
   const add = (geo: THREE.BufferGeometry, roughness: number, name: string) => {
