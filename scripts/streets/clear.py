@@ -132,13 +132,17 @@ def ways(rows):
     """Points every half metre down the middle of whatever is driven, and of whatever is ridden."""
     car, bike = [], []
     for row, line in rows:
-        if "y" in row or row["t"].startswith("motorway"):
+        if "y" in row and not row["t"].startswith("motorway"):
             continue
         length, at = along(line)
         d = np.arange(0, length, 0.5)
         if not len(d):
             continue
         spot, right = at(d)
+        if row["t"].startswith("motorway"):
+            # All of the freeway and its ramps, but for the edge lines.
+            car += [spot + right * off for off in np.linspace(1 - row["w"] / 2, row["w"] / 2 - 1, max(2, round(row["w"] / 1.5)))]
+            continue
         if row["t"] == "service":
             car.append(spot)
         elif STREET.match(row["t"]):

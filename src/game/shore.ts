@@ -35,6 +35,8 @@ export interface Deck {
   boards?: true
   /** There is room to walk underneath. */
   over?: true
+  /** High overhead, for whoever comes down on it, since the year it was put up. */
+  perch?: number
 }
 
 /** How high the deck is under a spot, or -Infinity beside it. */

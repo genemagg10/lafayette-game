@@ -38,8 +38,8 @@ Nothing is taken from Google or Apple.
 10. **The dam.** The parking lot along the top of the reservoir's dam stopped at the edge of tile 3_4. `dam.py` drew
    the rest of it into tile 3_5 from the 2018 and 2021 aerials, and evened out the bank at the waterline, once.
 11. **Clear lanes.** `clear.py` moves lanes that strayed off the asphalt, over a median or through a house back onto
-   open road, each on its own side, then moves trunks, signs, signals, lamps, poles and hydrants out of the lanes and
-   off the trails. It can be run again after any change to the streets. Bake the bus line of `fixtures.json` again
+   open road, each on its own side, then moves trunks, signs, signals, lamps, poles and hydrants out of the lanes,
+   those of the freeway too, and off the trails. It can be run again after any change to the streets. Bake the bus line of `fixtures.json` again
    after it.
 12. **Lamps in the lots.** `lots.py` puts 319 lamps at the heads of the stall rows, about 25 m apart. Neither the map
    nor the scan has them, so they are a guess, and it can be run again.
@@ -69,8 +69,9 @@ Nothing is taken from Google or Apple.
 
 After any change to the streets run `stalls.py`, `islands.py`, `patch.py`, `walks.py`, `ramps.py`, `middles.py`,
 `stalls.py` without the heights, which only moves cars, and `clear.py`, in this order, then bake the bus line. All of
-them can be run again, and so can `creeks.py` and `creeksigns.py`. How far a sidewalk really goes is settled in the game: `fit` in `pavement.ts` stops each one
-where the walk across from it begins, and paves small islands from curb to curb.
+them can be run again, and so can `creeks.py` and `creeksigns.py`. How far a sidewalk really goes is settled in the
+game: `fit` in `pavement.ts` stops each one where the walk across from it begins, and paves small islands from curb
+to curb.
 
 ## The files
 

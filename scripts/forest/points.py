@@ -40,7 +40,7 @@ def mercator(x, z):
     return EARTH * math.radians(lon), EARTH * math.log(math.tan(math.pi / 4 + math.radians(lat) / 2))
 
 
-def main(x0, z0, x1, z1, out):
+def fetch(x0, z0, x1, z1):
     west, north = mercator(x0, z0)
     east, south = mercator(x1, z1)
     bounds = json.loads(get('ept.json'))['bounds']
@@ -69,10 +69,10 @@ def main(x0, z0, x1, z1, out):
                 for name, count in page.items():
                     if touches(name):
                         (todo if count == -1 else found).append(name)
-        every = np.concatenate(list(pool.map(points, found)))
-    np.save(out, every)
-    print(len(every), 'points')
+        return np.concatenate(list(pool.map(points, found)))
 
 
 if __name__ == '__main__':
-    main(*map(float, sys.argv[1:5]), sys.argv[5])
+    every = fetch(*map(float, sys.argv[1:5]))
+    np.save(sys.argv[5], every)
+    print(len(every), 'points')

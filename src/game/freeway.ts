@@ -290,6 +290,11 @@ export class Freeway {
     for (const pillar of this.pillars) if (Math.abs(pillar.x - x) < reach + pillar.r && Math.abs(pillar.z - z) < reach + pillar.r) yield pillar
   }
 
+  /** The post of a sign, for whoever might walk into it. */
+  stand(x: number, z: number, y: number, r: number): void {
+    this.pillars.push({ x, z, y, r })
+  }
+
   /** Height of the road at a place, or null where there is none. */
   at(x: number, z: number): number | null {
     return this.floor.at(x, z)

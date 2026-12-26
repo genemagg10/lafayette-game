@@ -26,6 +26,7 @@ import { DECK_FLOORS } from './deck.ts'
 import type { Bridge } from './bridges.ts'
 import { Creeks } from './creeks.ts'
 import { Guard } from './guard.ts'
+import { raiseGuides } from './guides.ts'
 import { coreBoulevard, inDowntown, plantBushes, plantClumps, type Bush } from './downtown.ts'
 import type { Forest } from './forest.ts'
 import { Cover, type GroundCover, wetBank } from './ground.ts'
@@ -364,6 +365,8 @@ export class World {
     group.name = 'freeway'
     const structure = structureMaterial()
     yield* freeway.build(group, { asphalt: this.streetMats.asphalt, paint: this.paintMat, structure })
+    const tops = yield* raiseGuides(group, freeway, this.height)
+    this.decks.push(...tops.map((deck) => ({ ...deck, perch: FREEWAY_YEAR })))
     this.root.add(group)
     this.tagSpan(group, FREEWAY_YEAR, null)
     this.freeway = freeway
@@ -705,6 +708,7 @@ export class World {
     let y = -Infinity
     for (const deck of this.decksBy(x, z)) {
       const top = deckTop(deck, x, z)
+      if (deck.perch && (refY === null || refY < top - 0.9 || this.eraYear < deck.perch)) continue
       if (top > y && !(deck.over && refY !== null && refY < top - HEADROOM)) y = top
     }
     return y
@@ -723,13 +727,14 @@ export class World {
     const street = this.pavement.at(x, z)
     // In a creek, with the street overhead.
     const beneath = street !== null && refY !== null && Math.max(refY, low) < street - HEADROOM
-    let ground = Math.max(street === null || beneath ? low : street, this.deckAt(x, z, refY))
+    const deck = this.deckAt(x, z, refY)
+    let ground = Math.max(street === null || beneath ? low : street, deck)
     const over = this.bart?.over(x, z) ?? null
     // Before the station came, there was no hall to stand in.
     if (over !== null && this.eraYear < BART_YEAR) ground = over
     const road = this.highway(x, z) ?? over
     if (road === null) return ground
-    return (refY === null ? road <= ground + 2.4 : refY > road - 2.1) ? road : ground
+    return (refY === null ? road <= ground + 2.4 : refY > road - 2.1) ? Math.max(road, deck) : ground
   }
 
   /** The underside of a small bridge over someone at height `y`, or Infinity in the open. */
