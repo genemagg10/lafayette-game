@@ -183,7 +183,7 @@ class Threads {
 }
 
 /** Seen from `from` metres on, and gone by `to`. */
-function threadMaterial(from: number, fade: number, to: number): MeshBasicNodeMaterial {
+export function threadMaterial(from: number, fade: number, to: number): MeshBasicNodeMaterial {
   const mat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide })
   mat.forceSinglePass = true
   const way = attribute<'vec4'>('aWay', 'vec4')

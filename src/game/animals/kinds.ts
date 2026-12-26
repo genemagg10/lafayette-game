@@ -31,8 +31,8 @@ export const KINDS = {
   buck: { shape: () => deer('buck'), rest: crouch, size: 1.1 },
   fawn: { shape: () => deer('fawn'), rest: crouch, size: 0.58 },
   golden: { shape: () => dog({ fur: 0xc08a4e, belly: 0xdcb67e, shaggy: 1, ear: 'drop', collar: 0x2f6fb0 }), rest: crouch, size: 1 },
-  lab: { shape: () => dog({ fur: 0x25211f, belly: 0x2b2624, shaggy: 0, ear: 'drop', collar: 0xc23b32 }), rest: crouch, size: 0.98 },
-  shepherd: { shape: () => dog({ fur: 0x8a6a48, belly: 0xc9aa7e, shaggy: 0.6, ear: 'up', collar: 0x3b3b40 }), rest: crouch, size: 1.02 },
+  lab: { shape: () => dog({ fur: 0x3a3431, belly: 0x423a35, shaggy: 0, ear: 'drop', collar: 0xc23b32 }), rest: crouch, size: 0.98 },
+  shepherd: { shape: () => dog({ fur: 0x9c7346, belly: 0xcbaa7a, shaggy: 0.6, ear: 'up', collar: 0xb8452f, saddle: 0x322a24, mask: 0x2c2520 }), rest: crouch, size: 1.02 },
   squirrel: { shape: squirrel, rest: crouch, size: 1.05 },
 } satisfies Record<string, Kind>
 export type KindName = keyof typeof KINDS

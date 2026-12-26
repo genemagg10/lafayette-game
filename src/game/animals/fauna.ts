@@ -8,6 +8,7 @@ import type { Quality } from '../pipeline.ts'
 import type { Voice } from '../voices.ts'
 import type { World } from '../world.ts'
 import { Deer } from './deer.ts'
+import { Dog, Leashes, type Keeper } from './dog.ts'
 import { CROWS, Flock, GEESE, PIGEONS, TURKEYS, type Manners } from './flock.ts'
 import { Herd } from './herd.ts'
 import { KINDS, type KindName } from './kinds.ts'
@@ -47,12 +48,17 @@ const COATS: Partial<Record<KindName, readonly Color[]>> = { small: SMALL, pigeo
 
 export class Fauna implements Country {
   readonly root = new Group()
+  /** People out with a dog. */
+  keepers: (() => Iterable<Keeper>) | null = null
+  /** Cars standing or rolling near a spot. */
+  cars: ((x: number, z: number, reach: number) => Iterable<{ x: number; z: number }>) | null = null
   private readonly world: World
   private readonly camera: Camera
   private readonly speak: (voice: Voice, at: { x: number; y: number; z: number }, loud: number) => unknown
   private readonly herds = new Map<KindName, Herd>()
   private readonly bands: { band: Band; key: string; habitat: Habitat }[] = []
   private readonly habitats: Habitat[]
+  private readonly leashes = new Leashes(6)
   private crowd = CROWD.high
   private look = 0
   private next = 0
@@ -65,6 +71,7 @@ export class Fauna implements Country {
     this.camera = camera
     this.speak = speak
     this.root.name = 'animals'
+    this.root.add(this.leashes)
     this.habitats = this.places()
   }
 
@@ -116,8 +123,13 @@ export class Fauna implements Country {
     const { world } = this
     if (!world.height.inBounds(x, z, MARGIN) || this.cover(x, z) === null || world.barred(x, z)) return false
     if (Math.abs(world.surface(x, z, y) - y) > 0.95 || world.blockers.resolve(x, z, 0.35, y).hit) return false
-    for (const car of world.parked(x, z, 3)) if (Math.hypot(car.x - x, car.z - z) < 2.1) return false
+    for (const cars of [world.parked(x, z, 3), this.cars?.(x, z, 4) ?? []]) for (const car of cars) if (Math.hypot(car.x - x, car.z - z) < 2.1) return false
     return true
+  }
+
+  ease(x: number, z: number, r: number, y: number): { x: number; z: number } {
+    const at = this.world.blockers.resolve(x, z, r, y)
+    return { x: at.x, z: at.z }
   }
 
   unseen(x: number, z: number): boolean {
@@ -233,6 +245,7 @@ export class Fauna implements Country {
       else this.settle(this.habitats[this.next++ % this.habitats.length], now, false)
       this.wires(now, jumped)
       this.sky(now)
+      this.walkies(now)
     }
     this.draw()
   }
@@ -329,6 +342,53 @@ export class Fauna implements Country {
     this.bands.push({ band: new Skein(Array.from({ length: Math.round(geese ? between(8, 13) : between(9, 18)) }, () => this.animal(geese ? 'goose' : 'crow')), from, heading, this), key: 'passing', habitat: this.inSky })
   }
 
+  private readonly onLeash: Habitat = { name: 'dogs', cell: 0, near: 0, far: 0, most: 6, chance: () => 1, fits: () => true, make: () => null }
+
+  /** Dogs go where their people go. */
+  private walkies({ you }: Now): void {
+    for (const keeper of this.keepers?.() ?? []) {
+      const { name, breed, tint } = keeper.pet
+      if (!keeper.out || Math.hypot(keeper.x - you.x, keeper.z - you.z) > 115 || this.bands.some((it) => it.key === name)) continue
+      const dog = this.animal(breed)
+      if (tint) dog.tint.setRGB(...tint)
+      this.bands.push({ band: new Dog(dog, keeper, this), key: name, habitat: this.onLeash })
+    }
+  }
+
+  private get dogs(): Dog[] {
+    return this.bands.flatMap(({ band }) => (band instanceof Dog && band.keeper.out ? [band] : []))
+  }
+
+  /** A dog close enough to pet. */
+  dogAt(x: number, y: number, z: number): Dog | null {
+    let best: Dog | null = null
+    for (const dog of this.dogs) {
+      const { x: u, y: v, z: w } = dog.members[0]
+      if (Math.hypot(u - x, w - z) < 1.75 && Math.abs(v - y) < 1 && (!best || Math.hypot(u - x, w - z) < Math.hypot(best.x - x, best.z - z))) best = dog
+    }
+    return best
+  }
+
+  /** Somebody new that you can see well from where you are. */
+  meeting({ x, z }: { x: number; z: number }, knows: (kind: KindName) => boolean): KindName | null {
+    for (const { band } of this.bands) {
+      const kind = band.members[0].kind
+      const high = band instanceof Soarers
+      if (knows(kind) || Math.hypot(band.x - x, band.z - z) > (high ? 90 : 26)) continue
+      if (band.members.some((it) => Math.hypot(it.x - x, it.z - z) < (high ? 90 : 15) && this.framed(it))) return kind
+    }
+    return null
+  }
+
+  /** Whether an animal is in the picture, away from its edges and not behind a wall. */
+  private framed({ x, y, z, size }: Animal): boolean {
+    const at = this.gaze.set(x, y + 0.3 * size, z).project(this.camera)
+    if (at.z > 1 || Math.abs(at.x) > 0.72 || Math.abs(at.y) > 0.72) return false
+    const { position } = this.camera
+    for (let k = 0.15; k < 0.95; k += 0.1) if ((this.world.blockers.roofAt(position.x + (x - position.x) * k, position.z + (z - position.z) * k) ?? -Infinity) > position.y + (y - position.y) * k) return false
+    return true
+  }
+
   private draw(): void {
     const { position } = this.camera
     for (const herd of this.herds.values()) herd.begin()
@@ -338,6 +398,7 @@ export class Fauna implements Country {
       for (const animal of band.members) this.herds.get(animal.kind)?.put(animal, animal.tint)
     }
     for (const herd of this.herds.values()) herd.send()
+    this.leashes.update(this.dogs)
   }
 
   /** Nobody about, as in a memory. */
@@ -365,7 +426,7 @@ export class Fauna implements Country {
     for (const { band } of this.bands) {
       if (Math.hypot(band.x - x, band.z - z) > 45) continue
       const best = band.members.reduce((a, b) => (Math.hypot(b.x - x, b.z - z) < Math.hypot(a.x - x, a.z - z) ? b : a))
-      into.push({ at: best, lift: 0.3 * best.size, pull: 1.7, reach: 26, mood: 'warm' })
+      into.push({ at: best, lift: (band instanceof Dog ? 0.66 : 0.3) * best.size, pull: 1.7, reach: 26, mood: 'warm' })
     }
   }
 }

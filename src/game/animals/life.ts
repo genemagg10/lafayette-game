@@ -35,6 +35,8 @@ export interface Country {
   open(x: number, z: number, y: number): boolean
   /** Asphalt that cars use. */
   road(x: number, z: number, y: number): boolean
+  /** The nearest spot to this one where something `r` metres round fits. */
+  ease(x: number, z: number, r: number, y: number): { x: number; z: number }
   /** Whether the reservoir covers a spot, deep enough to swim. */
   deep(x: number, z: number): boolean
   /** Height of the reservoir. */

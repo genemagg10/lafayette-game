@@ -34,6 +34,8 @@ const ACTS = {
   straps: { long: 4.6, up: 0.7, down: 0.7 },
   /** Weight on one leg, the other heel tapping. */
   tap: { long: 3, up: 0.4, down: 0.45 },
+  /** A hand on a dog's head, back and forth. */
+  pat: { long: 2.7, up: 0.4, down: 0.5 },
 }
 export type Act = keyof typeof ACTS
 
@@ -112,6 +114,24 @@ export class Manner {
     this.act = act
     this.actT = 0
     this.free = 1
+  }
+
+  /** What a hand is on, while there is something to pet. */
+  friend: { readonly head: THREE.Vector3 } | null = null
+
+  /** Put a hand on somebody's head for a while. */
+  pat(friend: { readonly head: THREE.Vector3 }): void {
+    this.friend = friend
+    this.look({ get at() { return friend.head }, lift: 0 }, ACTS.pat.long, 'glad')
+    if (calm?.matches) return
+    // Whatever else the kid was doing can wait.
+    this.act = 'pat'
+    this.actT = 0
+    this.free = 1
+  }
+
+  get patting(): boolean {
+    return this.act === 'pat'
   }
 
   /** How far an act has taken over, 0 to 1. */
@@ -264,6 +284,14 @@ export class Manner {
       const sway = Math.sin(t * 2.1) * 0.012
       for (const [side, out] of SIDES) reach(body, side, v(out * 0.115, 0.03 + sway * 0.3, -0.14), { elbow: v(out * 0.6, -1, 0.25), fingers: v(out * -0.3, 1, 0.12), palm: v(out * -0.2, 0, 1) }, k)
       b.pelvis.rotation.z += sway * k
+    } else if (act === 'pat') {
+      if (!this.friend) return
+      b.spine_01.rotation.x -= 0.22 * k
+      b.spine_02.rotation.x -= 0.2 * k
+      b.spine_03.updateWorldMatrix(true, false)
+      // The wrist is a little above the head and nearer than the fingers.
+      const to = b.spine_03.worldToLocal(this.friend.head.clone()).add(v(0, 0.05, 0.09 + Math.sin(t * 9) * 0.045))
+      reach(body, 'r', to, { elbow: v(0.7, 0.1, 1), fingers: v(-0.15, -0.35, -1), palm: v(0, -1, 0.35) }, k)
     } else {
       // The right heel stays put and the toes tap.
       const beat = Math.max(0, Math.sin((t - 0.4) * 8.5)) * smoothstep(t, 0.4, 0.6) * (1 - smoothstep(t, 2.3, 2.6))

@@ -36,6 +36,8 @@ interface LegPlan {
   hoof?: number
   coat: number
   trunk: Trunk
+  /** How far the knee and the hock turn as the leg folds. */
+  fold?: readonly [number, number]
 }
 
 /** A pair of legs. Folding bends the elbow one way and the wrist the other, as it does on every one of these. */
@@ -44,8 +46,8 @@ function limbs(beast: Flesh, plan: LegPlan, hips: readonly [number, number], fol
   const [hipL, hipR] = beast.pair(a, Turn.nod, ...hips)
   const [midL, midR] = beast.pair(b, Turn.nod, ...folds)
   const [lowL, lowR] = beast.pair(c, Turn.nod, ...folds)
-  // The hind leg's hock folds forward and its knee back. The foreleg's wrist folds back and its elbow a little forward.
-  const [mid, low] = back ? [-0.55, 0.85] : [0.35, -1]
+  // The hind leg's hock folds forward as much as its knee folds back. The foreleg's wrist folds back and its elbow a little forward.
+  const [mid, low] = plan.fold ?? (back ? [-0.9, 0.85] : [0.35, -1])
   const [upper, lower, foot] = plan.colors
   const pale = plan.pale ?? upper
   const [t0, t1, t2, t3, t4] = plan.thick
@@ -198,24 +200,26 @@ export interface Breed {
   shaggy: number
   ear: 'drop' | 'up'
   collar: number
+  /** Darker along the back and on the face. */
+  saddle?: number
+  mask?: number
 }
 
 /** A dog about the size of a retriever. */
-export function dog({ fur: back, belly, shaggy, ear, collar }: Breed): Flesh {
+export function dog({ fur: back, belly, shaggy, ear, collar, saddle = back, mask = back }: Breed): Flesh {
   const beast = new Flesh()
   const fur = Coat.fur + 0.5
-  const sit = beast.hinge([0, 0.46, -0.1], Turn.nod, Paw.sit)
   const deep = shaggy * 0.03
   beast.tube([
     { y: 0.43, z: -0.29, w: 0.035, h: 0.05, top: back, side: back, low: belly },
     { y: 0.425, z: -0.265, w: 0.075, h: 0.1, top: back, side: back, low: belly },
-    { y: 0.42 - deep / 2, z: -0.18, w: 0.095, h: 0.135 + deep / 2, top: back, side: back, low: belly },
-    { y: 0.42 - deep / 2, z: -0.05, w: 0.105, h: 0.13 + deep / 2, top: back, side: back, low: belly, hold: [0.1] },
-    { y: 0.435, z: 0.1, w: 0.09, h: 0.105, top: back, side: back, low: belly, hold: [0.6] },
-    { y: 0.445, z: 0.23, w: 0.088, h: 0.11, top: back, side: back, low: belly, hold: [1] },
-    { y: 0.445, z: 0.3, w: 0.06, h: 0.085, top: back, side: back, low: back, hold: [1] },
-    { y: 0.455, z: 0.325, w: 0.02, h: 0.03, top: back, hold: [1] },
-  ], { joints: [sit], coat: fur, sides: 12, between: 2 })
+    { y: 0.42 - deep / 2, z: -0.18, w: 0.095, h: 0.135 + deep / 2, top: saddle, side: back, low: belly },
+    { y: 0.42 - deep / 2, z: -0.05, w: 0.105, h: 0.13 + deep / 2, top: saddle, side: back, low: belly },
+    { y: 0.435, z: 0.1, w: 0.09, h: 0.105, top: saddle, side: back, low: belly },
+    { y: 0.445, z: 0.23, w: 0.088, h: 0.11, top: saddle, side: back, low: belly },
+    { y: 0.445, z: 0.3, w: 0.06, h: 0.085, top: back, side: back, low: back },
+    { y: 0.455, z: 0.325, w: 0.02, h: 0.03, top: back },
+  ], { coat: fur, sides: 12, between: 2 })
 
   const neck = beast.hinge([0, 0.48, -0.23], Turn.nod, Paw.neck)
   const head = beast.hinge([0, 0.64, -0.335], Turn.nod, Paw.head)
@@ -236,10 +240,10 @@ export function dog({ fur: back, belly, shaggy, ear, collar }: Breed): Flesh {
     { y: 0.67, z: -0.29, w: 0.034, h: 0.036, top: back, hold: all },
     { y: 0.682, z: -0.325, w: 0.06, h: 0.058, top: back, hold: all },
     { y: 0.677, z: -0.375, w: 0.061, h: 0.057, top: back, side: back, low: back, hold: all },
-    { y: 0.658, z: -0.415, w: 0.044, h: 0.043, top: back, side: back, low: belly, hold: all },
-    { y: 0.645, z: -0.45, w: 0.034, h: 0.034, top: back, side: back, low: belly, hold: all },
-    { y: 0.639, z: -0.495, w: 0.029, h: 0.028, top: back, side: belly, low: belly, hold: all },
-    { y: 0.637, z: -0.512, w: 0.019, h: 0.019, top: back, side: belly, low: belly, hold: all },
+    { y: 0.658, z: -0.415, w: 0.044, h: 0.043, top: mask, side: mask, low: belly, hold: all },
+    { y: 0.645, z: -0.45, w: 0.034, h: 0.034, top: mask, side: mask, low: belly, hold: all },
+    { y: 0.639, z: -0.495, w: 0.029, h: 0.028, top: mask, side: mask === back ? belly : mask, low: belly, hold: all },
+    { y: 0.637, z: -0.512, w: 0.019, h: 0.019, top: mask, side: mask === back ? belly : mask, low: belly, hold: all },
   ], { joints: top, coat: Coat.fur + 0.3, sides: 11, between: 2 })
   // Nose, and a mouth that opens to pant.
   beast.tube([
@@ -255,7 +259,7 @@ export function dog({ fur: back, belly, shaggy, ear, collar }: Breed): Flesh {
   ], { joints: [neck, look, jaw], coat: Coat.shine + 0.2, sides: 8, between: 1 })
   eyes(beast, [0.037, 0.69, -0.411], 0.0098, top, 0x1d0f08)
   const turn = beast.pair([0.045, 0.715, -0.325], ear === 'up' ? Turn.yaw : Turn.roll, Paw.ears)
-  if (ear === 'up') ears(beast, { root: [0.034, 0.72, -0.325], tip: [0.055, 0.805, -0.32], wide: 0.06, cup: 0.5, out: back, inside: 0xc99c88, joints: [neck, head], turn })
+  if (ear === 'up') ears(beast, { root: [0.034, 0.72, -0.325], tip: [0.055, 0.805, -0.32], wide: 0.06, cup: 0.5, out: mask, inside: 0xc99c88, joints: [neck, head], turn })
   else {
     const flap = (y: number, z: number, x: number): Spot => ({ at: [x, y, z], top: back, under: 0xb98a78, hold: [1, 1, 1] })
     beast.sheet([
@@ -284,9 +288,9 @@ export function dog({ fur: back, belly, shaggy, ear, collar }: Breed): Flesh {
   const bush = 1 + shaggy * 1.1
   beast.tube([
     { y: 0.5, z: 0.295, w: 0.022, h: 0.024, top: back, side: back, low: belly, hold: [-0.4, 0.5] },
-    { y: 0.485, z: 0.37, w: 0.018, h: 0.022 * bush, top: back, side: back, low: belly, hold: [-1, 0.9] },
-    { y: 0.455, z: 0.46, w: 0.016, h: 0.024 * bush, top: back, side: back, low: belly, hold: [-1.1, 1.1] },
-    { y: 0.44, z: 0.545, w: 0.011, h: 0.015 * bush, top: back, side: back, low: belly, hold: [-1.25, 1.25] },
+    { y: 0.485, z: 0.37, w: 0.018, h: 0.022 * bush, top: saddle, side: back, low: belly, hold: [-1, 0.9] },
+    { y: 0.455, z: 0.46, w: 0.016, h: 0.024 * bush, top: saddle, side: back, low: belly, hold: [-1.1, 1.1] },
+    { y: 0.44, z: 0.545, w: 0.011, h: 0.015 * bush, top: saddle, side: back, low: belly, hold: [-1.25, 1.25] },
     { y: 0.442, z: 0.585, w: 0.003, h: 0.004, top: back, hold: [-1.3, 1.3] },
   ], { joints: [tail, wag], coat: fur, sides: 8, between: 2 })
   return beast
@@ -325,7 +329,7 @@ export function squirrel(): Flesh {
       trunk: [0.066, 0.034, 0.038],
       joints: [[x, y, z], [x + 0.004, y * 0.62, z - (back_ ? long * 0.35 : -long * 0.2)], [x + 0.004, y * 0.3, z + (back_ ? long * 0.3 : -long * 0.05)], [x + 0.004, 0.006, z + (back_ ? long * 0.15 : -long * 0.1)]],
       thick: [[thick, thick * 1.7], [thick * 0.6, thick * 0.85], [thick * 0.32, thick * 0.38], [thick * 0.28, thick * 0.34], [thick * 0.42, thick * 0.62]],
-      colors: [back, back, belly], pale: belly, coat: fur,
+      colors: [back, back, belly], pale: belly, coat: fur, fold: back_ ? [-0.55, 0.85] : undefined,
     }, hips, folds, back_)
   small(0.02, 0.055, -0.055, 0.05, 0.0125, [Paw.foreL, Paw.foreR], [Paw.foldFL, Paw.foldFR], false)
   small(0.026, 0.06, 0.055, 0.075, 0.02, [Paw.hindL, Paw.hindR], [Paw.foldHL, Paw.foldHR], true)

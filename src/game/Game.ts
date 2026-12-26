@@ -10,6 +10,8 @@ import { unpack } from './unpack.ts'
 import { World } from './world.ts'
 import { Ambience, type Underfoot } from './ambience.ts'
 import { Fauna } from './animals/fauna.ts'
+import type { Dog } from './animals/dog.ts'
+import { Neighbors } from './animals/notes.ts'
 import { Cover } from './ground.ts'
 import { Walker, type FlightInput } from './actor.ts'
 import { Bike, Car, Helicopter, NO_HANDS, Wagon, type VehicleInput } from './vehicles.ts'
@@ -532,7 +534,46 @@ export class Game {
     world.finished.push(fauna.root)
     fauna.setQuality(this.quality)
     this.traffic.beasts = (x, z, reach) => fauna.underfoot(x, z, reach)
+    fauna.keepers = () => this.traffic.keepers()
+    fauna.cars = (x, z, reach) => this.traffic.rolling(x, z, reach)
     this.fauna = fauna
+  }
+
+  private readonly neighbors = new Neighbors()
+  /** Seconds until the next look for an animal you have not met. */
+  private lookout = 4
+
+  /** Say who that is, the first time you see one well. */
+  private introduce(dt: number, pos: { x: number; z: number; speed: number }): void {
+    const { fauna, neighbors } = this
+    this.lookout -= dt
+    if (this.lookout > 0 || !fauna) return
+    this.lookout = 0.4
+    if (pos.speed > 6 || this.portals?.inside || this.fun?.busy || neighbors.wild === neighbors.total) return
+    const kind = fauna.meeting(pos, (it) => neighbors.knows(it))
+    const note = kind && neighbors.meet(kind)
+    if (!note) return
+    // One at a time.
+    this.lookout = 14
+    this.hud.showStory({ kicker: `Wild neighbors, ${neighbors.wild} of ${neighbors.total}`, title: note.name, line: note.line })
+    this.rewards.add(1)
+  }
+
+  /** A dog within reach of somebody on foot. */
+  private dogHere(): Dog | null {
+    const { walker } = this
+    if (this.ride !== 'foot' || walker.flying || walker.swimming || this.portals?.inside || walker.manner.patting) return null
+    return this.fauna?.dogAt(walker.x, walker.y, walker.z) ?? null
+  }
+
+  private pet(dog: Dog): void {
+    const { name } = dog.keeper.pet
+    dog.pat()
+    this.walker.manner.pat(dog)
+    if (this.neighbors.add(name)) {
+      this.hud.toast(`This is ${name}. ${name} is a very good dog.`)
+      this.rewards.grant(1, 'New friend +1')
+    } else this.hud.toast([`${name} remembers you.`, `${name} leans on your leg.`, `${name}’s tail is going very fast.`][Math.floor(Math.random() * 3)], 3)
   }
 
   /** What the kid is walking on. */
@@ -996,7 +1037,10 @@ export class Game {
     this.traffic.hour = this.atmo.minutes / 60
     if (this.mode === 'play') this.traffic.update(dt, this.atmo.time, pos.x, pos.z, pos.y, this.ride === 'foot', this.mover())
     else this.traffic.hold()
-    if (playing) this.stir(dt, pos)
+    if (playing) {
+      this.stir(dt, pos)
+      this.introduce(dt, pos)
+    }
     if (this.mode === 'title' && !this.picking) {
       this.milo.group.visible = false
       this.juniper.group.visible = false
@@ -1368,6 +1412,11 @@ export class Game {
     const ride = this.nearestRide()
     if (ride) {
       this.mount(ride, true)
+      return
+    }
+    const dog = this.dogHere()
+    if (dog) {
+      this.pet(dog)
       return
     }
     const offer = this.garage.offer(this.walker.x, this.walker.z, this.walker.y)
@@ -1772,8 +1821,9 @@ export class Game {
     const line = this.portals?.inside ? null : this.traffic.buses
     const bus = !todo && !portal.use ? this.busHere() : null
     const stop = this.ride === 'foot' && !flying && !bus && !near && !todo ? (line?.stopAt(pos.x, pos.z, 5) ?? null) : null
-    const offer = this.ride === 'foot' && !flying && !bus && !stop && !near && !clock && !this.portals?.inside ? this.garage.offer(pos.x, pos.z, pos.y) : null
-    const pill = portal.use ?? todo ?? (aboard?.bus ? (aboard.bus.open > 0 ? 'Get off' : aboard.rung ? 'Stay on' : 'Ring the bell') : bus ? 'Ride the bus' : offer ? `Borrow this ${CAR_NAMES[offer.kind]}` : clock ? 'Town clock' : near ? `Hop on ${this.rideName(near)}` : swap ? 'Hop out' : this.ride !== 'foot' ? 'Hop out' : null)
+    const dog = !todo && !portal.use && !bus && !near && !clock ? this.dogHere() : null
+    const offer = this.ride === 'foot' && !flying && !bus && !stop && !near && !clock && !dog && !this.walker.manner.patting && !this.portals?.inside ? this.garage.offer(pos.x, pos.z, pos.y) : null
+    const pill = portal.use ?? todo ?? (aboard?.bus ? (aboard.bus.open > 0 ? 'Get off' : aboard.rung ? 'Stay on' : 'Ring the bell') : bus ? 'Ride the bus' : dog ? `Pet ${dog.keeper.pet.name}` : offer ? `Borrow this ${CAR_NAMES[offer.kind]}` : clock ? 'Town clock' : near ? `Hop on ${this.rideName(near)}` : swap ? 'Hop out' : this.ride !== 'foot' ? 'Hop out' : null)
     this.hud.setUseLabel(pill)
     const wheels = this.ride !== 'foot' && this.ride !== 'heli' && !aboard
     this.hud.setContext(flying || this.ride === 'heli' ? 'Up' : this.active instanceof Car ? 'Drift' : this.ride === 'bike' ? 'Hop' : wheels || aboard ? null : 'Jump')
@@ -1789,6 +1839,10 @@ export class Game {
       ? this.busNote(aboard, aboard.bus, touch)
       : bus
       ? `${touch ? 'The' : 'Press E to ride the'} 6 to ${this.busBound(bus)}`
+      : dog
+      ? touch
+        ? ''
+        : `Press E to pet ${dog.keeper.pet.name}`
       : stop && line
       ? this.stopNote(stop, line)
       : near
@@ -1845,7 +1899,7 @@ export class Game {
       weather: `${weather}${this.atmo.season === 'summer' ? '' : this.atmo.season === 'winter' ? ' · winter hills' : ' · spring hills'}`,
       place,
       area: this.portals?.label ? '' : whereabouts(pos.x, pos.z, this.eraId === 'today', where),
-      found: `Places ${places.found}/${places.total} · Keepsakes ${keeps.found}/${keeps.total}`,
+      found: `Places ${places.found}/${places.total} · Keepsakes ${keeps.found}/${keeps.total} · Wild neighbors ${this.neighbors.wild}/${this.neighbors.total}`,
       prompt,
       hint,
       speed,

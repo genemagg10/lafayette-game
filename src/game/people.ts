@@ -172,6 +172,13 @@ export class Person {
     b.head.rotation.z += out * 0.07 * up
   }
 
+  /** A leash in the right hand, laid over the pose. `pull` is how tight it is. */
+  lead(pull: number): void {
+    const { upperarm_r: upper, lowerarm_r: lower } = this.bone
+    upper.rotation.set(0.1 + pull * 0.45 + upper.rotation.x * 0.25, 0, 0.09)
+    lower.rotation.set(0.72 - pull * 0.35, 0, 0)
+  }
+
   /** Weight shifting from foot to foot, and breath. */
   idle(time: number): void {
     const b = this.bone

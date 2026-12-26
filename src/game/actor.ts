@@ -526,6 +526,10 @@ export class Walker {
       }
     }
 
+    const { friend, patting } = this.manner
+    // Face whoever is being petted.
+    if (friend && patting && this.speed < 0.3) this.heading += clamp(wrapAngle(headingFromForward(friend.head.x - this.x, friend.head.z - this.z) - this.heading), -1, 1) * Math.min(1, dt * 7)
+
     let nx = this.x + this.vx * dt
     let nz = this.z + this.vz * dt
     const resolved = world.blockers.resolve(nx, nz, 0.34, this.y)

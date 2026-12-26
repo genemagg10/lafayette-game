@@ -82,6 +82,19 @@ export function pace(pose: Pose, gait: Gait, step: number, much: number): void {
   }
 }
 
+/** Nose up and metres down that go with a dog's sit. */
+export const SIT = { pitch: 0.72, lift: -0.05 } as const
+
+/** A dog on its haunches, front legs straight. The whole body tips up by `SIT.pitch` as well. */
+export function sitting(pose: Pose, much: number): void {
+  if (much < 0.01) return
+  for (const leg of [Paw.foreL, Paw.foreR]) pose[leg] -= SIT.pitch * much
+  for (const leg of [Paw.hindL, Paw.hindR]) pose[leg] += 0.75 * much
+  for (const fold of [Paw.foldHL, Paw.foldHR]) pose[fold] += 1.7 * much
+  pose[Paw.neck] -= 0.28 * much
+  pose[Paw.head] -= 0.32 * much
+}
+
 /** Mouth in the grass. */
 export function graze(pose: Pose, t: number, down: number): void {
   pose[Paw.neck] -= (1.72 + wave(t * 0.9) * 0.05) * down
