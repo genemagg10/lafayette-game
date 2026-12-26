@@ -68,6 +68,8 @@ const FREEWAY_YEAR = 1957
 /** When the station opened. */
 /** Signals on mast arms, and these signs. */
 const SIGNAL_YEAR = 1958
+/** When a scout put up signs at the creeks. */
+const CREEK_SIGNS_YEAR = 2024
 
 /** The blocks with brick pavements and black acorn lamps: the boulevard's core and the streets round the plaza. */
 function inPaved(x: number, z: number): boolean {
@@ -1077,7 +1079,20 @@ export class World {
     return this.built.has(key) || this.empty.has(key)
   }
 
-  placeName(x: number, z: number): string {
+  /** Whether somebody up at `y` is down by the ground, and not on a bridge over it. */
+  private below(x: number, z: number, y: number, room: number): boolean {
+    const deck = this.height.span(x, z)
+    return y < this.height.sample(x, z) + room && (deck === null || y < deck - 0.4)
+  }
+
+  /** Whether feet or wheels are in the water of a creek. */
+  wading(x: number, z: number, y: number): boolean {
+    return this.memoryFloor === null && (this.creeks?.shore(x, z) ?? 1) < -0.1 && this.below(x, z, y, 0.5)
+  }
+
+  placeName(x: number, z: number, y: number): string {
+    const creek = this.creeks?.name(x, z)
+    if (creek && this.below(x, z, y, 3)) return creek
     let best = 220 * 220
     let name = ''
     for (const p of this.meta.places) {
@@ -1384,6 +1399,7 @@ export class World {
     yield* posts.build(file, this.height)
     this.root.add(posts.root)
     this.tagSpan(posts.root, SIGNAL_YEAR, null)
+    if (posts.brooks) this.tagSpan(posts.brooks, CREEK_SIGNS_YEAR, null)
     if (posts.halos) this.glare.push(posts.halos)
   }
 

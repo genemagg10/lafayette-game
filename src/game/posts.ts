@@ -28,6 +28,8 @@ export interface PostsFile {
   /** x, z, away from the road. */
   seats: number[][]
   pots: number[][]
+  /** x, z, the way the street runs, and the creek under it. */
+  creeks: number[][]
 }
 
 /** One approach to a junction with lights. */
@@ -224,11 +226,39 @@ function lettered(ink: Ink, name: string, h: number): { cell: Cell; aspect: numb
   return { cell, aspect: w / h }
 }
 
+/** The name of a creek over its water, on one line or two. */
+function brook(ink: Ink, name: string): Cell {
+  const [w, h] = [228, 130]
+  const words = name.split(' ')
+  const kind = words.pop() ?? ''
+  const main = words.join(' ')
+  const size = Math.min(44, (44 * (w - 34)) / ink.measure(`700 44px ${UI_FONT}`, main))
+  return ink.cell(w, h, (g) => {
+    g.lineWidth = 4
+    g.beginPath()
+    g.roundRect(5, 5, w - 10, h - 10, 12)
+    g.stroke()
+    g.textAlign = 'center'
+    g.font = `700 ${size}px ${UI_FONT}`
+    g.fillText(main, w / 2, 50)
+    g.font = `600 27px ${UI_FONT}`
+    g.fillText(kind, w / 2, 79)
+    g.lineCap = 'round'
+    for (const y of [92, 104]) {
+      g.beginPath()
+      for (let x = 38; x <= w - 38; x += 2) g.lineTo(x, y + Math.sin((x - 38) * 0.165 + y) * 3.4)
+      g.stroke()
+    }
+  })
+}
+
 const STEEL = new THREE.Color(0x8b918f)
 const HOUSING = new THREE.Color(0x14171a)
 const PLINTH = new THREE.Color(0x9b968c)
 const SIGN_GREEN = new THREE.Color(0x0a6b4b)
 const STOP_RED = new THREE.Color(0xb3202c)
+const CREEK_BLUE = new THREE.Color(0x14506f)
+const TIMBER = new THREE.Color(0x5d4128)
 const TIN = new THREE.Color(0x9ba19f)
 
 /** Axes for someone reading a sign: to their right, up, and towards them. `dx, dz` is the way they are going. */
@@ -376,6 +406,8 @@ export class Posts {
   readonly signals: Signal[] = []
   readonly lenses = new Lenses()
   halos: Halos | null = null
+  /** The signs at the creeks. */
+  brooks: THREE.Object3D | null = null
   /** Every street lamp, with the ones on top of signal poles. */
   readonly lamps: Lamp[]
   /** Where traffic stops for a sign, and the way it is going. */
@@ -473,6 +505,19 @@ export class Posts {
       if (++n % 60 === 0) yield
     }
     yield
+    const brooks = new Metal()
+    const creeks = new Map<number, Cell>()
+    for (const [x, z, h, id] of file.creeks) {
+      const [dx, dz] = bearing(h)
+      const y = height.top(x, z)
+      const at = facing(x, y, z, dx, dz)
+      let cell = creeks.get(id)
+      if (!cell) creeks.set(id, (cell = brook(ink, file.names[id])))
+      brooks.box(at, 0, 0.8, 0, 0.05, 0.95, 0.05, TIMBER)
+      brooks.box(at, 0, 1.42, 0, 0.43, 0.26, 0.062, TIMBER)
+      for (const s of [1, -1]) brooks.plate(facing(x, y, z, dx * s, dz * s), 0, 1.42, 0.066, 0.8, 0.456, cell, CREEK_BLUE)
+    }
+    yield
     const { lenses } = this
     const junctions = new Map<number, Metal>()
     const poles = new Set<string>()
@@ -492,14 +537,16 @@ export class Posts {
     yield
     const add = (metal: Metal, label: string, shadow: boolean) => {
       const geo = metal.geometry()
-      if (!geo) return
+      if (!geo) return null
       const mesh = new THREE.Mesh(geo, material)
       mesh.name = label
       mesh.castShadow = shadow
       mesh.receiveShadow = true
       this.root.add(mesh)
+      return mesh
     }
     add(signs, 'street-signs', false)
+    this.brooks = add(brooks, 'creek-signs', false)
     for (const metal of junctions.values()) add(metal, 'signals', true)
     const lamps = lenses.mesh(lensMaterial())
     lamps.name = 'signal-lamps'

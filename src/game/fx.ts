@@ -9,6 +9,8 @@ interface Mote {
   x: number
   y: number
   z: number
+  /** The ground under it. Smoke and spray thin out toward it, so that no edge shows. */
+  floor: number
   vx: number
   vy: number
   vz: number
@@ -30,11 +32,12 @@ const MARKS = 420
 /** Seconds a skid mark stays. */
 const FADE = 26
 
-export type Puff = 'smoke' | 'dust' | 'spark' | 'drop' | 'grass'
+export type Puff = 'smoke' | 'dust' | 'spray' | 'spark' | 'drop' | 'grass'
 
 const KINDS: Record<Puff, { size: number; grow: number; span: number; drag: number; fall: number; alpha: number; color: number }> = {
   smoke: { size: 0.55, grow: 4.2, span: 1.1, drag: 2.4, fall: -0.9, alpha: 0.34, color: 0xe9e6e1 },
   dust: { size: 0.5, grow: 3.6, span: 0.95, drag: 2.6, fall: 0.4, alpha: 0.36, color: 0xc7ad86 },
+  spray: { size: 0.5, grow: 3.2, span: 0.6, drag: 1.8, fall: 1.6, alpha: 0.2, color: 0xdde4e7 },
   spark: { size: 0.07, grow: 0.5, span: 0.42, drag: 0.6, fall: 15, alpha: 1, color: 0xffc46b },
   drop: { size: 0.13, grow: 0.8, span: 0.8, drag: 0.3, fall: 14, alpha: 0.7, color: 0xdcebf2 },
   grass: { size: 0.09, grow: 1, span: 0.75, drag: 0.8, fall: 12, alpha: 0.95, color: 0x6f7f3a },
@@ -45,7 +48,8 @@ export class Fx {
   private readonly motes: Mote[] = []
   private next = 0
   private readonly mesh: Instances
-  private readonly alpha: THREE.InstancedBufferAttribute
+  /** How thick each mote is, and how high over the ground its middle is, in sizes of its own. */
+  private readonly haze: THREE.InstancedBufferAttribute
   private readonly marks: THREE.Mesh
   private readonly spot: THREE.BufferAttribute
   private readonly ink: THREE.BufferAttribute
@@ -57,13 +61,14 @@ export class Fx {
   private readonly ahead = new THREE.Vector3()
 
   constructor(scene: THREE.Scene) {
-    for (let i = 0; i < MOTES; i++) this.motes.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, span: 1, size: 1, grow: 1, drag: 0, fall: 0, alpha: 0, streak: false, color: new THREE.Color() })
+    for (let i = 0; i < MOTES; i++) this.motes.push({ x: 0, y: 0, z: 0, floor: 0, vx: 0, vy: 0, vz: 0, life: 0, span: 1, size: 1, grow: 1, drag: 0, fall: 0, alpha: 0, streak: false, color: new THREE.Color() })
     const quad = new THREE.PlaneGeometry(1, 1)
-    this.alpha = new THREE.InstancedBufferAttribute(new Float32Array(MOTES), 1)
-    this.alpha.setUsage(THREE.DynamicDrawUsage)
-    quad.setAttribute('haze', this.alpha)
+    this.haze = new THREE.InstancedBufferAttribute(new Float32Array(MOTES * 2), 2)
+    this.haze.setUsage(THREE.DynamicDrawUsage)
+    quad.setAttribute('haze', this.haze)
     const soft = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false })
-    soft.opacityNode = smoothstep(1, 0.1, uv().sub(0.5).length().mul(2)).mul(attribute('haze', 'float') as never) as never
+    const haze = attribute('haze', 'vec2') as unknown as { x: Num; y: Num }
+    soft.opacityNode = smoothstep(1, 0.1, uv().sub(0.5).length().mul(2)).mul(haze.x).mul(smoothstep(0, 0.4, uv().y.sub(0.5).add(haze.y))) as never
     this.mesh = new Instances(quad, soft, MOTES).setUsage(THREE.DynamicDrawUsage)
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 4
@@ -100,6 +105,7 @@ export class Fx {
       const light = kind === 'spark' || kind === 'drop' || kind === 'grass'
       mote.x = x + Math.cos(way) * 0.12
       mote.y = y
+      mote.floor = light ? -99 : y - 0.12
       mote.z = z + Math.sin(way) * 0.12
       mote.vx = Math.cos(way) * out + vx
       mote.vz = Math.sin(way) * out + vz
@@ -190,16 +196,16 @@ export class Fx {
       frame.updateMatrix()
       this.mesh.setMatrixAt(n, frame.matrix)
       this.mesh.setColorAt(n, this.tint.copy(mote.color).multiplyScalar(mote.streak ? 2.6 : day))
-      this.alpha.setX(n, mote.alpha * Math.min(1, age * 9) * (1 - age))
+      this.haze.setXY(n, mote.alpha * Math.min(1, age * 9) * (1 - age), (mote.y - mote.floor) / size)
       n += 1
     }
     // Always at least one, unseen, so the shader is ready before the first slide.
     if (n === 0) {
-      this.alpha.setX(0, 0)
+      this.haze.setX(0, 0)
       n = 1
     }
     this.mesh.shown = n
     this.mesh.touch(n)
-    this.alpha.needsUpdate = true
+    this.haze.needsUpdate = true
   }
 }

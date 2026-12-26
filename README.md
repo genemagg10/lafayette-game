@@ -93,6 +93,7 @@ Streets, buildings, trees and hills are measured from public laser scans and aer
 - Paved trails follow the strip of asphalt the scan saw. The others keep the map's line. Footways, paths, and tracks are drawn at least 2.65 m wide, and steps at least 2.05 m, so a bike fits a path the map recorded as narrower.
 - The ground is a 3 m grid made from the same scan. Streets are level across and smooth along. Creeks run downhill in their channels, and out of sight where they pass under a street or a house.
 - Las Trampas, Lafayette, Happy Valley and the other creeks are crossed by 21 bridges, as long and as wide as the scan and the photographs show them, and you can walk along the creek underneath where there is room to stand. The decks of five of them show in the scan. How the railings look is a guess (`src/game/bridges.ts`).
+- 39 signs name the creeks where a street or a trail crosses one. The city chose 36 such places and a scout put up 21 signs; which places and how the signs look is not written anywhere, so ours are our own (`scripts/streets/creeksigns.py`).
 - The file has an edge. Inside a band about 64 m wide the hills ease you back along your walk, ride, or flight, and a line 12 m in keeps you on the heightfield. The note you get is that the real hills continue. There is no fail state for wandering, and flight is left intact.
 - Cars drive between the painted lines, follow at a distance, stop at red lights and stop signs, and brake for you. Freeway traffic does the same at freeway speed, and changes lanes to pass. People on the paths step around you. Nothing in traffic is allowed to hit you. Cars are solid, parked or moving. Hit one hard and it slides, then finds its place again.
 - The reservoir’s surface sits at the height where the elevation data puts its shoreline (134.7 m), which is below the level in the map data.
@@ -123,7 +124,7 @@ Shapes and heights come from the USGS 3DEP laser scan of 2018, colors from USDA 
 | `public/assets/map/land.webp` | The hills, woods and lawns the map is drawn on |
 | `public/data/atlas.json` | Places on the map with their badges, and the outlines of parks, fields and school grounds |
 | `public/data/addresses.json` | House numbers by street, for the map's search |
-| `public/data/posts.json` | Signals, stop signs, street name signs, lamps, benches and planters |
+| `public/data/posts.json` | Signals, stop signs, street and creek name signs, lamps, benches and planters |
 | `public/data/fixtures.json` | Utility poles and their wires, hydrants, bus stops and the way of bus 6, docks and boats, and the trees that wear December lights |
 | `public/data/walked-{n}.lft` | Carries walked streets over from an older road list |
 | `public/data/chunks.json` | Source bake for buildings and parking. The game streams the packed tiles instead. |

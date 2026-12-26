@@ -64,10 +64,12 @@ Nothing is taken from Google or Apple.
 19. **Creeks.** Cells of 3 m, and trees too thick for the laser, had filled in 29% of the beds. `creeks.py` lets the
    water only ever fall on its way downstream and digs the ground out below it, but not under a street, a trail or a
    house. The game digs out the creeks under its bridges itself (`src/game/bridges.ts`).
+20. **Creek signs.** `creeksigns.py` finds where a street with a name, a trail or a walk crosses a creek with a name
+    and stands a sign on the closest free ground beside it.
 
 After any change to the streets run `stalls.py`, `islands.py`, `patch.py`, `walks.py`, `ramps.py`, `middles.py`,
 `stalls.py` without the heights, which only moves cars, and `clear.py`, in this order, then bake the bus line. All of
-them can be run again, and so can `creeks.py`. How far a sidewalk really goes is settled in the game: `fit` in `pavement.ts` stops each one
+them can be run again, and so can `creeks.py` and `creeksigns.py`. How far a sidewalk really goes is settled in the game: `fit` in `pavement.ts` stops each one
 where the walk across from it begins, and paves small islands from curb to curb.
 
 ## The files
@@ -78,7 +80,7 @@ where the walk across from it begins, and paves small islands from curb to curb.
 | `public/assets/streets/freeway.lft` | Pavement, decks, barriers and columns of the freeway, its lines, the tracks, and the platform. Read by `freeway.ts` and `bart.ts` |
 | `public/assets/land/height.lft` | The ground, 3 m cells, and what kind of place each 13 m is. Read by `height.ts` and, for scripts, `scripts/town.py` |
 | `public/data/roads.json` | A row for each block or so: `n` name, `t` class, `w` width, `s` sidewalk, `o` one way, `d` path. `p` is x and z in decimetres, each less the one before. `y` is height in centimetres where the road leaves the ground. `l` is where the lanes run: decimetres right of the way each goes, every 10 m, for the left and right lane onward, then back |
-| `public/data/posts.json` | Signals, stop signs, street name signs, lamps, benches and planters |
+| `public/data/posts.json` | Signals, stop signs, street and creek name signs, lamps, benches and planters |
 | `public/data/walked-{n}.lft` | For someone who walked streets on an older road list of `n` stretches: which of them each new stretch lies on. Make one whenever `roads.json` changes, or their walked streets are lost |
 
 In `freeway.lft` everything is in centimetres from the map's north-west corner, the first point of a list whole and
