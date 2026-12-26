@@ -15,12 +15,14 @@ import {
   MeshBasicNodeMaterial,
   MeshStandardNodeMaterial,
   NoColorSpace,
+  PhysicalLightingModel,
   RepeatWrapping,
   Sphere,
   SRGBColorSpace,
   Texture,
   Vector3,
   Vector4,
+  type NodeBuilder,
   type NodeMaterial,
   type PerspectiveCamera,
 } from 'three/webgpu'
@@ -39,6 +41,7 @@ import {
   mix,
   mod,
   normalLocal,
+  normalView,
   normalize,
   positionGeometry,
   positionViewDirection,
@@ -186,9 +189,31 @@ const turned = (v: Vec3) => vec3(v.x.mul(cos(yaw)).add(v.z.mul(sin(yaw))), v.y, 
 /** Leaves let the sun through, and shine when you look toward it. */
 const glowThrough = positionViewDirection.negate().dot(cameraViewMatrix.transformDirection(lightFrom)).max(0).pow(4).mul(lightFrom.y.mul(3).clamp(0, 1)).mul(leafGlow) as unknown as Vec3
 
+type Struck = Parameters<PhysicalLightingModel['direct']>[0]
+
+/**
+ * Leaves have the normals of the whole crown, so on its far side they look away from the eye. The light
+ * takes that for the steepest of glances and gives them the shine of a wet road, like frost under a low moon.
+ */
+class LeafLight extends PhysicalLightingModel {
+  override direct(struck: Struck, builder: NodeBuilder): void {
+    const { reflectedLight } = struck
+    const shine = vec3(0).toVar()
+    super.direct({ ...struck, reflectedLight: { ...reflectedLight, directSpecular: shine } } as Struck, builder)
+    const facing = smoothstep(0.05, 0.75, normalView.dot(positionViewDirection))
+    ;(reflectedLight.directSpecular as unknown as { addAssign: (light: unknown) => void }).addAssign(shine.mul(facing))
+  }
+}
+
+class LeafMaterial extends MeshStandardNodeMaterial {
+  override setupLightingModel(): PhysicalLightingModel {
+    return new LeafLight()
+  }
+}
+
 /** A model with real leaves and limbs. `leafy` is 1 on leaves, and `lod` 1 on the light version. */
 function modelMaterial(files: ForestFiles): MeshStandardNodeMaterial {
-  const mat = new MeshStandardNodeMaterial({ roughness: 0.82, metalness: 0, side: DoubleSide, alphaTest: 0.5 })
+  const mat = new LeafMaterial({ roughness: 0.82, metalness: 0, side: DoubleSide, alphaTest: 0.5 })
   const leafy = varying(attribute('leafy', 'float')) as unknown as Float
   const lod = varying(attribute('lod', 'float')) as unknown as Float
   const shade = varying(attribute('shade', 'float')) as unknown as Float
@@ -276,7 +301,7 @@ function facing(dir: Vec3) {
 }
 
 function farMaterial(files: ForestFiles): MeshStandardNodeMaterial {
-  const mat = new MeshStandardNodeMaterial({ roughness: 0.9, metalness: 0, side: DoubleSide, alphaTest: 0.5 })
+  const mat = new LeafMaterial({ roughness: 0.9, metalness: 0, side: DoubleSide, alphaTest: 0.5 })
   const middle = iPos.add(vec3(0, tall.mul(0.5), 0))
   const { place, at, blend } = facing(normalize(eye.sub(middle)) as unknown as Vec3)
   // Trees that are drawn as models are folded away here.
