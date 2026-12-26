@@ -260,7 +260,7 @@ def clear_posts(way):
                     # Lamps may stand out on a parking lot, but not in a gutter.
                     dry = what != "lamps" or town.off_street(item[k], item[k + 1]) > -1.5
                     tall = what not in ("stops", "corners", "hydrants")
-                    spot = way.step(item[k], item[k + 1], 0.2, reach=20 if what == "hydrants" else 9, dry=dry, tall=tall)
+                    spot = way.step(item[k], item[k + 1], 0.2, reach=20, dry=dry, tall=tall)
                     if spot is None:
                         print("no room for", what, item[k : k + 2])
                     elif spot != (item[k], item[k + 1]):

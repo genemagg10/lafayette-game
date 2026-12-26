@@ -1,4 +1,5 @@
 import type * as THREE from 'three'
+import { bench, picnicTable } from './furniture.ts'
 import { signStone, type HallRow, type Roads } from './halls.ts'
 import { Frame, type SkinName, type Skins } from './kit.ts'
 import { place } from './massing.ts'
@@ -9,9 +10,8 @@ import { hex, type Site } from './site.ts'
 
 /**
  * Woodbury Highlands, the homes on the hill west of downtown. They went up after the scan of 2018, and no open map
- * shows them yet. Known are two- and three-story rows with garages, flats with covered balconies over their garages, a
- * clubhouse with sundecks, and a style between modern and industrial. Where each building stands is a guess, and so are
- * its colors and windows.
+ * shows them yet. Known are two- and three-story rows, flats with covered balconies over their garages, and a clubhouse
+ * of two stories with sundecks. Where each building stands is a guess, and so are its colors and windows.
  */
 export const HIGHLANDS = new Set(['rows', 'condos', 'clubhouse'])
 
@@ -217,7 +217,7 @@ export function highlandsSign(site: Site): void {
   signStone(site, -583, -237.6, 0.98, 0.2, ['Woodbury', 'Highlands'], { wide: 3.6, paper: '#33302d', ink: '#efe6d2', body: 0xa79a86, cap: 0x33302d })
 }
 
-/** Vista Park: a lawn between the flats, a bocce court and the raised beds of a community garden. */
+/** Vista Park: the raised beds of a community garden, a bocce court and picnic tables. Known are these, not how it is laid out. */
 export function vistaPark(site: Site): void {
   const f = new Frame(site.skins, -623.6, -277.2, 0.97, -0.243, 0)
   const level = (s0: number, s1: number, d0: number, d1: number) => {
@@ -231,6 +231,8 @@ export function vistaPark(site: Site): void {
   f.box('trim', -13, 11.4, court - 1.4, court, 1.6, 5.4, hex(0xcbbd9f), 'u')
   for (const [s0, s1, d0, d1] of [[-13.15, 11.55, 1.45, 1.6], [-13.15, 11.55, 5.4, 5.55], [-13.15, -13, 1.6, 5.4], [11.4, 11.55, 1.6, 5.4]]) f.box('trim', s0, s1, court - 1.4, court + 0.22, d0, d1, timber)
   for (const [i, [s, d]] of [[-2.2, 3.4], [-1.7, 3.9], [-2.6, 4.1], [-1.2, 3.1], [6, 3.6]].entries()) f.round('trim', s, d, court, court + 0.11, 0.06, 0.03, hex(i === 4 ? 0xf4f1e8 : i % 2 ? 0x9c2f2b : 0x2f5a3c), 6)
+  for (const [s, d] of [[13.6, -1.4], [17.6, -2.4]]) picnicTable(site, f, s, d)
+  bench(site, f, -16, -4.6)
   for (let i = 0; i < 8; i++) {
     const [s, d] = [-9 + Math.floor(i / 2) * 3.6, -5 + (i % 2) * 2.4]
     const y = level(s, s + 2.4, d, d + 1.1)

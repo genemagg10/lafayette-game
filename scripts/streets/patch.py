@@ -106,7 +106,10 @@ class Tile:
         self.rings = rings
 
     def shape(self, add=None, cut=None, flag=0):
-        """Asphalt added in one place or taken away in another. New points of the edge get this flag, or that of the old edge."""
+        """
+        Asphalt added in one place or taken away in another. New points of the edge get this flag, that of the old
+        edge if it is None, or what it says for places on the map if it is a function.
+        """
         # The ground rises and falls along a straight edge, so that needs points too.
         change = segmentize(add or cut, 4).intersection(self.frame)
         if change.area < 0.05:
@@ -134,7 +137,11 @@ class Tile:
                 # The next tile counts on the old points and on those at the seam.
                 ok = thin(c, same | seam)
                 c, k, same, seam = c[ok], k[ok], same[ok], seam[ok]
-                new, low = (flag, 15 if flag & CURB else 0) if flag is not None else (behind(old[1][k], d[ok]), old[2][k])
+                if flag is None:
+                    new, low = behind(old[1][k], d[ok]), old[2][k]
+                else:
+                    new = flag(c + self.org) if callable(flag) else np.full(len(c), flag)
+                    low = np.where(new & CURB, 15, 0)
                 q = np.column_stack([c, np.where(same, old[1][k], new | seam * SEAM), np.where(same, old[2][k], low)])
                 q = q if turn * area(c) > 0 else q[::-1]
                 fresh.append((q[:, :2], q[:, 2].astype(int), q[:, 3].astype(int)))

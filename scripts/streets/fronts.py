@@ -1,4 +1,4 @@
-"""Lays the sidewalks that the first survey missed, in front of shops on the main streets.
+"""Lays the sidewalks that the first survey missed, in front of shops and parking lots on the main streets.
 
     pip install numpy scipy shapely triangle
     python3 scripts/streets/fronts.py          # after walks.py, before drape.py
@@ -10,7 +10,9 @@ run again: then it finds nothing to do.
 import sys
 from pathlib import Path
 
-from shapely.geometry import Polygon
+import numpy as np
+from shapely import distance, points
+from shapely.geometry import LineString, Polygon
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from earth import bare  # noqa: E402
@@ -45,17 +47,39 @@ FRONTS = {
         (561.3, -278.7), (561.9, -275.1), (562.2, -272.1), (562.3, -269.5), (561.9, -266), (560, -266), (557.5, -270), (557.5, -278)],
 }
 
+# Beds with a curb: the edge by the street, then the rest of the outline, and how wide the walk behind the curb is, as
+# a number of the file. What is left of the bed is planted.
+BEDS = {
+    'Moraga Road, between the street and the parking lot south of School Street': (
+        [(594, -144), (594.3, -140), (594.8, -135), (595.3, -130), (595.8, -125), (596.3, -120), (596.9, -115), (597.5, -110),
+         (598, -105), (598.5, -100), (598.9, -96), (599.4, -93.6), (600.4, -91.8), (601.8, -90.4), (603, -89.6), (605.2, -89.4)],
+        [(606.2, -90.6), (605.4, -92), (602.6, -92.6), (601.6, -95), (601.1, -100), (600.5, -105), (599.9, -110), (599.3, -115),
+         (598.7, -120), (598.1, -125), (597.6, -130), (597.2, -135), (596.8, -140), (596.3, -143), (595.2, -144.6)], 2),
+    'the corner of Crescent Drive': (
+        [(-98.3, -146), (-98.7, -150), (-99.3, -155), (-100.1, -160), (-100.8, -163), (-101.8, -164.6), (-103.5, -165.1),
+         (-105.3, -164.6), (-106.3, -162.8), (-106.2, -160), (-106, -157.2)],
+        [(-107, -156.5), (-107, -152), (-101, -145)], 0),
+}
+
+
+def lay(tiles, name, outline, flag):
+    """Takes the asphalt off this outline, with its paint and parked cars, and gives the new edge this flag."""
+    walk, off, gone = Polygon(outline).buffer(0), 0, 0
+    for tile in tiles:
+        if tile.frame.intersects(walk) and (paved := tile.road().intersection(walk).area) > 1:
+            off += paved
+            gone += bare(tile, walk.buffer(-0.1))
+            tile.shape(cut=walk, flag=flag)
+    print(f'{name}: {off:.0f} m2, {gone} lines and signs gone')
+
 
 def main():
     tiles = [Tile(p) for p in sorted(TILES.glob('[0-9]*_[0-9]*.lft'))]
     for name, outline in FRONTS.items():
-        walk, off, gone = Polygon(outline).buffer(0), 0, 0
-        for tile in tiles:
-            if tile.frame.intersects(walk) and (paved := tile.road().intersection(walk).area) > 1:
-                off += paved
-                gone += bare(tile, walk.buffer(-0.1))
-                tile.shape(cut=walk, flag=WALK)
-        print(f'{name}: {off:.0f} m2, {gone} lines and signs gone')
+        lay(tiles, name, outline, WALK)
+    for name, (street, back, walk) in BEDS.items():
+        curb = LineString(street)
+        lay(tiles, name, street + back, lambda p: np.where(distance(points(p), curb) < 0.1, CURB | walk << 5, CURB))
     print(sum(t.save() for t in tiles), 'tiles changed')
 
 
