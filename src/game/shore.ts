@@ -215,6 +215,52 @@ function pedalBoat(): { hull: THREE.BufferGeometry; fittings: THREE.BufferGeomet
 const ROW = [0xe6e6df, 0xd9dcd9, 0xcfd6d6, 0xe9e4d4]
 const PEDAL = [0xd8382c, 0x2f74c0, 0xf1bd2e, 0xe8e8e2, 0x2a9a8f, 0xd8382c, 0x2f74c0]
 
+/** How far a mapped outline of water may be from where the ground comes out of it, in metres. */
+const ASTRAY = 16
+
+/**
+ * Move the outline of a sheet of water, given as x and z in turn, to where the ground comes out of it. The map
+ * draws long straight sides. Terrain gives way to whatever lies on it, so the outline is what everyone sees.
+ */
+export function toBank(outline: number[], level: number, height: Heightfield): [number, number][] {
+  const n = outline.length / 2
+  const at = (i: number): [number, number] => [outline[(i % n) * 2], outline[(i % n) * 2 + 1]]
+  let area = 0
+  for (let i = 0; i < n; i++) area += at(i)[0] * at(i + 1)[1] - at(i + 1)[0] * at(i)[1]
+  const out = Math.sign(area)
+  const rim: [number, number][] = []
+  let along = 0
+  for (let i = 0; i < n; i++) {
+    const [[ax, az], [bx, bz]] = [at(i), at(i + 1)]
+    const len = Math.hypot(bx - ax, bz - az)
+    if (len < 0.01) continue
+    const [nx, nz] = [((bz - az) / len) * out, (-(bx - ax) / len) * out]
+    const steps = Math.ceil(len / 1.5)
+    for (let k = 0; k < steps; k++) {
+      const [x, z] = [ax + ((bx - ax) * k) / steps, az + ((bz - az) * k) / steps]
+      // Little bays and tongues of mud: the water reaches higher in some places than in others.
+      const lap = level + 0.02 + 0.2 * ripple((along + (len * k) / steps) / 5) + 0.07 * ripple((along + (len * k) / steps) / 1.9 + 900)
+      const under = (d: number) => height.sample(x + nx * d, z + nz * d) < lap
+      const way = under(0) ? 1 : -1
+      let d = 0
+      while (Math.abs(d) < ASTRAY && under(d) === way > 0) d += way * 0.5
+      // Where the ground stays low there is no bank to reach, as behind a dam.
+      if (Math.abs(d) >= ASTRAY) d = 0
+      rim.push([x + nx * d, z + nz * d])
+    }
+    along += len
+  }
+  return rim
+}
+
+/** Smooth chance from 0 to 1 along a line. */
+function ripple(at: number): number {
+  const i = Math.floor(at)
+  const t = at - i
+  const [a, b] = [hash01(i * 37 + 5), hash01(i * 37 + 42)]
+  return a + (b - a) * t * t * (3 - 2 * t)
+}
+
 /** The tower, the boat docks and the fishing docks, with floors to stand on. */
 export function* buildShore(stage: THREE.Object3D, file: ShoreFile, height: Heightfield, decks: Deck[]): Work {
   const top = height.waterLevel + FLOAT
