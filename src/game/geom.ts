@@ -46,16 +46,61 @@ export class MeshBuilder {
     this.vertex(cx, cy, cz, nx, nny, nz, uv[4], uv[5], color)
   }
 
+  /**
+   * As small as it can be without looking any different, because a phone has to hold the whole town:
+   * most faces come as two triangles, which share two corners.
+   */
   geometry(): THREE.BufferGeometry | null {
-    if (this.pos.length === 0) return null
+    const { pos, nor, uv, col } = this
+    const count = pos.length / 3
+    if (count === 0) return null
+    const same = (a: number, b: number) => {
+      for (let k = 0; k < 3; k++) if (pos[a * 3 + k] !== pos[b * 3 + k] || nor[a * 3 + k] !== nor[b * 3 + k] || col[a * 3 + k] !== col[b * 3 + k]) return false
+      return uv[a * 2] === uv[b * 2] && uv[a * 2 + 1] === uv[b * 2 + 1]
+    }
+    /** The corners that are kept, and which of those each corner of a triangle is. */
+    const kept = new Uint32Array(count)
+    const index = new Uint32Array(count)
+    let n = 0
+    for (let i = 0; i < count; i++) {
+      const start = i - (i % 3)
+      let twin = -1
+      for (let j = Math.max(0, start - 3); j < start && twin < 0; j++) if (same(i, j)) twin = index[j]
+      if (twin < 0) {
+        kept[n] = i
+        twin = n++
+      }
+      index[i] = twin
+    }
+    const at = new Float32Array(n * 3)
+    const facing = new Int8Array(n * 4)
+    const spot = new Float32Array(n * 2)
+    // Bright tubes are painted brighter than white, which only fits in full numbers.
+    const paint = col.some((v) => v > 1) ? null : new Uint16Array(n * 4).fill(65535)
+    const bright = paint ? null : new Float32Array(n * 3)
+    for (let i = 0; i < n; i++) {
+      const v = kept[i]
+      for (let k = 0; k < 3; k++) {
+        at[i * 3 + k] = pos[v * 3 + k]
+        if (paint) paint[i * 4 + k] = Math.round(col[v * 3 + k] * 65535)
+        else bright![i * 3 + k] = col[v * 3 + k]
+      }
+      facing.set(shortNormal(nor[v * 3], nor[v * 3 + 1], nor[v * 3 + 2]), i * 4)
+      spot[i * 2] = uv[v * 2]
+      spot[i * 2 + 1] = uv[v * 2 + 1]
+    }
     const g = new THREE.BufferGeometry()
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3))
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3))
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2))
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3))
+    g.setAttribute('position', new THREE.BufferAttribute(at, 3))
+    g.setAttribute('normal', new THREE.BufferAttribute(facing, 4, true))
+    g.setAttribute('uv', new THREE.BufferAttribute(spot, 2))
+    g.setAttribute('color', paint ? new THREE.BufferAttribute(paint, 4, true) : new THREE.BufferAttribute(bright!, 3))
+    g.setIndex(new THREE.BufferAttribute(n > 65535 ? index : new Uint16Array(index), 1))
     return g
   }
 }
+
+/** A normal in four bytes, the last of them spare. */
+export const shortNormal = (x: number, y: number, z: number): [number, number, number, number] => [Math.round(x * 127), Math.round(y * 127), Math.round(z * 127), 0]
 
 export function appendRibbon(
   out: MeshBuilder,

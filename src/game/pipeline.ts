@@ -40,6 +40,7 @@ import {
 import { pass } from 'three/tsl'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js'
+import { allAgain } from './again.ts'
 import { SHADOW_LAYER } from './forest.ts'
 import { teachLamplight } from './lamplight.ts'
 import { invProj, shaftColor, shaftGain, sunClip, sunOn } from './wind.ts'
@@ -72,6 +73,9 @@ type AdapterInfo = {
 export function prefersMobile(): boolean {
   return matchMedia('(pointer: coarse)').matches
 }
+
+/** Milliseconds the browser gets to come up with a graphics card after it took one away. */
+const ANSWER = 4000
 
 /** Shaders the graphics card may be given at once while nothing is on screen yet. */
 const ABREAST = 6
@@ -123,7 +127,8 @@ export class Picture {
   terminal = false
   gpuLine = ''
   onCanvas: ((canvas: HTMLCanvasElement) => void) | null = null
-  onRecovered: (() => void) | null = null
+  /** `away` when the device went while the player was in another app, and not because it was full. */
+  onRecovered: ((away: boolean) => void) | null = null
   onTerminal: (() => void) | null = null
 
   private env: RenderTarget | null = null
@@ -150,6 +155,9 @@ export class Picture {
    */
   private canvasPass: PassNode | null = null
   private mirror: Mirror | null = null
+  /** When the page last came back into view. */
+  private back = -Infinity
+  private away = false
   /** When the device was lost, in the last few minutes. */
   private losses: number[] = []
   /** Frames in a row that threw. */
@@ -347,6 +355,7 @@ export class Picture {
 
   private bindVisibility(): void {
     const wake = () => {
+      if (!document.hidden) this.back = performance.now()
       if (document.hidden || this.swapping || this.terminal || !this.webgpu || !this.sawDevice) return
       const renderer = this.renderer as unknown as { _isDeviceLost?: boolean }
       const backend = this.renderer.backend as { isDeviceLost?: boolean }
@@ -400,6 +409,7 @@ export class Picture {
   private async swapRenderer(forceWebGL: boolean): Promise<boolean> {
     try {
       this.disposeRenderer()
+      await allAgain()
       this.swapCanvas()
       this.renderer = this.mountRenderer(forceWebGL)
       this.pipeline = new RenderPipeline(this.renderer)
@@ -410,7 +420,7 @@ export class Picture {
     }
     this.failed = false
     this.finishInit(forceWebGL)
-    this.onRecovered?.()
+    this.onRecovered?.(this.away)
     this.swapping = false
     return true
   }
@@ -443,6 +453,7 @@ export class Picture {
     this.pendingFallback = false
     const wasGpu = this.webgpu
     const now = performance.now()
+    this.away = now - this.back < 5000
     this.losses = [...this.losses.filter((at) => now - at < 180_000), now]
     if (this.losses.length > 4) {
       this.failTerminal()
@@ -457,9 +468,11 @@ export class Picture {
     this.failTerminal()
   }
 
+  /** A browser that has just lost the graphics card can leave this unanswered for good. */
   private async hasAdapter(): Promise<boolean> {
     try {
-      return (await (navigator as Navigator & { gpu?: GpuNavigator }).gpu?.requestAdapter?.()) != null
+      const asked = (navigator as Navigator & { gpu?: GpuNavigator }).gpu?.requestAdapter?.()
+      return (await Promise.race([asked, new Promise((resolve) => setTimeout(resolve, ANSWER, null))])) != null
     } catch {
       return false
     }

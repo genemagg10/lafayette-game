@@ -174,10 +174,16 @@ export class Game {
   private ema = 16.7
   /** Rung of the PACE ladder. */
   private pace = 0
-  private paceHeld = false
-  private stepFrom = 0
-  private idleSteps = 0
+  /** The phone holds the screen to 30 frames a second, so there is nothing to win. */
+  private lowPower = false
+  private asking = false
+  /** Seconds after a step before it is worth another `askScreen`. */
+  private askAfter = 0
   private fastFor = 0
+  /** Seconds of smooth frames before the picture gets something back. */
+  private patience = 6
+  /** The last step was up. */
+  private raised = false
   private sinceStep = 0
   private qualityLock = false
   private sawPresent = 0
@@ -195,6 +201,7 @@ export class Game {
   private pendingFace: { x: number; z: number } | null = null
   private step = 0
   private readonly coarse = matchMedia('(pointer: coarse)').matches
+  private readonly pocket = prefersMobile()
   private quality: Quality = prefersMobile() ? 'medium' : 'high'
   /** The tier before any slow frames pulled it down. */
   private chosen: Quality = this.quality
@@ -299,10 +306,11 @@ export class Game {
       this.atmo = new Atmosphere(this.scene)
       this.picture = new Picture(canvas, this.scene, this.camera, this.atmo.sun, this.quality, gpu)
       this.picture.onCanvas = (next) => this.input.retarget(next)
-      this.picture.onRecovered = () => {
+      this.picture.onRecovered = (away) => {
         this.portals?.releaseGpu()
-        // Running out of graphics memory is the usual reason, so come back asking for less.
-        this.chosen = this.quality === 'high' ? 'medium' : 'low'
+        // A phone takes the graphics card back while you are in another app. Otherwise running out
+        // of its memory is the usual reason, so come back asking for less.
+        if (!away) this.chosen = this.quality === 'high' ? 'medium' : 'low'
         this.pace = 0
         this.picture.setEconomy(false)
         this.applyQuality(this.chosen)
@@ -331,7 +339,7 @@ export class Game {
         console.warn(err)
         return null
       })
-      const woods = loadForest(base, this.quality === 'low').catch((err) => {
+      const woods = loadForest(base, this.quality === 'low', pictureReady.then(() => this.picture.renderer)).catch((err) => {
         console.warn(err)
         return null
       })
@@ -983,6 +991,11 @@ export class Game {
 
   private frame = (now: number): void => {
     if (this.halted) return
+    // A phone that asks for 120 pictures a second gets warm, and then slow. Every other one is smooth, and lasts.
+    if (this.pocket && now - this.last < 10.5) {
+      requestAnimationFrame(this.frame)
+      return
+    }
     try {
       this.tickFrame(now)
     } catch (err) {
@@ -1977,11 +1990,11 @@ export class Game {
 
   /**
    * Hold the frame rate by giving up sharpness first, then shadows and glow, then a tier.
-   * A phone in low power mode draws 30 frames whatever we do. When two steps down change
-   * nothing at 30, take the picture back and leave it alone.
+   * A phone in low power mode draws 30 frames whatever we do, and one that needs a little longer
+   * than a sixtieth of a second for each of ours looks just the same. `askScreen` tells them apart.
    */
   private maybeAdapt(dt: number): void {
-    if (this.photo || this.qualityLock || !this.picture || this.paceHeld) return
+    if (this.photo || this.qualityLock || !this.picture || this.asking) return
     const presented = this.picture.presented
     if (presented === this.sawPresent) return
     this.sawPresent = presented
@@ -1993,30 +2006,61 @@ export class Game {
     this.ema = this.ema ? this.ema * 0.94 + ms * 0.06 : ms
     if (this.sinceStep < 2.2) return
     const fps = 1000 / this.ema
-    if (this.stepFrom > 0) {
-      const stuck = Math.abs(fps - 30) < 1.6 && Math.abs(this.stepFrom - 30) < 1.6
-      this.stepFrom = 0
-      this.idleSteps = stuck ? this.idleSteps + 1 : 0
-      if (this.idleSteps >= 2) {
-        this.paceHeld = true
-        this.setPace(0)
+    if (this.lowPower) {
+      // The screen runs at its own speed again.
+      if (fps > 45) {
+        this.lowPower = false
+        this.askAfter = 0
+      }
+      return
+    }
+    const step = PACE[this.pace + 1]
+    // Losing a little sharpness is hardly seen. The rest waits until it is worth it.
+    if (step && fps < (step.trim ? 38 : 50)) {
+      if (Math.abs(fps - 30) < 1.6 && this.sinceStep > this.askAfter) {
+        void this.askScreen()
         return
       }
-    }
-    if (fps < 38 && this.pace < PACE.length - 1) {
-      this.stepFrom = fps
+      // It was not as smooth up here as it looked, so wait longer before the next try.
+      if (this.raised) this.patience = Math.min(120, this.patience * 2)
+      this.raised = false
       this.fastFor = 0
+      this.askAfter = Infinity
       this.setPace(this.pace + 1)
       if (this.pace >= 3) this.noteSoftened()
     } else if (fps > 56 && this.pace > 0) {
       this.fastFor += dt
-      if (this.fastFor > 6) {
+      if (this.fastFor > this.patience) {
         this.fastFor = 0
+        this.raised = true
+        this.askAfter = 0
         this.setPace(this.pace - 1)
       }
     } else {
       this.fastFor = 0
     }
+  }
+
+  /** Leave the picture standing for a few frames, and see how often the screen asks for one. */
+  private async askScreen(): Promise<void> {
+    const { picture } = this
+    if (picture.held) return
+    this.asking = true
+    picture.held = true
+    const gaps: number[] = []
+    let last = 0
+    // What was already on its way to the screen comes out in the first few.
+    for (let i = 0; i < 11; i++) {
+      const now = await new Promise<number>(requestAnimationFrame)
+      if (i > 4) gaps.push(now - last)
+      last = now
+    }
+    picture.held = false
+    this.asking = false
+    gaps.sort((a, b) => a - b)
+    this.lowPower = gaps[gaps.length >> 1] > 28
+    this.askAfter = Infinity
+    if (this.lowPower) this.setPace(0)
   }
 
   private setPace(pace: number): void {

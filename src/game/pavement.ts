@@ -1,4 +1,5 @@
 import { BufferAttribute, BufferGeometry, Mesh, type Group, type Material } from 'three/webgpu'
+import { shortNormal } from './geom.ts'
 import { Floor } from './floor.ts'
 import type { Heightfield, Span } from './height.ts'
 import type { PaintFile } from './paint.ts'
@@ -539,7 +540,7 @@ class Strips {
     this.uv.push(along, t0, along + step, t0, along, t1, along + step, t1)
     // The rim runs with the pavement on its left, so this points up, or back at the street.
     const n = facing(a, d, b, c)
-    for (let k = 0; k < 4; k++) this.normal.push(...n)
+    for (let k = 0; k < 4; k++) this.normal.push(...shortNormal(...n))
     this.index.push(o, o + 1, o + 2, o + 1, o + 3, o + 2)
   }
 
@@ -550,7 +551,7 @@ class Strips {
     corners.forEach((p, k) => {
       this.position.push(...p)
       this.uv.push(uv[k][0], uv[k][1])
-      this.normal.push(...n)
+      this.normal.push(...shortNormal(...n))
       this.index.push(o + k)
     })
   }
@@ -560,7 +561,7 @@ class Strips {
     const count = this.position.length / 3
     const geo = new BufferGeometry()
     geo.setAttribute('position', new BufferAttribute(new Float32Array(this.position), 3))
-    geo.setAttribute('normal', new BufferAttribute(new Float32Array(this.normal), 3))
+    geo.setAttribute('normal', new BufferAttribute(new Int8Array(this.normal), 4, true))
     geo.setAttribute('uv', new BufferAttribute(new Float32Array(this.uv), 2))
     geo.setIndex(new BufferAttribute(count > 65535 ? new Uint32Array(this.index) : new Uint16Array(this.index), 1))
     return geo

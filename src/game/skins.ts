@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { MeshStandardNodeMaterial, type Node as Shade } from 'three/webgpu'
 import { float, positionWorld, texture, uv, vec2, vertexColor } from 'three/tsl'
 import { hash01 } from './math.ts'
+import { makeAgain } from './again.ts'
 import { fineNoise, gradeNight } from './materials.ts'
 import { WetMaterial, soak } from './wet.ts'
 
@@ -262,16 +263,24 @@ const SHEET = 1024
 export class Lettering {
   private readonly jobs: { panel: Panel; paint: Paint }[] = []
   private readonly quads: { panel: Panel; corners: number[][]; n: number[]; glow: number }[] = []
-  private shelf = { x: 0, y: 0, h: 0 }
+  /** Rows across the sheet, each as tall as the first panel in it. */
+  private readonly shelves: { x: number; y: number; h: number }[] = []
+  private tall = 0
 
   /** Reserve and paint a panel. Sizes are pixels; about 90 to the metre reads well from across the street. */
   panel(w: number, h: number, paint: Paint): Panel {
     const pw = Math.min(SHEET, Math.ceil(w) + 4)
     const ph = Math.ceil(h) + 4
-    if (this.shelf.x + pw > SHEET) this.shelf = { x: 0, y: this.shelf.y + this.shelf.h, h: 0 }
-    const panel = { x: this.shelf.x + 2, y: this.shelf.y + 2, w: pw - 4, h: ph - 4 }
-    this.shelf.x += pw
-    this.shelf.h = Math.max(this.shelf.h, ph)
+    // The row with the least height to waste. A panel much lower than every row starts its own.
+    let shelf: (typeof this.shelves)[number] | null = null
+    for (const row of this.shelves) if (row.x + pw <= SHEET && row.h >= ph && row.h <= ph * 1.2 + 4 && (!shelf || row.h < shelf.h)) shelf = row
+    if (!shelf) {
+      shelf = { x: 0, y: this.tall, h: ph }
+      this.shelves.push(shelf)
+      this.tall += ph
+    }
+    const panel = { x: shelf.x + 2, y: shelf.y + 2, w: pw - 4, h: ph - 4 }
+    shelf.x += pw
     this.jobs.push({ panel, paint })
     return panel
   }
@@ -289,19 +298,24 @@ export class Lettering {
   mesh(): THREE.Mesh | null {
     if (!this.quads.length) return null
     const canvas = document.createElement('canvas')
-    canvas.width = SHEET
-    canvas.height = THREE.MathUtils.ceilPowerOfTwo(Math.max(64, this.shelf.y + this.shelf.h))
-    const g = canvas.getContext('2d')
-    if (!g) return null
-    for (const { panel, paint } of this.jobs) {
-      g.save()
-      g.beginPath()
-      g.rect(panel.x, panel.y, panel.w, panel.h)
-      g.clip()
-      g.translate(panel.x, panel.y)
-      paint(g, panel.w, panel.h)
-      g.restore()
+    const height = Math.max(64, Math.ceil(this.tall / 64) * 64)
+    const { jobs } = this
+    const draw = () => {
+      canvas.width = SHEET
+      canvas.height = height
+      const g = canvas.getContext('2d')
+      if (!g) return
+      for (const { panel, paint } of jobs) {
+        g.save()
+        g.beginPath()
+        g.rect(panel.x, panel.y, panel.w, panel.h)
+        g.clip()
+        g.translate(panel.x, panel.y)
+        paint(g, panel.w, panel.h)
+        g.restore()
+      }
     }
+    draw()
     const pos: number[] = []
     const nor: number[] = []
     const uvs: number[] = []
@@ -309,8 +323,8 @@ export class Lettering {
     for (const { panel, corners, n, glow } of this.quads) {
       const u0 = (panel.x + 0.5) / SHEET
       const u1 = (panel.x + panel.w - 0.5) / SHEET
-      const v1 = 1 - (panel.y + 0.5) / canvas.height
-      const v0 = 1 - (panel.y + panel.h - 0.5) / canvas.height
+      const v1 = 1 - (panel.y + 0.5) / height
+      const v0 = 1 - (panel.y + panel.h - 0.5) / height
       const t = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]]
       for (const k of [0, 1, 2, 0, 2, 3]) {
         pos.push(...corners[k])
@@ -322,6 +336,11 @@ export class Lettering {
     const map = new THREE.CanvasTexture(canvas)
     map.colorSpace = THREE.SRGBColorSpace
     map.anisotropy = 8
+    // The graphics card has its own copy from here on. Safari allows a page only so much canvas, and closes it past that.
+    map.onUpdate = () => {
+      canvas.width = canvas.height = 1
+    }
+    map.addEventListener('dispose', makeAgain(draw))
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3))
