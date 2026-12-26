@@ -2,6 +2,7 @@ import { bannerBoard, historyBoxes, mercantileArch, mercantileCourt, unityMural,
 import { clocktower, fiestaTower, garrett, pillar, safeway } from './boulevard.ts'
 import { parkingDeck } from './deck.ts'
 import { communityHall, library, townHall } from './civic.ts'
+import { communityGarden } from './garden.ts'
 import {
   birdRow, blossoms, brant, cemetery, donsField, fireFlag, komorebi, memorialGazebo, methodistTower, overEasy, parkHotel,
   perpetuaCross, shell, veteransHall, welcomeAcalanes, welcomeOakHill, welcomePleasantHill,
@@ -72,6 +73,7 @@ const LOOSE: { x: number; z: number; build: (site: Site) => void }[] = [
   { x: 1025.6, z: 749, build: perpetuaCross },
   { x: 2547.5, z: -1779, build: donsField },
   { x: -1560, z: 443, build: boatingCourt },
+  { x: -1465, z: -140, build: communityGarden },
 ]
 
 export function landmarkAt(x: number, z: number): Landmark | undefined {

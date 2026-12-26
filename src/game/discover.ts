@@ -451,7 +451,7 @@ export class Discover {
       { id: 'gem-pedal', name: 'Pedal-boat dock', line: 'Pedal boats on the lake. An adult rents them.', lat: 37.88422, lon: -122.14231 },
       { id: 'gem-tower', name: 'Outlet tower', line: 'The tower stands tall because the dam was built 33 feet lower than first planned. Scaffolding is up for the seismic work.', lat: 37.88401, lon: -122.14067 },
       { id: 'gem-rim', name: 'Rim Trail high point', line: 'The ridge loop is in full sun, through brush and oaks, with the lake below.', lat: 37.8762, lon: -122.14384 },
-      { id: 'gem-garden', name: 'Lafayette Community Garden', line: 'Vegetable plots near the reservoir.', lat: 37.8894, lon: -122.14181 },
+      { id: 'gem-garden', name: 'Lafayette Community Garden', line: 'Raised beds of vegetables, across the boulevard from the reservoir.', lat: 37.889215, lon: -122.1415 },
       { id: 'gem-steps', name: 'John Kiefer Trail steps', line: 'A staircase up toward the Lafayette Ridge Trail.', lat: 37.9074, lon: -122.11553 },
       { id: 'gem-jakovina', name: 'Petar Jakovina Trail footbridge', line: 'A footbridge on a neighborhood trail.', lat: 37.90115, lon: -122.11671 },
       { id: 'gem-trail-bridge', name: 'Lafayette-Moraga Trail footbridge', line: 'A footbridge by Stanley on the electric railway line that ran from 1913 to 1957.', lat: 37.88793, lon: -122.11291 },

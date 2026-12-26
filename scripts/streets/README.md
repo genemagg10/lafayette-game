@@ -51,15 +51,21 @@ Nothing is taken from Google or Apple.
    asphalt around each spot and looks for a curb. 244 islands got the outline the scan saw, 133 are new, 255 stayed
    and 187 went. What neither the scan nor the photographs deny stays.
 15. **Streets and ramps.** `patch.py` paves the slivers of bare ground between a street and a freeway ramp, drops
-   scraps of asphalt beside the freeway and puts in the island with the signals at the ramp to Pleasant Hill Road.
+   scraps of asphalt beside the freeway, puts in the island with the signals at the ramp to Pleasant Hill Road, and
+   gives Mt. Diablo Boulevard its edge by the community garden, where a tree had hidden it.
    `ramps.py` takes away the curbs and the line of dirt that ran across the foot of a ramp.
 16. **Sidewalks.** `walks.py` compares each with two aerials: plants have a color, concrete has not. Walks of 3 to 5 m
    in front of houses became narrower, and islands with plants on them became beds.
 17. **Middles.** `middles.py` gives narrow pavement points in its middle, so that not all of it counts as its edge.
+18. **Parking stalls.** A row of parked cars hides the asphalt under it, so 250 rows lay partly on grass. `stalls.py`
+   follows the ground from the aisle to the first curb and paves 6,900 m2 that far. 255 stalls went: they climbed a
+   bank, lay on the freeway or crossed another row. 610 parked cars stood on beds and sidewalks. They rolled back
+   between the curbs, or went where there was no room.
 
-After any change to the streets run `islands.py`, `patch.py`, `walks.py`, `ramps.py`, `middles.py` and `clear.py`,
-in this order, then bake the bus line. All of them can be run again. How far a sidewalk really goes is settled in the game: `fit` in `pavement.ts` stops each one where
-the walk across from it begins, and paves small islands from curb to curb.
+After any change to the streets run `stalls.py`, `islands.py`, `patch.py`, `walks.py`, `ramps.py`, `middles.py`,
+`stalls.py` without the heights, which only moves cars, and `clear.py`, in this order, then bake the bus line. All of
+them can be run again. How far a sidewalk really goes is settled in the game: `fit` in `pavement.ts` stops each one
+where the walk across from it begins, and paves small islands from curb to curb.
 
 ## The files
 
