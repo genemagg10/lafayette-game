@@ -477,7 +477,8 @@ function read(buffer: ArrayBuffer, x0: number, z0: number, height: Heightfield):
   for (let k = 0; k < n; k++) {
     sunk[k] = (curb[k] / 15) * CURB - CROWN * Math.min(CROWN_REACH, edge[k] / 20)
     y[k] = height.sample(x[k], z[k]) - sunk[k]
-    look[k * 4] = tone[k]
+    // The pictures the tone was read from end before the far side of the reservoir, and left it black there.
+    look[k * 4] = tone[k] < 40 ? 128 : tone[k]
     look[k * 4 + 1] = edge[k]
     look[k * 4 + 2] = curb[k] * 17
     look[k * 4 + 3] = 255

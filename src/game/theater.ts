@@ -39,6 +39,7 @@ const RED = 0xa81a22
 const WHITE = 0xf4efe2
 const NEON = new THREE.Color(1, 0.16, 0.14)
 const GOLD = new THREE.Color(1, 0.62, 0.16)
+const BULB = new THREE.Color(1, 0.86, 0.6)
 
 /**
  * The Park, 3519 Golden Gate Way, beside the plaza. Cream walls stepping up to the red
@@ -130,10 +131,24 @@ function marquee(site: Site, f: Frame, red: THREE.Color, white: THREE.Color): vo
     g.box('trim', 0, len, y1 - 0.28, y1, 0, 0.08, red, 'b')
     for (const [y, tube] of [[y0 + 0.06, NEON], [y0 + 0.18, GOLD], [y1 - 0.24, GOLD], [y1 - 0.12, NEON]] as const) g.box('neon', 0.02, len - 0.02, y, y + 0.06, 0.08, 0.14, tube, 'b')
     write(site, g, 0.12, len - 0.12, y0 + 0.32, y1 - 0.32, 0.03, words(boards[i], { ink: i === 1 ? '#17181a' : '#8f1a20', paper: '#fbf6e8', size: 0.78 }), 1)
+    // The rails under each line of letters, and a run of bulbs along the lower edge.
+    for (const y of [y0 + 0.37, y0 + 1, y0 + 1.63]) g.box('trim', 0.12, len - 0.12, y - 0.012, y + 0.012, 0.03, 0.045, hex(0xb9b2a2), 'b')
+    const bulbs = Math.round(len / 0.24)
+    for (let k = 0; k < bulbs; k++) g.box('neon', (len * (k + 0.5)) / bulbs - 0.035, (len * (k + 0.5)) / bulbs + 0.035, y0 - 0.05, y0 + 0.02, 0.02, 0.09, BULB, 'bt')
   }
   const flat = (y: number) => plan.map(([s, d]) => [s, y, d] as P)
   f.face('trim', flat(y1), red)
-  f.face('neon', flat(y0).reverse(), new THREE.Color(0.85, 0.62, 0.36))
+  // Rows of bulbs under it light the walk and the doors.
+  f.face('neon', flat(y0).reverse(), new THREE.Color(0.46, 0.33, 0.2))
+  for (let row = 0; row < 5; row++) {
+    const d = 0.3 + row * 0.5
+    const inset = 3.95 + (d * 1.3) / 2.45
+    const count = Math.round((16 - inset * 2) / 0.5)
+    for (let k = 0; k <= count; k++) {
+      const s = inset + ((16 - inset * 2) * k) / count
+      f.box('neon', s - 0.05, s + 0.05, y0 - 0.06, y0 - 0.005, d - 0.05, d + 0.05, BULB, 't')
+    }
+  }
 }
 
 function fin(site: Site, f: Frame, red: THREE.Color, white: THREE.Color): void {

@@ -442,7 +442,9 @@ export class Forest {
         trees.x[i] = x
         trees.z[i] = z
         trees.y[i] = height.sample(x, z) - 0.06
-        trees.size.set([radius[i], tallness[i], (dx[i] * 73 + dz[i] * 151 + i * 37) & 255, model], i * 4)
+        // Where the ground was dug away for the station there is a floor now.
+        const gone = height.before(x, z) !== null
+        trees.size.set([gone ? 0 : radius[i], gone ? 0 : tallness[i], (dx[i] * 73 + dz[i] * 151 + i * 37) & 255, model], i * 4)
         trees.tint.set([palette[tone * 3], palette[tone * 3 + 1], palette[tone * 3 + 2], Math.round(shapes[model].wide * 128)], i * 4)
       }
     }

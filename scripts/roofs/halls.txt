@@ -28,7 +28,7 @@
 -1744.3 2144.6 | tank
 
 # The reservoir
--1572.2 461.5 -1547.8 456.2 7 4.6 | visitors | Lafayette Reservoir ; Visitor Center
+-1572.2 461.5 -1553.2 457.4 7 4.6 | visitors | Lafayette Reservoir ; Visitor Center
 
 # Veterans hall to Mountain View Drive
 -808 -70.6 | veterans
