@@ -468,16 +468,19 @@ function ground(height: Heightfield): { lid: THREE.Mesh; plugs: THREE.Mesh } {
   }
   const bank: number[] = []
   const sides: number[] = []
-  for (const [t, foot] of [[NORTH - 0.5, NORTH - 7], [SOUTH + 0.5, SOUTH + 7]]) {
+  for (const [back, t, foot] of [[NORTH + 1.2, NORTH - 0.5, NORTH - 7], [SOUTH - 1.2, SOUTH + 0.5, SOUTH + 7]]) {
     const o = bank.length / 3
-    for (let i = 0; i <= 12; i++) {
-      const c = -18 + i * 3
-      const [x, z] = spot(c, t)
-      bank.push(x, (height.before(x, z) ?? height.sample(x, z)) + 0.05, z)
+    for (let i = 0; i <= 24; i++) {
+      const c = -18 + i * 1.5
+      // It starts under the edge of the old ground, so no light comes through between them.
+      for (const [at, up] of [[back, -0.04], [t, 0.05]]) {
+        const [x, z] = spot(c, at)
+        bank.push(x, (height.before(x, z) ?? height.sample(x, z)) + up, z)
+      }
       const [fx, fz] = spot(c, foot)
       bank.push(fx, height.sample(fx, fz) - 0.2, fz)
-      const k = o + i * 2
-      if (i < 12) sides.push(...(foot < t ? [k, k + 2, k + 1, k + 1, k + 2, k + 3] : [k, k + 1, k + 2, k + 2, k + 1, k + 3]))
+      if (i === 24) continue
+      for (const k of [o + i * 3, o + i * 3 + 1]) sides.push(...(foot < t ? [k, k + 3, k + 1, k + 1, k + 3, k + 4] : [k, k + 1, k + 3, k + 3, k + 1, k + 4]))
     }
   }
   return { lid: mesh(top, faces), plugs: mesh(bank, sides) }
