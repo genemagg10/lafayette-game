@@ -33,8 +33,12 @@ CORNER = np.array([town.WEST, town.NORTH])
 TILE = 51200
 BARRIER, PARAPET, RAIL = KINDS = 1, 2, 3
 """What stands along an edge, as in freeway.ts."""
-BART = 80
-"""Columns this thick, in centimetres, carry the trains."""
+COLUMN, BART = 70, 80
+"""The radius of a column under the freeway and of one that carries the trains, in centimetres."""
+WALK, END, SPAN = 2.4, 4.5, 34
+"""Metres from a curb to a column, from the end of a deck to the first one, and from one row to the next at most."""
+NARROW, LOW = 9, 3.3
+"""No street is narrower than this with its sidewalks, and no column shorter than this."""
 LEAD = 44
 """Metres of road beside a deck in which its edges may find back to where they were."""
 CONCRETE = 1.27
@@ -647,29 +651,81 @@ def banks(lines, bridges, ground):
     return made
 
 
-def columns(rows, bridges):
-    """Every column under the deck it carries, clear of its edges, and none right at its ends."""
+def bents(at, first, last, r):
+    """Where columns of this radius stand along a line under a deck, in metres along it.
+
+    The scan shows none of them, so this follows how such bridges are built: a row behind the sidewalk on both sides
+    of each street, one in the median of a wide street, one between two streets that lie close together, none near an
+    end, and more where a span would get too long.
+    """
+    s = np.arange(first, last, 0.25)
+    off = town.off_street(*at(s).T)
+    rows = []
+    for a, b in runs(off < WALK + r):
+        if (b - a) / 4 < NARROW:
+            continue
+        rows += [s[k] for k in (a - 1, b) if 0 < k < len(s) - 1]
+        if (b - a) / 4 > SPAN - 6:
+            for c, d in runs(off[a:b] > r + 0.3) + a:
+                if (off[a:c] < 0).any() and (off[d:b] < 0).any():
+                    rows.append(s[c + off[c:d].argmax()])
+    rows = sorted(q for q in rows if first + END < q < last - END)
+    for a, b in list(zip(rows, rows[1:])):
+        if b - a < NARROW:
+            rows = [q for q in rows if q not in (a, b)] + [(a + b) / 2]
+    rows.sort()
+    for a, b in list(zip([first, *rows], [*rows, last])):
+        more = int(np.ceil((b - a) / SPAN)) - 1
+        # Over a street the span is as long as it has to be.
+        if more > 0 and off[(s > a) & (s < b)].min() > r:
+            rows += [a + (b - a) * k / (more + 1) for k in range(1, more + 1)]
+    return np.array(sorted(rows))
+
+
+def along(bridge, north, south, share):
+    """A line along a deck, this far across it from its south edge: its places, the road above, and both ends."""
+    def across(s):
+        return south.at(s) + share * (north.at(s) - south.at(s))
+
+    ends = (a + share * (b - a) for a, b in ((south.s0, north.s0), (south.s1, north.s1)))
+    return lambda s: bridge.way.back(s, across(s)), lambda s: bridge.top(s, across(s)), *ends
+
+
+def rail(shape, rows):
+    """The same for a deck that carries trains, from its corners, and from the columns that it had."""
+    p = points(shape['v'])
+    far = p[:, :2] - p[:, :2].mean(0)
+    t = np.linalg.svd(far, full_matrices=False)[2][0]
+    t *= np.sign(t[0])
+    s, c = far @ t, far @ [-t[1], t[0]]
+    bins = np.linspace(s.min(), s.max(), max(3, round(np.ptp(s) / 6)))
+    near = [np.abs(s - q) < 4 for q in bins]
+    middle = np.array([(c[k].min() + c[k].max()) / 2 for k in near])
+    way = Way(p[:, :2].mean(0) + bins[:, None] * t + middle[:, None] * [-t[1], t[0]], 3)
+    at, _ = way.to(p)
+    high = np.array([p[np.abs(at - q) < 4, 2].max() for q in range(len(way.p))])
+    a, b = way.to(rows)
+    mine = (a > 0) & (a < len(way.p) - 1) & (np.abs(b) < 1.5)
+    lift = np.median(rows[mine, 2] - high[a[mine].astype(int)])
+    return lambda s: way.back(s, 0), lambda s: np.interp(s, np.arange(len(high)), high) + lift, 0, len(way.p) - 1
+
+
+def columns(rows, shapes, bridges, ground):
+    """Every column: where it stands, how high the road or the rail above it is, and its radius."""
+    lines = []
+    for b in bridges:
+        for north, south in b.pairs:
+            middle = (north.s0 + north.s1) / 2
+            for share in (0.2, 0.8) if north.at(middle) - south.at(middle) > 14 else (0.5,):
+                lines.append((along(b, north, south, share), COLUMN))
+    trains = np.array([row for row in rows if row[3] == BART])[:, :3] / 100 + [*CORNER, 0]
+    lines += [(rail(shape, trains), BART) for shape in shapes]
     out = []
-    for x, z, top, r in rows:
-        if r < BART:
-            p, best = np.array([[x, z]]) / 100 + CORNER, None
-            for b in bridges:
-                s, c = (float(q[0]) for q in b.way.to(p))
-                for north, south in b.pairs:
-                    share = (c - south.at(s)) / (north.at(s) - south.at(s))
-                    west, east = (a + (q - a) * np.clip(share, 0, 1) for a, q in ((south.s0, north.s0), (south.s1, north.s1)))
-                    room = LEAN + r / 100 + 0.4
-                    if -0.2 < share < 1.2 and west - 3 < s < east + 3:
-                        best = b, s, np.clip(c, south.at(s) + room, north.at(s) - room), min(s - west, east - s)
-            if best is None:
-                print('  no deck over the column at', p[0].round(1))
-                continue
-            b, s, c, left = best
-            if left < 4:
-                continue
-            x, z = np.round(sheet(b.way.back(s, c))[0]).astype(int).tolist()
-            top = round(float(b.top(np.array([s]), np.array([c]))[0]) * 100)
-        out.append([x, z, top, r])
+    for (at, top, first, last), r in lines:
+        s = bents(at, first, last, r / 100)
+        s = s[top(s) - ground.at(*at(s).T) > LOW] if len(s) else s
+        if len(s):
+            out += np.round(np.column_stack([sheet(at(s)), top(s) * 100, np.full(len(s), r)])).astype(int).tolist()
     return out
 
 
@@ -706,7 +762,7 @@ def main():
     file['tiles'] = tiles(file, road, v, tri, pale, tones(road, bridges, v), out)
     file['rims'] = [[kind, *pack(thin(p))] for kind, p in lines] + [r for r in file['rims'] if r[0] not in KINDS]
     file['under'] = [girders(b, *pair, ground) for b in bridges for pair in b.pairs] + banks(lines, bridges, ground)
-    file['cols'] = columns(file['cols'], bridges)
+    file['cols'] = columns(file['cols'], file['bart'], bridges, ground)
     file['lines'] = stripes(file['lines'], bridges, out)
     new = v[len(road.v) :]
     over = ground.at(*(new[:, :2] / 100 + CORNER).T) - new[:, 2] / 100
