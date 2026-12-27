@@ -138,12 +138,12 @@ export class Pavement {
 
   /**
    * Medians, and the beds of parking lots: what lies inside a curb with no sidewalk. One that runs on
-   * into the next tile is cut at the seam.
+   * into the next tile is cut at the seam. The beds behind a sidewalk come with the tile.
    */
   islands(i: number, j: number): Ring[] {
     const tile = this.tiles.get(j * 64 + i)
     if (!tile) return []
-    const found: Ring[] = []
+    const found = (tile.paint.beds ?? []).map((bed) => shape(bed, tile.x0, tile.z0))
     const keep = (points: number[]) => {
       if (points.length < 3 || points.some((k) => tile.flags[k] >> 5)) return
       // Driveways may cross it, but a patch with hardly any curb is only a gap in the asphalt.

@@ -23,6 +23,8 @@ export interface PaintFile {
   trails?: number[][]
   /** Gaps in the middle of a sidewalk that are paved with it: a corner, then the steps to the others. */
   scraps?: number[][]
+  /** The ground behind the sidewalk of an island, to be planted. As `scraps`. */
+  beds?: number[][]
   /** Cars that stood here: x, z, heading in degrees. */
   cars: [x: number, z: number, heading: number][]
 }
