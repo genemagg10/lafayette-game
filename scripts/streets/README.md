@@ -96,11 +96,14 @@ Nothing is taken from Google or Apple.
     turn lane beside it for one wide island. In the scan they are a strip ten centimetres higher than the street.
     `strips.py` lays 29 of them between the curbs traced there, 1,800 m2, and paves 2,100 m2 of turn lanes beside them.
 31. **Paint.** `marks.py` puts it where the scan is bright: every word and arrow on Mt. Diablo Boulevard, Pleasant Hill
-    Road, Deer Hill Road, Moraga Road and 1st Street, all crosswalks, and a yellow line at each edge of a turn lane
-    instead of one down its middle. Some 60 crosswalks are new, 36 moved, by up to four metres, and 18 went, as did 160
-    of the 457 stop bars. The line between two lanes is mostly a row of dots there, which the laser misses. Averaged over
-    ten metres of street it shows after all, in 30 of 33 places less than 0.3 m from the middle between the lines beside
-    it. So 4 km of these lines that were missing run in the middle, and 2 km that had strayed from it are back.
+    Road, Deer Hill Road, Moraga Road and 1st Street, and a yellow line at each edge of a turn lane instead of one down
+    its middle. The line between two lanes is mostly a row of dots there, which the laser misses. Averaged over ten
+    metres of street it shows after all, in 30 of 33 places less than 0.3 m from the middle between the lines beside
+    it. So 4 km of these lines that were missing run in the middle, and 2 km that had strayed from it are back. Every
+    other line, 72 km of them, was then held against the asphalt on both sides of it: 14 km of white ones are not in
+    the scan and are gone, and those between two directions of traffic are yellow. So were the stop lines and each
+    STOP: of the 457 lines of the first survey 250 are left, each across its own lane. The words before a school are
+    yellow. `marks.json` has it all; a line there takes the place of the one beside it.
 32. **Side by side.** The lanes in `roads.json` were measured from the asphalt alone. On 12 km of Pleasant Hill Road, Deer
     Hill Road and the boulevard that sent all cars down the dashes between two lanes. `abreast.py` reads the paint and
     gives each file of cars the middle of its own lane.
@@ -169,20 +172,41 @@ Nothing is taken from Google or Apple.
     corner of the 3 m grid under a street or a lot to where the asphalt fits the scan best, all of them at once, 242,000
     of them by more than 5 cm and up to 1.1 m. Half of the asphalt is now less than 1.3 cm off the scan instead of 6,
     and 99% of it less than 18 cm instead of 37. Streets lean into their bends as they really do.
-46. **Out of the gutters.** Trees, signs and lamps were found to half a metre, and the edges of the streets were laid after
-    them, so 1,900 trunks stood with one foot in the gutter, and 87 signs and signals and 174 lamps in it. `aside.py` steps
-    each to the nearest place behind the curb, at most a metre and a half away.
+46. **Out of the gutters.** Trees, signs and lamps were found to half a metre, and the edges of the streets were laid
+    after them, so 1,900 trunks stood with one foot in the gutter, and 87 signs and signals and 174 lamps in it.
+    `aside.py` steps each to the nearest place behind the curb, at most a metre and a half away. What stood where cars
+    drive, 11 trees, 12 lamps and a stop sign, and every bench, flower pot and hydrant on asphalt goes to the nearest
+    side, up to seven metres.
+47. **Corners and islands.** Where a sidewalk has the gray of the street, only its height tells them apart. With the
+    heights of the scan lit from the side, a curb of 8 to 15 cm is a clear line. `corners.json` has the line, or the
+    outline, of 16 places where one ran through the middle of our asphalt, or where the asphalt went on behind ours,
+    such as the corner by the BART lot. `corners.py` lays them.
+48. **Crosswalks from curb to curb.** They had been measured from their paint, which wears off at the ends, and stopped
+    2 to 4 m short of the curb or ran on over an island. `crosswalks.json` is the one list of them, 219: the style, the
+    width and the middle line, each read again off the scan. `crosswalks.py` takes both sides of each to the curb by
+    plain rules, lets the curb down there, with a yellow bumpy pad, and stops lane lines in front of it. Brick ones
+    have no white lines, but for those of Golden Gate Way and 1st Street.
+49. **Where cars stop.** The first survey put a stop sign on many roads that go straight on, and in a roundabout.
+    `stopsigns.json` says which of them nothing speaks for, neither paint nor the open map: 58 are gone. `halts.py`
+    then finds the stop line in front of each light and sign, or else the crosswalk, so that cars wait there and not on
+    it.
 
 After any change to the streets run `below.py`, `barriers.py`, `spans.py`, `stripes.py`, `bed.py`, `stalls.py`,
 `islands.py`, `patch.py`, `walks.py`, `shade.py`, `gaps.py`, `sides.py`, `lines.py`, `fronts.py`, `strips.py`,
-`walls.py`, `verges.py`, `sidewalks.py`, `curbs.py`, `marks.py`, `abreast.py`, `twolane.py`, `level.py`,
-`creeks.py`, `ramps.py`, `slits.py`, `even.py`, `middles.py`, `seams.py`, `drape.py`, `stalls.py` without the
-heights, which only moves cars, `scraps.py`, `scripts/fixtures/bake.py`, `clear.py` and `aside.py`, in this order.
-After a change to the freeway alone the second to the fifth and the last two are enough, and after one to the ground
-alone `creeks.py` and what follows it. All of them can be run again, and so can `earth.py`, `settle.py` and
-`creeksigns.py`. The color of the ground follows the edge of the asphalt, so where a street got narrower,
-`scripts/land/ground.py` belongs to it too. How far a sidewalk really goes is settled in the game: `fit` in
-`pavement.ts` stops each one where the walk across from it begins, and paves small islands from curb to curb.
+`walls.py`, `verges.py`, `sidewalks.py`, `curbs.py`, `corners.py`, `marks.py`, `abreast.py`, `twolane.py`,
+`level.py`, `creeks.py`, `ramps.py`, `slits.py`, `even.py`, `middles.py`, `seams.py`, `crosswalks.py`, `drape.py`,
+`stalls.py` without the heights, which only moves cars, `scraps.py`, `scripts/fixtures/bake.py`, `stopsigns.py`,
+`clear.py`, `aside.py`, `halts.py` and `scripts/fixtures/stays.py`, in this order. After a change to the freeway
+alone the second to the fifth and the last four are enough, and after one to the ground alone `creeks.py` and what
+follows it. All of them can be run again, and so can `earth.py`, `settle.py` and `creeksigns.py`. The color of the
+ground follows the edge of the asphalt, so where a street got narrower, `scripts/land/ground.py` belongs to it too.
+How far a sidewalk really goes is settled in the game: `fit` in `pavement.ts` stops each one where the walk across
+from it begins, and paves small islands from curb to curb.
+
+**Does it make sense?** Each thing was measured by itself and may be right to half a metre, while two of them
+together are nonsense: a lamp in the gutter, a crosswalk that ends in the street, a car that waits on it. So at the
+end run `scripts/rules.py`. It walks through the whole town in 15 seconds, holds everything against eight plain
+rules, which are written at its top, and prints each place that breaks one.
 
 ## The files
 

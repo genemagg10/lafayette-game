@@ -1,4 +1,4 @@
-"""Street corners, islands and sidewalks that the survey took for asphalt.
+"""Street corners, islands and sidewalks that the survey took for asphalt, and corners that it cut off.
 
     pip install numpy scipy shapely triangle
     python3 scripts/streets/corners.py          # after curbs.py, before marks.py
@@ -9,6 +9,7 @@ Where a sidewalk is of the same gray as the street, only its height tells them a
     curb   the line of the curb's face with the road on its right, x and z in metres. Both ends lie past the edge of
            our asphalt. What is left of it goes.
     ring   or the outline of an island, or of the whole corner
+    pave   or the outline of a place where the asphalt reaches farther than ours. The edge keeps its curb
     gaps   with `curb`: where a drive leaves the street, from and to in metres along the line
     walk   how wide the sidewalk behind the curb is. 5 is concrete all over, 0 is bare ground
     ramp   the place lies on the pavement of a freeway ramp, which makes room for it
@@ -57,18 +58,34 @@ def behind(road, row):
     out = [g for g, a, b in zip(pieces, left, right) if a > b]
     for g in out:
         assert g.area < MOST, f"{row['name']}: the curb at {row['curb'][:2]} does not reach the edge of the asphalt"
-    at, stay = 0, []
+    stay = []
     for a, b in np.reshape(row.get('gaps', []), (-1, 2)):
         stay.append(substring(line, a, b).buffer(60, single_sided=True, cap_style='flat'))
         stay.append(substring(line, a, b).buffer(-60, single_sided=True, cap_style='flat'))
     return parts(unary_union(out).difference(unary_union(stay))) if stay else out
 
 
+def pave(tiles, shape):
+    """Asphalt to the edge of a shape, in square metres."""
+    more = 0
+    for tile in [tile for tile in tiles if tile.frame.intersects(shape)]:
+        bare = [g for g in parts(shape.intersection(tile.frame).difference(tile.road())) if g.buffer(-0.1).area > LEAST]
+        if bare:
+            tile.shape(add=unary_union([g.buffer(0.03, join_style='mitre') for g in bare]).intersection(tile.frame), flag=None)
+            more += sum(g.area for g in bare)
+    return more
+
+
 def main():
-    rows = json.loads(CORNERS.read_text())
+    # What is missing comes first: a curb may run along the edge of it.
+    rows = sorted(json.loads(CORNERS.read_text()), key=lambda row: 'pave' not in row)
+    more = 0
     tiles = [Tile(p) for p in sorted(TILES.glob('[0-9]*_[0-9]*.lft'))]
     ramps, gone = unary_union(shapely.buffer(shapely.polygons(Ramps().corners[:, :, :2]), 0.01, quad_segs=1)), 0
     for row in rows:
+        if 'pave' in row:
+            more += pave(tiles, Polygon(np.reshape(row['pave'], (-1, 2))))
+            continue
         shape = Polygon(np.reshape(row['ring'], (-1, 2))) if 'ring' in row else LineString(np.reshape(row['curb'], (-1, 2)))
         here = [tile for tile in tiles if tile.frame.intersects(shape)]
         if row.get('ramp') and ramps.intersection(shape).area > 1:
@@ -83,7 +100,7 @@ def main():
                 tile.shape(cut=unary_union([g.buffer(0.02, join_style='mitre') for g in cut]), flag=flag)
                 gone += sum(g.area for g in cut)
                 print('  %s: %.0f m2 at %.0f %.0f' % (row['name'], sum(g.area for g in cut), *cut[0].representative_point().coords[0]))
-    print('%.0f m2 of asphalt are sidewalk and island now, %d tiles changed' % (gone, sum([tile.save() for tile in tiles])))
+    print('%.0f m2 of asphalt are sidewalk and island now, %.0f m2 are new, %d tiles changed' % (gone, more, sum([tile.save() for tile in tiles])))
 
 
 if __name__ == '__main__':

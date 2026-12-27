@@ -18,7 +18,7 @@ export interface PostsFile {
   names: string[]
   /** Pole x and z, the way its traffic runs, metres of arm, lanes, stop line x and z, street ahead, junction, and 1 for whoever goes second. */
   signals: number[][]
-  /** x, z, the way its traffic runs, that street, street ahead. */
+  /** x, z, the way its traffic runs, that street, street ahead, and how many metres farther on its traffic stops. */
   stops: number[][]
   /** x, z, the way the first street runs, both streets. */
   corners: number[][]
@@ -245,9 +245,9 @@ export class Posts {
 
   constructor(file: PostsFile, height: Heightfield) {
     this.lamps = file.lamps.map(([x, z, h, kind]) => ({ x, z, heading: (h * Math.PI) / 180, acorn: kind === 1, hung: kind === 2, heads: kind > 2 ? kind - 2 : 0 }))
-    this.stops = file.stops.map(([x, z, h]) => {
+    this.stops = file.stops.map(([x, z, h, , , far = 0]) => {
       const [dx, dz] = bearing(h)
-      return { x, z, dx, dz }
+      return { x: x + dx * far, z: z + dz * far, dx, dz }
     })
     for (const [x, z, h, , , bx, bz, , junction, second] of file.signals) {
       const [dx, dz] = bearing(h)
