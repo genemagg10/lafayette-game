@@ -228,6 +228,11 @@ export class Pavement {
     yield
     const paving = (p: Rim) => (edging.bricked(p.x, p.z) ? brick : concrete)
     for (const whole of yield* fit(rings, tile.x0, tile.z0)) this.fill(whole, paving(whole[0]), floor, tile)
+    // Between two walks that meet at an odd corner a little ground stays bare. Those gaps come with the tile.
+    for (const gap of tile.paint.scraps ?? []) {
+      const ring = shape(gap, tile.x0, tile.z0)
+      this.slab(ring, edging.bricked(...ring[0]) ? brick : concrete, floor)
+    }
     let laid = 0
     for (const ring of rings) {
       let along = 0
@@ -250,12 +255,16 @@ export class Pavement {
       const back = p.curb ? BACK : 0
       return [p.x + (p.seam && last(p.x, x0) ? 0 : p.nx * back), p.z + (p.seam && last(p.z, z0) ? 0 : p.nz * back)]
     })
-    // The slabs run with its longest side.
+    this.slab(edge, paving, floor)
+  }
+
+  /** Pave a shape all over. The slabs run with its longest side. */
+  private slab(edge: Ring, paving: Strips, floor: Strips): void {
     let [ux, uz, long] = [1, 0, 0]
-    ring.forEach((a, k) => {
-      const b = ring[(k + 1) % ring.length]
-      const len = Math.hypot(b.x - a.x, b.z - a.z)
-      if (len > long) [ux, uz, long] = [(b.x - a.x) / len, (b.z - a.z) / len, len]
+    edge.forEach(([x, z], k) => {
+      const [u, v] = edge[(k + 1) % edge.length]
+      const len = Math.hypot(u - x, v - z)
+      if (len > long) [ux, uz, long] = [(u - x) / len, (v - z) / len, len]
     })
     const side = ([x, z]: number[]) => x * uz - z * ux
     const first = Math.min(...edge.map(side)) - 1
@@ -317,6 +326,13 @@ export class Pavement {
 }
 
 type Spot = readonly [number, number, number]
+
+/** A shape from the file: its first corner, then the steps to the others, in centimetres. */
+function shape(row: number[], x: number, z: number): Ring {
+  const ring: Ring = []
+  for (let k = 0; k < row.length; k += 2) ring.push([(x += row[k] / 100), (z += row[k + 1] / 100)])
+  return ring
+}
 
 /** How light the asphalt of a path is, a little more than that of most streets. */
 const FADED = 150

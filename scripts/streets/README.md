@@ -135,10 +135,14 @@ Nothing is taken from Google or Apple.
     the leaves, half the width or an edge with a bite out of it, and where it saw nothing it went by the line of the map,
     which in the hills lies up to 8 m beside the road. Both edges of all 160 km were measured again in the scan, metre by
     metre, and the whole town was searched for round ends and parking bays that were missing. Where the first survey was
-    off by more than half a metre, `sides.json` has outlines of what to pave and what to take away, after a look at each
-    place. `sides.py` lays them, 28,300 m2 more and 8,700 m2 less, with the curb and the walk of the old edge next to
-    them, and moves the traffic along. Where the line of the map ran beside the asphalt, `lines.py` moves its points to
-    the middle of the road, because names, walked streets and travellers go by that line.
+    off by more than half a metre, `sides.json` has outlines of what to pave and what to take away. A second look went by
+    how level the ground is as well as by how dark, because a road is flat to a centimetre and earth under leaves is not.
+    It took the two edges of each street from end to end that have the most road between them and the most ground beside
+    them. That moved another 25 km of edge on 250 streets, by 1.4 m on average. Sweet Drive and a part of Glenside
+    Drive had been half as wide as they are, because one half was freshly paved and darker than the other. `sides.py`
+    lays all of it, 49,000 m2 more and 33,000 m2 less, with the curb and the walk of the old edge next to it, and moves
+    the traffic along. Where the line of the map ran beside the asphalt, `lines.py` moves its points to the middle of the
+    road, because names, walked streets and travellers go by that line.
 41. **Curbs and sidewalks of the side streets.** The first survey put a curb wherever the ground beside the asphalt lay
     higher. In the hills that is one side of nearly every road, and many a real curb looked like level ground to it. With
     all points of the scan from 40 m along an edge laid on top of each other a real one is easy to tell: a gutter of
@@ -146,17 +150,33 @@ Nothing is taken from Google or Apple.
     each, 52 km in 452 pieces, with the width of the walk behind it. `curbs.py` paves the streets up to them, 43,000 m2,
     lays 39 km of curb and 11 km of walk that were missing, and takes 96 km of curb and 30 km of walk away that nobody
     ever built.
+42. **No slits.** The edges of medians, sidewalks and streets come from different steps. Where two of them should have
+    been one, a strip of asphalt half a metre wide stayed between them, across the two halves of a median or behind the
+    bed at the edge of a lot. In the scan the ground goes on in all of them. `slits.py` closes 199, 252 m2.
+43. **No teeth.** Where the edge from one step met that from another, it doubled back on itself for a metre, left a cut
+    in the asphalt as thin as a hair, or jumped a metre to the side: from the driver's place a brown notch in the road.
+    `even.py` paves 170 such cuts, takes 355 corners out and lets the edge go over gently in 250 places. Curbs keep
+    their corners.
+44. **No gaps between sidewalks.** Where two walks meet at an odd corner, a bare triangle was left between them. How far
+    a walk goes is settled in the game, see below, so `scraps.mjs` lays them all as the game does. `scraps.py` takes
+    what stays open in the middle of a walk, 197 gaps with 111 m2, and puts each into the tile as a shape that is paved
+    with it.
+45. **As level as they are.** The first survey levelled the ground across each street it knew. Since then streets were
+    moved, made wider or added, and in the hills their edges climbed a bank or hung over one. `level.py` takes every
+    corner of the 3 m grid under a street or a lot to where the asphalt fits the scan best, all of them at once, 242,000
+    of them by more than 5 cm and up to 1.1 m. Half of the asphalt is now less than 1.3 cm off the scan instead of 6,
+    and 99% of it less than 18 cm instead of 37. Streets lean into their bends as they really do.
 
 After any change to the streets run `below.py`, `barriers.py`, `spans.py`, `stripes.py`, `bed.py`, `stalls.py`,
 `islands.py`, `patch.py`, `walks.py`, `shade.py`, `gaps.py`, `sides.py`, `lines.py`, `fronts.py`, `strips.py`,
-`walls.py`, `verges.py`, `sidewalks.py`, `curbs.py`, `marks.py`, `abreast.py`, `twolane.py`, `ramps.py`,
-`middles.py`, `seams.py`, `drape.py`, `stalls.py` without the heights, which only moves cars,
-`scripts/fixtures/bake.py` and `clear.py`, in this order. After a change to the freeway alone the second to the
-fifth and `clear.py` are enough, and after one to the ground also `creeks.py`, before the poles are baked. All of
-them can be run again, and so can `earth.py`, `settle.py` and `creeksigns.py`. The color of the ground follows the
-edge of the asphalt, so where a street got narrower, `scripts/land/ground.py` belongs to it too. How far a sidewalk
-really goes is settled in the game: `fit` in `pavement.ts` stops each one where the walk across from it begins, and
-paves small islands from curb to curb.
+`walls.py`, `verges.py`, `sidewalks.py`, `curbs.py`, `marks.py`, `abreast.py`, `twolane.py`, `level.py`,
+`creeks.py`, `ramps.py`, `slits.py`, `even.py`, `middles.py`, `seams.py`, `drape.py`, `stalls.py` without the
+heights, which only moves cars, `scraps.py`, `scripts/fixtures/bake.py` and `clear.py`, in this order. After a
+change to the freeway alone the second to the fifth and `clear.py` are enough, and after one to the ground alone
+`creeks.py` and what follows it. All of them can be run again, and so can `earth.py`, `settle.py` and
+`creeksigns.py`. The color of the ground follows the edge of the asphalt, so where a street got narrower,
+`scripts/land/ground.py` belongs to it too. How far a sidewalk really goes is settled in the game: `fit` in
+`pavement.ts` stops each one where the walk across from it begins, and paves small islands from curb to curb.
 
 ## The files
 

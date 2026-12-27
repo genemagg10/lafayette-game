@@ -7,7 +7,8 @@ Most side streets run under trees. The first survey kept what it saw of them bet
 out of an edge, or nothing, and then it went by the line of the map, which in the hills lies up to eight metres beside
 the road. So both edges of all 160 km were measured again in the 2018 scan, metre by metre, by what asphalt is and earth
 is not, dark and flat to a centimetre, both edges at once and as calm as a street is. Half of them were right to 40 cm.
-Where they were not, `sides.json` has the difference, after a look at every place. Each row has the name of the street, if it has one, and
+Where they were not, `sides.json` has the difference, after a look at every place that was not clear. Each row has the name
+of the street, if it has one, and
 
 - `paved` and `bare`, outlines of what is asphalt and of what is not,
 - `like`, a place on the old edge on the same side of the street, just before or after. The new edge gets the curb and

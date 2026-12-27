@@ -35,6 +35,8 @@ WALK = 1 << 5
 WIDE = np.array([0, 1.25, 1.5, 1.75, 2.25, 3, 4, 5])
 BACKS = np.array([0, 1, 1.5, 2, 2.75])
 """The widths of a sidewalk that the file knows, and how far it stands back from the curb."""
+SAME = 0.3
+"""Metres. An edge that moved by less than this keeps its sidewalk as it is."""
 
 # The island with the signals where the ramp from the freeway meets Pleasant Hill Road, in three pieces with the
 # crosswalk between them. The scan has it on the ramp's own pavement.
@@ -73,7 +75,8 @@ def thin(c, held, least=0.5):
 def behind(flags, moved):
     """The flags of an edge that moved out by this many metres. What is left of its sidewalk lies right at the curb."""
     left = np.where(flags >> 5, BACKS[(flags >> 2 & 7).clip(0, 4)] + WIDE[flags >> 5], 0) - moved
-    return flags & CURB | (np.searchsorted(WIDE, left + 0.05, 'right') - 1).clip(0, 7) << 5
+    left = flags & CURB | (np.searchsorted(WIDE, left + 0.05, 'right') - 1).clip(0, 7) << 5
+    return np.where(moved < SAME, flags & ~SEAM, left)
 
 
 def parts(shape):
@@ -128,7 +131,7 @@ class Tile:
         # Where the tile has no asphalt yet, the edge is a plain curb.
         old = [r for r, h in zip(self.rings, hit) if h] or [(np.array([[-99.0, -99.0]]), np.array([CURB]), np.array([15]))]
         old = [np.concatenate(q) for q in zip(*old)]
-        tree = cKDTree(old[0])
+        tree, edge = cKDTree(old[0]), unary_union([s.boundary for s, h in zip(shapes, hit) if h])
         fresh = []
         for g in parts(road):
             if g.area < 1:
@@ -141,7 +144,7 @@ class Tile:
                 ok = thin(c, same | seam)
                 c, k, same, seam = c[ok], k[ok], same[ok], seam[ok]
                 if flag is None:
-                    new, low = behind(old[1][k], d[ok]), old[2][k]
+                    new, low = behind(old[1][k], distance(points(c + self.org), edge) if any(hit) else d[ok]), old[2][k]
                 else:
                     new = flag(c + self.org) if callable(flag) else np.full(len(c), flag)
                     low = np.where(new & CURB, 15, 0)
