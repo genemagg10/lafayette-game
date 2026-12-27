@@ -106,4 +106,5 @@ def main():
     print(touched, 'tiles changed')
 
 
-main()
+if __name__ == '__main__':
+    main()

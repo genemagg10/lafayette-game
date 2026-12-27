@@ -137,15 +137,17 @@ def drive(rows):
 def main():
     tiles = [Tile(p) for p in sorted(TILES.glob('[0-9]*_[0-9]*.lft'))]
     rows, kind = json.loads(SIDES.read_text()), edges(tiles)
-    on = sum(pave(tiles, row, kind) for row in rows)
+    on = [pave(tiles, row, kind) for row in rows]
     paved = unary_union([outline(row, 'paved') for row in rows])
-    off = sum(clear(tiles, row, kind, paved) for row in rows)
-    print(f'{on:.0f} m2 paved, {off:.0f} m2 cleared')
+    off = [clear(tiles, row, kind, paved) for row in rows]
+    print(f'{sum(on):.0f} m2 paved, {sum(off):.0f} m2 cleared')
     print(sum(tile.save() for tile in tiles), 'tiles changed')
-    if on or off:
+    # Traffic that has been put right already stays where it is.
+    done = [row for row, more, less in zip(rows, on, off) if more or less]
+    if done:
         town.asphalt.cache_clear()
         town._clearance.cache_clear()
-        drive(rows)
+        drive(done)
 
 
 if __name__ == '__main__':

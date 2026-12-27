@@ -104,6 +104,21 @@ export class Pavement {
     return tile ? (tile.asphalt.at(x, z) ?? tile.walks?.at(x, z) ?? null) : null
   }
 
+  /** How far the curb and the sidewalk reach out from the edge of the asphalt near a place. */
+  verge(x: number, z: number): number {
+    const tile = this.under(x, z)
+    if (!tile) return 0
+    let near = 36
+    let flag = 0
+    tile.flags.forEach((f, k) => {
+      const d = (tile.x[k] - x) ** 2 + (tile.z[k] - z) ** 2
+      if (d < near) [near, flag] = [d, f]
+    })
+    const { curb, back, wide } = border(flag)
+    const from = curb ? BACK : 0
+    return wide ? Math.max(back, from) + wide : from
+  }
+
   /** What is painted and parked on one tile. */
   paint(i: number, j: number): PaintFile | null {
     return this.tiles.get(j * 64 + i)?.paint ?? null

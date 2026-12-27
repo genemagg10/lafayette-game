@@ -7,19 +7,21 @@ The asphalt is a sheet of triangles with its corners on the ground, and the grou
 uneven, a crest between the corners of a large triangle came through the asphalt, as patches of grass on a driveway,
 and a long straight edge cut through a bump or hung over a dip, with its curb and sidewalk. Here such triangles get
 another corner, right on the crest, and such edges another point. The paint lies on the asphalt in the same way, only
-a centimetre above it, so where a line runs over a crest it gets a point there too. It can be run again: then it finds
-little left to do.
+a centimetre above it, so where a line runs over a crest it gets a point there too, and where one ran on over the curb
+and the grass it is cut off at the edge. It can be run again: then it finds little left to do.
 """
 import sys
 from pathlib import Path
 
 import numpy as np
 from shapely import STRtree, points, polygons
+from shapely.ops import unary_union
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import town  # noqa: E402
 from medians import CURB, SEAM, TILES, read, write  # noqa: E402
 from patch import BACKS, WIDE, Tile  # noqa: E402
+from strips import rest  # noqa: E402
 
 LIMIT = 0.2
 """Metres. Beside a curb the asphalt lies 0.13 below the ground anyway, and the game draws the ground 0.3 lower."""
@@ -30,6 +32,10 @@ APART = 0.6
 """Metres between two new corners."""
 REACH, COAT = 1.8, 0.008
 """A line of paint has a point at least this often in `paint.ts`, and may lie this far under the asphalt between two of them."""
+ACROSS = (5, 6, 7, 8)
+"""Stop bars and crossings end at the edge of the asphalt."""
+BESIDE = 0.25
+"""Any other line may lie this many metres beside it."""
 
 
 def grid(n):
@@ -101,6 +107,24 @@ def crests(tile, ground):
     return top, spot
 
 
+def trim(path, freeway):
+    """Cuts off what is painted beside the asphalt. Gives back how many metres."""
+    tile = Tile(path)
+    road = unary_union([tile.road(), freeway.intersection(tile.frame)])
+    off, far = (tile.frame.difference(road.buffer(d)) for d in (0.03, BESIDE))
+    lines, gone = [], 0
+    for row in tile.t['paint']['lines']:
+        left = rest(row, tile.org, off if row[0] & 15 in ACROSS else far, 1)
+        cut = np.hypot(*np.reshape(row[5:], (-1, 2)).T).sum() - sum(np.hypot(*np.reshape(one[5:], (-1, 2)).T).sum() for one in left)
+        # Steps of whole centimetres add up to a little more or less than the line.
+        lines += left if cut > 10 else [row]
+        gone += cut / 100 if cut > 10 else 0
+    if gone:
+        tile.t['paint']['lines'] = lines
+        write(path, tile.t)
+    return gone
+
+
 def coat(path, org, ground):
     """Puts another point into every line of paint where the asphalt rises over it. Gives back how many."""
     t = read(path)
@@ -164,8 +188,8 @@ def coat(path, org, ground):
 
 
 def main():
-    ground = town.Ground()
-    before = after = added = edges = paint = 0
+    ground, freeway = town.Ground(), unary_union(town.freeway())
+    before = after = added = edges = paint = gone = 0
     for path in sorted(TILES.glob('[0-9]*_[0-9]*.lft')):
         for turn in range(12):
             tile = Tile(path)
@@ -190,10 +214,11 @@ def main():
                 break
             added += len(new)
         after += left
+        gone += trim(path, freeway)
         paint += coat(path, tile.org, ground)
     print(edges, 'points more on the edges')
     print(before, 'triangles had ground more than', LIMIT, 'm above them,', after, 'still have;', added, 'corners more')
-    print(paint, 'points more on lines of paint')
+    print(f'{gone:.0f} m of paint beside the asphalt gone,', paint, 'points more on lines of paint')
 
 
 if __name__ == '__main__':

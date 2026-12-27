@@ -90,10 +90,10 @@ Nothing is taken from Google or Apple.
     together, 30 strips of sidewalk and lawn part them again, 3,300 m2, open where a driveway goes through.
 29. **Onto the ground.** The corners of the asphalt lie on the ground, but a crest between them came through it as a patch
     of grass, at 869 spots. `drape.py` puts another corner on each such crest, and points on the edges in between. It
-    does the same for the lines painted on the asphalt.
+    does the same for the lines painted on the asphalt, and cuts off the 350 m of them that ran on over curbs and grass.
 30. **Medians.** Many here are no wider than a person is long, and the first survey missed them, or took a median and the
     turn lane beside it for one wide island. In the scan they are a strip ten centimetres higher than the street.
-    `strips.py` lays 26 of them between the curbs traced there, 1,800 m2, and paves 1,900 m2 of turn lanes beside them.
+    `strips.py` lays 29 of them between the curbs traced there, 1,800 m2, and paves 2,100 m2 of turn lanes beside them.
 31. **Paint.** `marks.py` puts it where the scan is bright: every word and arrow on Mt. Diablo Boulevard, Pleasant Hill
     Road, Deer Hill Road, Moraga Road and 1st Street, all crosswalks, and a yellow line at each edge of a turn lane
     instead of one down its middle. Some 60 crosswalks are new, 36 moved, by up to four metres, and 18 went, as did 160
@@ -136,20 +136,27 @@ Nothing is taken from Google or Apple.
     which in the hills lies up to 8 m beside the road. Both edges of all 160 km were measured again in the scan, metre by
     metre, and the whole town was searched for round ends and parking bays that were missing. Where the first survey was
     off by more than half a metre, `sides.json` has outlines of what to pave and what to take away, after a look at each
-    place. `sides.py` lays them, 27,800 m2 more and 8,600 m2 less, with the curb and the walk of the old edge next to
+    place. `sides.py` lays them, 28,300 m2 more and 8,700 m2 less, with the curb and the walk of the old edge next to
     them, and moves the traffic along. Where the line of the map ran beside the asphalt, `lines.py` moves its points to
     the middle of the road, because names, walked streets and travellers go by that line.
+41. **Curbs and sidewalks of the side streets.** The first survey put a curb wherever the ground beside the asphalt lay
+    higher. In the hills that is one side of nearly every road, and many a real curb looked like level ground to it. With
+    all points of the scan from 40 m along an edge laid on top of each other a real one is easy to tell: a gutter of
+    bright concrete, a step of 8 to 13 cm within half a metre, and level ground behind it. `curbs.json` has the line of
+    each, 52 km in 452 pieces, with the width of the walk behind it. `curbs.py` paves the streets up to them, 43,000 m2,
+    lays 39 km of curb and 11 km of walk that were missing, and takes 96 km of curb and 30 km of walk away that nobody
+    ever built.
 
 After any change to the streets run `below.py`, `barriers.py`, `spans.py`, `stripes.py`, `bed.py`, `stalls.py`,
 `islands.py`, `patch.py`, `walks.py`, `shade.py`, `gaps.py`, `sides.py`, `lines.py`, `fronts.py`, `strips.py`,
-`walls.py`, `verges.py`, `sidewalks.py`, `marks.py`, `abreast.py`, `twolane.py`, `ramps.py`, `middles.py`,
-`seams.py`, `drape.py`, `stalls.py` without the heights, which only moves cars, `scripts/fixtures/bake.py` and
-`clear.py`, in this order. After a change to the freeway alone the second to the fifth and `clear.py` are enough,
-and after one to the ground also `creeks.py`, before the poles are baked. All of them can be run again, and so can
-`earth.py`, `settle.py` and `creeksigns.py`. The color of the ground follows the edge of the asphalt, so where a
-street got narrower, `scripts/land/ground.py` belongs to it too. How far a sidewalk really goes is settled in the
-game: `fit` in `pavement.ts` stops each one where the walk across from it begins, and paves small islands from curb
-to curb.
+`walls.py`, `verges.py`, `sidewalks.py`, `curbs.py`, `marks.py`, `abreast.py`, `twolane.py`, `ramps.py`,
+`middles.py`, `seams.py`, `drape.py`, `stalls.py` without the heights, which only moves cars,
+`scripts/fixtures/bake.py` and `clear.py`, in this order. After a change to the freeway alone the second to the
+fifth and `clear.py` are enough, and after one to the ground also `creeks.py`, before the poles are baked. All of
+them can be run again, and so can `earth.py`, `settle.py` and `creeksigns.py`. The color of the ground follows the
+edge of the asphalt, so where a street got narrower, `scripts/land/ground.py` belongs to it too. How far a sidewalk
+really goes is settled in the game: `fit` in `pavement.ts` stops each one where the walk across from it begins, and
+paves small islands from curb to curb.
 
 ## The files
 
@@ -167,7 +174,8 @@ the rest as steps, in the order x, z, y. The rims have the outside on their left
 
 ## What is measured, and what is not
 
-Pavement, curbs, lines, stalls, bridges, tracks and the fence beside them are where the scan saw them in 2018. Anything repaved,
-restriped or rebuilt since then is missing, but for the lanes of Woodbury Highlands. Sidewalks that the scan shows poorly get an ordinary width. Islands under
-thick trees, where the scan saw no curb, keep the rough outline of the first survey. The
-timing of the signals, the traffic, the trains and the lamps in parking lots are made up.
+Pavement, curbs, lines, stalls, bridges, tracks and the fence beside them are where the scan saw them in 2018.
+Anything repaved, restriped or rebuilt since then is missing, but for the lanes of Woodbury Highlands. Sidewalks
+that the scan shows poorly get an ordinary width. Islands under thick trees, where the scan saw no curb, keep the
+rough outline of the first survey. The timing of the signals, the traffic, the trains and the lamps in parking lots
+are made up.

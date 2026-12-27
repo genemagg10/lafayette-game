@@ -42,6 +42,20 @@ def shape(row):
     return Polygon(row['left'] + row['right'][::-1]).buffer(-ROUND).buffer(ROUND, quad_segs=2)
 
 
+def rest(row, org, zone, least=2):
+    """What a shape leaves of a painted line: a row for each piece of at least so many metres."""
+    line = LineString(np.cumsum(np.reshape(row[3:], (-1, 2)), 0) / 100 + org)
+    left, out = line.difference(zone), []
+    for part in getattr(left, 'geoms', [left]):
+        if part.length < least:
+            continue
+        q = np.round((np.array(part.coords) - org) * 100).astype(int)
+        # Dashes go on where they were.
+        start = row[2] + round(line.project(points(part.coords[0])) * 100)
+        out.append([row[0], row[1], start if row[2] or row[0] in (3, 4, 9) else 0, *q[0].tolist(), *np.diff(q, axis=0).ravel().tolist()])
+    return out
+
+
 def spare(tile, zone):
     """Takes everything painted and parked out of a shape, and cuts the lines that run on beyond it. Says how much there was."""
     paint = tile.t['paint']
@@ -56,13 +70,7 @@ def spare(tile, zone):
         # A line that mostly runs along the curb was the curb.
         if line.intersection(zone.buffer(0.2)).length > line.length / 3:
             continue
-        rest = line.difference(zone)
-        for part in getattr(rest, 'geoms', [rest]):
-            if part.length < 2:
-                continue
-            q = np.round((np.array(part.coords) - tile.org) * 100).astype(int)
-            start = row[2] + round(line.project(points(part.coords[0])) * 100)
-            lines.append([row[0], row[1], start if row[2] or row[0] in (3, 4, 9) else 0, *q[0].tolist(), *np.diff(q, axis=0).ravel().tolist()])
+        lines += rest(row, tile.org, zone)
     paint['lines'] = lines
     return count + bare(tile, zone.buffer(-0.05))
 
