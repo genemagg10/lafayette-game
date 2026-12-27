@@ -1,4 +1,5 @@
 import { BufferAttribute, BufferGeometry, CanvasTexture, Mesh, type Group, type Material, type Object3D } from 'three/webgpu'
+import { SIDE } from './pavement.ts'
 import type { Work } from './slices.ts'
 
 /**
@@ -94,9 +95,9 @@ export class Coat {
   readonly shape: number[] = []
   readonly tint: number[] = []
   readonly index: number[] = []
-  private readonly floor: (x: number, z: number) => number
+  private readonly floor: Floor
 
-  constructor(floor: (x: number, z: number) => number) {
+  constructor(floor: Floor) {
     this.floor = floor
   }
 
@@ -248,9 +249,22 @@ export function sides(row: number[], x0: number, z0: number): { left: number[]; 
   return { left, right, half: Math.round(wide * 50) }
 }
 
+type Floor = (x: number, z: number) => number
+
+/** How high the road lies on one tile. Past its border, where the next tile may not be there yet, it goes on as steep as it gets there. */
+function onward(floor: Floor, x0: number, z0: number): Floor {
+  const inside = (v: number, from: number) => Math.min(Math.max(v, from + 0.02), from + SIDE - 0.02)
+  return (x, z) => {
+    const [a, b] = [inside(x, x0), inside(z, z0)]
+    const edge = floor(a, b)
+    const out = Math.hypot(x - a, z - b)
+    return out < 0.05 ? edge : edge + (edge - floor(a - (x - a) / out, b - (z - b) / out)) * out
+  }
+}
+
 /** Paint one tile. `x0` and `z0` are its corner, and `floor` says how high the road lies. */
-export function* layPaint(file: PaintFile, x0: number, z0: number, floor: (x: number, z: number) => number, group: Group, material: Material): Work {
-  const coat = new Coat(floor)
+export function* layPaint(file: PaintFile, x0: number, z0: number, floor: Floor, group: Group, material: Material): Work {
+  const coat = new Coat(onward(floor, x0, z0))
   let laid = 0
   for (const line of file.lines) {
     const [code, half, phase] = line

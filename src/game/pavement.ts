@@ -30,7 +30,7 @@ const BACK = 0.17
 /** A driveway climbs from the gutter to the sidewalk over this distance. */
 const RAMP = 1.3
 /** Where a crosswalk meets the sidewalk, the curb is let down this far to either side. */
-const PASS = 0.78
+const PASS = 0.95
 
 /** How far a sidewalk runs from the asphalt. From `TAR` on it is a path of old asphalt. */
 const SET_BACK = [0, 1, 1.5, 2, 2.75, 0.1, 0.8, 1.5]

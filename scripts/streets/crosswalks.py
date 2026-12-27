@@ -5,24 +5,29 @@
 
 `crosswalks.json` is the one list of them all, read off the brightness of the laser scan: the style (6 two white
 lines, 7 a ladder, 8 brick; 16 more for the yellow ones by a school), half the width in centimetres, a rung every so
-many decimetres, then the middle from end to end. What the tiles had before goes.
+many decimetres, then the middle from end to end.
 
 Plain rules bring them to where people can walk on. Each side of a crosswalk goes on to the edge of the asphalt by
 itself, so it meets a round corner too, and stops at the gutter, as crews do. An island in the way divides it in two.
 Where two meet at a corner, the inner lines stop at each other and the outer ones go on to the curb; a ladder or a band
 of brick stops at the one it meets. The curb is let down where one lands on it: those places go into the file as well.
-It prints every end that finds no curb, to be looked at, and can be run again.
+Lane lines stop at a crosswalk, and lines along its sides, which the first survey took for lane lines, go.
+It prints every end that finds no curb, to be looked at, and can be run again. A band of brick has no white lines along
+its sides, except where a number stands in place of the rungs.
 """
 import json
 import sys
 from pathlib import Path
 
 import numpy as np
-from shapely import contains_xy
+from shapely import STRtree, contains_xy, points
 from shapely.geometry import LineString, Polygon
+from shapely.ops import unary_union
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from marks import BAR, DASHED, pieces, points_of as places_of, row_of  # noqa: E402
 from medians import CURB, OX, OZ, SEAM, SIDE, TILES, read, rings, write  # noqa: E402
+from patch import WIDE, area  # noqa: E402
 from ramps import Ramps  # noqa: E402
 from scipy.spatial import cKDTree  # noqa: E402
 
@@ -45,6 +50,10 @@ LANDING = 2.5
 """From the middle of an end to the curb that is let down for it."""
 DEEP = 1.8
 """An island narrower than this has no room for a ramp on either side."""
+OVER = 1.0
+"""A crosswalk that goes on this far on the next tile is cut in two at the border."""
+CLEAR, ALONG, OWN, STUB = 0.3, 0.6, 3, 1
+"""Lines end this far before a crosswalk. One that runs this close to its side for this many metres is its own. What is left and shorter goes."""
 
 
 def points_of(row):
@@ -59,7 +68,7 @@ class Asphalt:
     """Where the asphalt of the streets and of the freeway's ramps ends, and where there is a curb."""
 
     def __init__(self, apart=0.1):
-        places, inward, curb = [], [], []
+        places, inward, curb, slab = [], [], [], []
         for path in sorted(TILES.glob('[0-9]*_[0-9]*.lft')):
             tile = read(path)
             corner = np.array([o + int(n) * SIDE for o, n in zip((OX, OZ), path.stem.split('_'))])
@@ -75,7 +84,10 @@ class Asphalt:
                 places.append(a[k] + d[k] * t[:, None])
                 inward.append((np.stack([-d[:, 1], d[:, 0]], 1) / long[:, None])[k])
                 curb.append(both[k] & CURB > 0)
+                slab.append(np.full(len(k), area(tile['v'][ring]) < 0 and (flags >> 5 == len(WIDE) - 1).all()))
         self.inward, self.curb = np.concatenate(inward), np.concatenate(curb)
+        self.slab = np.concatenate(slab)
+        """The edges of islands that are of concrete all over. Their curb stays up all around."""
         self.tree, self.ramps = cKDTree(np.concatenate(places)), Ramps()
 
     def off(self, p):
@@ -233,7 +245,7 @@ def landings(asphalt, walks):
             middle = (walk.corner(end, 0) + walk.corner(end, 1)) / 2
             far, k = asphalt.tree.query(middle)
             edge, way = asphalt.tree.data[k], -asphalt.inward[k]
-            if far > LANDING or not asphalt.curb[k]:
+            if far > LANDING or not asphalt.curb[k] or asphalt.slab[k]:
                 continue
             deep = asphalt.off(edge + np.outer((DEEP, DEEP * 0.6), way))[0]
             if (deep < 0.2).any() or any(np.hypot(*(edge - e)) < 1.6 for e, _, _ in out):
@@ -242,10 +254,40 @@ def landings(asphalt, walks):
     return out
 
 
+def split(sides):
+    """The pieces of a crosswalk on the tiles where it lies. Where the border only takes off a corner, it stays whole."""
+    for axis, first in enumerate((OX, OZ)):
+        low, high = max(s[:, axis].min() for s in sides), min(s[:, axis].max() for s in sides)
+        border = first + SIDE * np.ceil((low - first) / SIDE)
+        if low + OVER < border < high - OVER and len(sides[0]) == 2:
+            at = [a + (b - a) * (border - a[axis]) / (b - a)[axis] for a, b in sides]
+            return [half for n in (0, 1) for half in split([np.array([s[0], c] if n == 0 else [c, s[1]]) for s, c in zip(sides, at)])]
+    return [sides]
+
+
 def laid(row, sides, org):
     """A crosswalk as a row of the file: style, rungs, then the left side and the right one."""
     q = np.round((np.vstack(sides) - org) * 100).astype(int)
     return [row.style, row.rungs, *q[0].tolist(), *np.diff(q, axis=0).ravel().tolist()]
+
+
+def part(row, org, shapes, tree):
+    """What is left of a line of a tile without its pieces in a crosswalk."""
+    line, zones = LineString(places_of(row, org)), []
+    for k in tree.query(line, 'dwithin', ALONG):
+        shape, sides = shapes[k]
+        own = any(line.intersection(side.buffer(ALONG, cap_style='flat')).length > OWN for side in sides)
+        zones.append(shape.buffer(ALONG if own else CLEAR, join_style='mitre'))
+    left = line.difference(unary_union(zones)) if zones else line
+    if line.length - left.length < 0.01:
+        return [row]
+    out = []
+    for piece in pieces(left):
+        if piece.length > STUB:
+            c = np.array(piece.coords)
+            start = row[2] + round(line.project(points(c[0])) * 100) if row[0] in DASHED else row[2]
+            out.append(row_of(row[0], row[1], start, c, org))
+    return out
 
 
 def main():
@@ -263,20 +305,24 @@ def main():
         for end in (0, 1):
             if walk.kinds[end] == 'free':
                 print('  no curb:', walk.name, 'at', walk.ends[end].round(1).tolist())
-    changed = 0
+    cut = [(walk, sides) for walk in walks for sides in split(walk.edges())]
+    shapes = [(walk.shape(), [LineString(side) for side in walk.edges()]) for walk in walks]
+    tree = STRtree([shape for shape, _ in shapes])
+    changed, lost = 0, 0
     for path in sorted(TILES.glob('[0-9]*_[0-9]*.lft')):
         t = read(path)
         org = np.array([OX, OZ]) + np.array(list(map(int, path.stem.split('_')))) * SIDE
         mine = lambda p: (org <= p).all() and (p < org + SIDE).all()  # noqa: B023, E731
-        rows = [laid(w, w.edges(), org) for w in walks if mine(w.line.mean(0))]
+        rows = [laid(walk, sides, org) for walk, sides in cut if mine(np.mean(sides, (0, 1)))]
         down = [[*np.round((edge - org) * 100).astype(int).tolist(), round(float(np.degrees(np.arctan2(way[0], -way[1])))) % 360]
                 for edge, way, _ in ramps if mine(edge)]
-        lines = [r for r in t['paint']['lines'] if r[0] & 15 not in (RAILS, LADDER, BRICK)]
-        if (rows, down, len(lines)) != (t['paint'].get('crossings', []), t['paint'].get('ramps', []), len(t['paint']['lines'])):
-            t['paint']['lines'], t['paint']['crossings'], t['paint']['ramps'] = lines, rows, down
+        lines = [r for row in t['paint']['lines'] for r in ([row] if row[0] & 15 == BAR else part(row, org, shapes, tree))]
+        if (rows, down, lines) != (t['paint'].get('crossings', []), t['paint'].get('ramps', []), t['paint']['lines']):
+            lost += sum(LineString(places_of(r, org)).length for r in t['paint']['lines']) - sum(LineString(places_of(r, org)).length for r in lines)
+            t['paint']['crossings'], t['paint']['ramps'], t['paint']['lines'] = rows, down, lines
             write(path, t)
             changed += 1
-    print(changed, 'tiles changed')
+    print('%.0f m of other lines in them are gone, %d tiles changed' % (lost, changed))
 
 
 if __name__ == '__main__':

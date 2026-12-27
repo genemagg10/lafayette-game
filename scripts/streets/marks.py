@@ -1,24 +1,23 @@
-"""Puts the paint where the laser scan sees it: words and arrows, lane lines, crosswalks and stop bars.
+"""Puts the paint where the laser scan sees it: words and arrows, lane lines and stop bars.
 
     pip install numpy shapely
     python3 scripts/streets/marks.py          # after strips.py, before ramps.py
 
 Paint throws the laser back and asphalt swallows it, so in a picture of how bright each point of the 2018 scan came
-back every arrow and every crosswalk can be read. `marks.json` holds what was read, and here it goes into the files of
+back every arrow and every line can be read. `marks.json` holds what was read, and here it goes into the files of
 the streets. It can be run again: then it finds nothing to do. Its parts, all in metres on the map:
 
     read        five streets on which every word and arrow was read: what the first survey guessed there goes
     words       symbol, x, z, heading, width and length in centimetres
     school      the same in yellow: the words in front of a school crossing
     lines       style, then the points; a new line takes the place of any that runs along it
-    crossings   style, half its width in centimetres, rungs every so many decimetres, then its middle from end to end
     bars        stop bars from end to end
     wipe        old lines that are not there
-    gone        the middles of old crosswalks, stop bars, words and short lines that are not there
+    gone        the middles of old stop bars, words and short lines that are not there
 
 Where two lines of one color lie on each other, one of them goes, and where a white one lies on a yellow one, the white
 one: the laser sees both, but not their colors. The lines of the two-lane roads come from `twolane.json`, and take the
-place of everything that ran along those roads before.
+place of everything that ran along those roads before. The crosswalks are laid by `crosswalks.py`.
 """
 import json
 import sys
@@ -40,7 +39,7 @@ TINTED = 32
 """Added to the number of a yellow symbol."""
 KEEP = {SYMBOLS.index(s) for s in ('STOP', 'BIKE', 'ACCESS')}
 """These stay on the streets that were read. Their places come from elsewhere."""
-YELLOW, WHITE, BAR, ACROSS = (0, 4, 10), (1, 2, 3, 9), 5, (5, 6, 7, 8)
+YELLOW, WHITE, BAR, CROSSWALKS = (0, 4, 10), (1, 2, 3, 9), 5, (6, 7, 8)
 DASHED = (3, 4, 9)
 BESIDE = {'white': 1.2, 'yellow': 0.6}
 """A new line takes away what runs this close to it."""
@@ -69,11 +68,11 @@ def row_of(style, half, start, p, org):
 
 
 def within(new, row):
-    """Whether a line of a tile is this new one, with nothing but more points, or a bar or a crossing cut off at the curb."""
+    """Whether a line of a tile is this new one, with nothing but more points, or a bar cut off at the curb."""
     if new[0] != row[0]:
         return False
     a, b = (np.cumsum(np.reshape(r[3:], (-1, 2)), 0) for r in (new, row))
-    if row[0] & 15 in ACROSS:
+    if row[0] == BAR:
         return new[1:3] == row[1:3] and LineString(b).within(LineString(a).buffer(5))
     a, b = a.tolist(), b.tolist()
     return new[1:3] == row[1:3] and a[0] == b[0] and a[-1] == b[-1] and all(p in b for p in a)
@@ -114,13 +113,13 @@ def cut(row, org, zones):
 
 
 def once(rows, org):
-    """The lines without the pieces that lie on one before them, and the crossings and bars without a second one."""
-    kinds = [r[0] if r[0] & 15 in ACROSS else 'yellow' if r[0] & 15 in YELLOW else 'dashes' if r[0] & 15 in DASHED else 'white' for r in rows]
+    """The lines without the pieces that lie on one before them, and the bars without a second one."""
+    kinds = [r[0] if r[0] == BAR else 'yellow' if r[0] & 15 in YELLOW else 'dashes' if r[0] & 15 in DASHED else 'white' for r in rows]
     ways, out = [LineString(points_of(r, org)) for r in rows], []
     zones = [w.buffer(UNDER, cap_style='flat') for w in ways]
     for n, (row, kind, way) in enumerate(zip(rows, kinds, ways)):
         before = [b for b in range(n) if kinds[b] == kind]
-        if row[0] & 15 not in ACROSS:
+        if row[0] != BAR:
             out += cut(row, org, [zones[b] for b in before])
         elif all(way.intersection(zones[b]).length < 0.9 * min(way.length, ways[b].length) for b in before):
             out.append(row)
@@ -156,7 +155,6 @@ def paint(t, org, data, streets, zones):
     zones = {k: [z for z in v if z.intersects(frame)] for k, v in zones.items()}
     gone, near = np.array(data['gone']), lambda p: np.hypot(*(np.array(data['gone']) - p).T).min() < 0.3 if len(gone) else False
     lines = [r for style, *p in data['lines'] for r in lay(style, 0, 0, pairs(p), frame, org)]
-    lines += [r for style, half, rungs, *p in data['crossings'] for r in lay(style, half, rungs, pairs(p), frame, org)]
     lines += [r for p in data['bars'] for r in lay(BAR, 0, 0, pairs(p), frame, org)]
     words = []
     for (name, x, z, heading, wide, long), tint in [(w, 0) for w in data['words']] + [(w, TINTED) for w in data['school']]:
@@ -170,9 +168,9 @@ def paint(t, org, data, streets, zones):
             lines[here] = row
             continue
         kind, p = row[0] & 15, points_of(row, org)
-        if (kind in ACROSS or LineString(p).length < SHORT) and near((p[0] + p[-1]) / 2):
+        if kind in CROSSWALKS or (kind == BAR or LineString(p).length < SHORT) and near((p[0] + p[-1]) / 2):
             continue
-        old += [row] if kind in ACROSS else cut(row, org, zones['yellow' if kind in YELLOW else 'white'])
+        old += [row] if kind == BAR else cut(row, org, zones['yellow' if kind in YELLOW else 'white'])
     kept = []
     for m in t['paint']['marks']:
         x, z = np.array(m[1:3]) / 100 + org

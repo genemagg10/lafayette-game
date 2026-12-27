@@ -6,7 +6,9 @@
 Trees, signs, lamps, poles and hydrants were found one by one, each to about half a metre, and the edges of the
 streets were laid later. So a trunk could end up with one foot in the gutter. Each steps to the nearest place where
 all of it is behind the curb and out of the walls, a metre and a half away at most. On an island too narrow for that
-it goes to the middle. What stands well out on the asphalt of a parking lot stays there.
+it goes to the middle. What stands well out on the asphalt of a parking lot stays there, if nobody drives there. In a
+street or in a lane of a lot nothing stands: from there things go to the nearest side, however far, and so do benches,
+flower pots and hydrants from any asphalt.
 """
 import gzip
 import json
@@ -16,6 +18,7 @@ from pathlib import Path
 
 import numpy as np
 from scipy.spatial import cKDTree
+from shapely import LineString, Point, STRtree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import town  # noqa: E402
@@ -26,9 +29,15 @@ CURB = 0.17
 """Metres from the edge of the asphalt to the back of the curb."""
 FAR = 1.5
 DEEP = -0.5
-"""Further out on the asphalt than this, something is meant to stand there."""
+"""Further out on the asphalt than this, something is meant to stand there, if nobody drives there."""
+BEYOND = 7
+"""How far something in the way of traffic can go."""
+SIDE_OF, LANE = 0.3, 1.6
+"""Traffic takes a street up to this far from its side, and a lane of a lot this far from its middle."""
+OFF = ("seats", "pots", "hydrants")
+"""These never stand on asphalt, lot or street."""
 # What a post takes up around its middle.
-POSTS = {"signals": 0.3, "stops": 0.2, "corners": 0.2, "lamps": 0.3, "creeks": 0.2, "lines": 0.25, "hydrants": 0.25}
+POSTS = {"signals": 0.3, "stops": 0.2, "corners": 0.2, "lamps": 0.3, "creeks": 0.2, "lines": 0.25, "hydrants": 0.25, "seats": 0.35, "pots": 0.35}
 
 
 class Rim:
@@ -61,12 +70,25 @@ class Rim:
         return np.where(on, -far, far).reshape(np.shape(x))
 
 
+class Traffic:
+    """Knows where cars drive."""
+
+    def __init__(self):
+        self.rows = [row for row in town.roads() if len(row["p"]) > 1 and not row["path"]]
+        self.tree = STRtree([LineString(row["p"]) for row in self.rows])
+
+    def takes(self, x, z):
+        near = self.tree.query(Point(x, z), "dwithin", 20)
+        half = [LANE if self.rows[k]["t"] == "service" else self.rows[k]["w"] / 2 - SIDE_OF for k in near]
+        return any(self.tree.geometries[k].distance(Point(x, z)) < h for k, h in zip(near, half))
+
+
 class Mover:
-    def __init__(self, rim, way):
+    def __init__(self, rim, way, far=FAR):
         self.rim, self.way = rim, way
-        steps = np.arange(-6, 7) * 0.25
+        steps = np.arange(-far, far + 0.1, 0.25)
         u, v = np.meshgrid(steps, steps)
-        near = np.hypot(u, v) <= FAR
+        near = np.hypot(u, v) <= far
         order = np.argsort(np.hypot(u, v)[near], kind="stable")
         self.steps = np.stack([u[near], v[near]], 1)[order]
 
@@ -84,7 +106,7 @@ class Mover:
         return (u[best], v[best]) if there[best] > off + 0.1 else None
 
 
-def move_trees(move):
+def move_trees(move, away, traffic):
     raw = bytearray(gzip.decompress(TREES.read_bytes()))
     count, cols, rows, square, step = struct.unpack("<IHHff", raw[4:20])
     at = 20 + 48 + cols * rows * 2
@@ -96,10 +118,13 @@ def move_trees(move):
     thick = np.minimum(TRUNK[kept[4] >> 5] * kept[3] * 0.08 * 1.2, 0.8)
     off = np.where(town.off_street(x, z) < 1.6, move.rim.off(x, z), 9)
     moved = 0
-    for i in np.where((thick > 0) & (off < CURB + thick - 0.05) & (off > DEEP))[0]:
+    for i in np.where((thick > 0) & (off < CURB + thick - 0.05))[0]:
+        far = off[i] <= DEEP
+        if far and not traffic.takes(x[i], z[i]):
+            continue
         # It stays in its own square of the forest, or every tree after it would get another shape.
         snap = lambda u, v: tuple(c[i] + np.clip(np.round((p - c[i]) / step), 0, 255) * step for p, c in ((u, west), (v, north)))  # noqa: B023, E731
-        spot = move(x[i], z[i], off[i], thick[i], snap)
+        spot = (away if far else move)(x[i], z[i], off[i], thick[i], snap)
         if spot:
             kept[0, i], kept[1, i] = round((spot[0] - west[i]) / step), round((spot[1] - north[i]) / step)
             moved += 1
@@ -107,8 +132,8 @@ def move_trees(move):
     print(moved, "trees stepped out of the gutter")
 
 
-def move_posts(move):
-    for name, lists in {"posts": ("signals", "stops", "corners", "lamps", "creeks"), "fixtures": ("lines", "hydrants")}.items():
+def move_posts(move, away, traffic):
+    for name, lists in {"posts": ("signals", "stops", "corners", "lamps", "creeks", "seats", "pots"), "fixtures": ("lines", "hydrants")}.items():
         file = DATA / f"{name}.json"
         text = file.read_text()
         held = json.loads(text)
@@ -121,9 +146,11 @@ def move_posts(move):
                     if abs(x) > -town.WEST or abs(z) > -town.NORTH or town.off_street(x, z) > 1.6:
                         continue
                     off = float(move.rim.off(x, z))
-                    if not DEEP < off < CURB + thick - 0.05:
+                    # A sign beside a ramp of the freeway stands far from any edge of a street.
+                    far = off <= DEEP
+                    if off >= CURB + thick - 0.05 or far and (town.off_street(x, z) > 0 or not (what in OFF or traffic.takes(x, z))):
                         continue
-                    spot = move(x, z, off, thick, tall=what not in ("stops", "corners", "hydrants", "creeks"))
+                    spot = (away if far else move)(x, z, off, thick, tall=what not in ("stops", "corners", "hydrants", "creeks", "seats", "pots"))
                     if not spot:
                         continue
                     if what == "signals":
@@ -139,9 +166,10 @@ def move_posts(move):
 def main():
     rows = json.loads((DATA / "roads.json").read_text())
     lines = [np.cumsum(np.array(row["p"], float).reshape(-1, 2), 0) / 10 for row in rows]
-    move = Mover(Rim(), Way(*ways(list(zip(rows, lines)))))
-    move_trees(move)
-    move_posts(move)
+    rim, way, traffic = Rim(), Way(*ways(list(zip(rows, lines)))), Traffic()
+    movers = Mover(rim, way), Mover(rim, way, BEYOND)
+    move_trees(*movers, traffic)
+    move_posts(*movers, traffic)
 
 
 if __name__ == "__main__":
