@@ -102,7 +102,7 @@ Nothing is taken from Google or Apple.
     it. So 4 km of these lines that were missing run in the middle, and 2 km that had strayed from it are back. Every
     other line, 72 km of them, was then held against the asphalt on both sides of it: 14 km of white ones are not in
     the scan and are gone, and those between two directions of traffic are yellow. So were the stop lines and each
-    STOP: of the 457 lines of the first survey 250 are left, each across its own lane. The words before a school are
+    STOP: of the 457 lines of the first survey 248 are left, each across its own lane. The words before a school are
     yellow. `marks.json` has it all; a line there takes the place of the one beside it.
 32. **Side by side.** The lanes in `roads.json` were measured from the asphalt alone. On 12 km of Pleasant Hill Road, Deer
     Hill Road and the boulevard that sent all cars down the dashes between two lanes. `abreast.py` reads the paint and
@@ -165,8 +165,8 @@ Nothing is taken from Google or Apple.
     their corners.
 44. **No gaps between sidewalks.** Where two walks meet at an odd corner, a bare triangle was left between them. How far
     a walk goes is settled in the game, see below, so `scraps.mjs` lays them all as the game does. `scraps.py` takes
-    what stays open in the middle of a walk, 197 gaps with 111 m2, and puts each into the tile as a shape that is paved
-    with it.
+    what stays open in the middle of a walk, 197 gaps with 112 m2, and puts each into the tile as a shape that is paved
+    with it. What lies behind the walk of an island, 25 beds, goes in as shapes that are planted.
 45. **As level as they are.** The first survey levelled the ground across each street it knew. Since then streets were
     moved, made wider or added, and in the hills their edges climbed a bank or hung over one. `level.py` takes every
     corner of the 3 m grid under a street or a lot to where the asphalt fits the scan best, all of them at once, 242,000
@@ -179,7 +179,7 @@ Nothing is taken from Google or Apple.
     side, up to seven metres.
 47. **Corners and islands.** Where a sidewalk has the gray of the street, only its height tells them apart. With the
     heights of the scan lit from the side, a curb of 8 to 15 cm is a clear line. `corners.json` has the line, or the
-    outline, of 16 places where one ran through the middle of our asphalt, or where the asphalt went on behind ours,
+    outline, of 19 places where one ran through the middle of our asphalt, or where the asphalt went on behind ours,
     such as the corner by the BART lot. `corners.py` lays them.
 48. **Crosswalks from curb to curb.** They had been measured from their paint, which wears off at the ends, and stopped
     2 to 4 m short of the curb or ran on over an island. `crosswalks.json` is the one list of them, 219: the style, the

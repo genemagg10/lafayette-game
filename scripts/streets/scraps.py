@@ -36,8 +36,9 @@ KERB = 0.17
 """Metres. The game keeps this far from the edge of a bed: that is how wide the top of a curb is."""
 CURBED, ISLAND = 0.35, 2500
 """An island has a curb on at least this much of its outline and is no larger than this, as in pavement.ts."""
-BED, SLIM = 420, 6
-"""Square metres. A larger one is a lawn or a lot, unless it is no wider than so many metres. As in planting.ts."""
+PLOT, BED, SLIM = 5, 420, 6
+"""Square metres. In a smaller bed there is no room for a shrub, so it is paved. A larger one is a lawn or a lot, unless it
+is no wider than so many metres, as in planting.ts."""
 PAVED = [(648.2, -450.8), (992.8, -413.5), (859.2, -416), (869.1, -416.2), (870.3, -418.3), (589.5, -190.9), (1368.4, -592.7), (1360.4, -589.1)]
 """Places on the map where a larger gap is as bright and as level in the laser scan as the walk around it."""
 
@@ -69,12 +70,13 @@ def between(path, corners, faces):
     paved = union_all([g.buffer(JOIN, join_style='mitre') for g in (laid, road)])
     known = MultiPoint(np.array(PAVED) - tile.org)
     for gap in [Polygon(r) for g in parts(paved) for r in g.interiors]:
-        if gap.area >= MOST and islands.contains(gap.representative_point()) and (gap.area < BED or 2 * gap.area < SLIM * gap.length):
+        most = PLOT if islands.contains(gap.representative_point()) else MOST
+        if gap.area >= most == PLOT and (gap.area < BED or 2 * gap.area < SLIM * gap.length):
             beds.append(row(gap.buffer(KERB, join_style='mitre', mitre_limit=2).simplify(0.04)))
             green += gap.area
             continue
         if not gap.intersects(known):
-            if not LEAST < gap.area < MOST or planted.contains(gap.representative_point()):
+            if not LEAST < gap.area < most or planted.contains(gap.representative_point()):
                 continue
             around = gap.buffer(0.5)
             free = gap.exterior.difference(curb.intersection(around))
