@@ -85,8 +85,9 @@
 -132.8 -424.1 | office
 -143.9 -406.5 | office
 
-# Lafayette Elementary, Town Hall’s neighbors and Brook Street
-626.7 -162.3 | lafayette | Lafayette ; Elementary School
+# Lafayette Elementary, Town Hall’s neighbors and Brook Street. Two buildings of 2019 stand where the scan has the old library.
+623.3 -154.2 | lafayette | Lafayette ; Elementary School
+641.7 -177.4 | lafayette
 616.5 -49.4 | lafayette
 641.1 -25.2 | lafayette
 675 -20 | lafayette
@@ -168,7 +169,7 @@
 1642.4 -815.5 | shell | Food Mart
 1657.6 -801.5 | canopy
 1598.5 -833.2 | office
-1686.3 -850 | shops | Barre3 ; Allegro Copy & Print ; The Dailey Method
+1686.3 -850 | shops | barre925 ; Allegro Copy & Print ; The Dailey Method
 1750.6 -859.2 | fire | Fire Station 15
 1779.1 -793.1 | starbucks | Starbucks
 1744.4 -769.1 | eleven | 7-Eleven
@@ -323,6 +324,91 @@
 -640.6 -290.5 -600.1 -301.5 15 9.3 | condos
 -647.5 -253.6 -606.5 -262.7 15 9.3 | condos
 -581.3 -255 -567.1 -271.8 13 7.2 | clubhouse
+
+# Found in the scan in December 2026. No open map shows them, so their shapes are in unseen.json.
+2437.1 -1575.1 | shell | Food Mart
+-1536.0 -1823.5 | happy
+-1453.2 -1813.7 | happy
+321.0 58.0 | flats
+326.0 -532.2 | brown
+583.5 71.0 | clinic | Cobain Orthodontics ; Troy A. Lauritzen, DDS
+662.6 29.1 | clinic | Harvest Smile Care
+873.0 -540.7 | office | French for Fun
+973.7 175.1 | stanley
+996.1 132.2 | stanley
+996.5 148.1 | stanley
+1093.2 -563.9 | garage
+1339.8 -655.6 | mill | Creative Touch
+1372.8 -674.2 | brown
+1394.1 -622.4 | shops | The Tail Haven ; Nurture Center ; Primp Salon ; Wine Thieves
+1474.7 -636.2 | pool
+1706.7 -842.7 | shops | Lamorinda Floors ; California Star ; Mt. Diablo Veterinary Medical Center
+1919.0 -842.2 | wash
+1929.3 -786.0 | pool | Sherman Swim School
+2000.9 -2167.1 | springhill
+2002.9 -2148.0 | springhill
+2065.8 -2214.9 | springhill
+2070.2 -2117.0 | springhill
+2076.0 -733.4 | flats
+2085.5 -2220.4 | springhill
+2347.7 -870.7 | flats
+2348.5 -885.2 | flats
+2356.6 -328.8 | barn
+2562.8 -1865.5 | acalanes
+2728.9 -892.6 | office
+
+# Roofs on posts: over the ways between classrooms, in the colour of the school, and over parked cars
+-1158.7 -1696.8 | cover
+-863.4 -223.3 | cover
+-749.0 57.5 | cover
+-254.6 -389.4 | cover
+-249.1 -372.0 | cover
+-245.3 -393.1 | cover
+-148.3 -420.5 | cover
+-129.4 -402.0 | cover
+40.1 -277.2 | cover
+196.0 -239.2 | cover
+451.8 -3.4 | cover
+1594.3 -845.3 | cover
+2098.4 -644.7 | cover
+2112.0 -642.8 | cover
+2204.3 -689.6 | cover
+2217.6 -717.1 | cover
+2223.7 -735.5 | cover
+2332.0 -1884.8 | cover acalanes
+2332.5 -1854.5 | cover acalanes
+2338.2 -1830.1 | cover acalanes
+2348.2 -1804.2 | cover acalanes
+2360.8 -1771.8 | cover acalanes
+2366.7 -1868.3 | cover acalanes
+2394.4 -1799.0 | cover acalanes
+2461.9 -1731.0 | cover acalanes
+2509.3 -1679.5 | cover acalanes
+-1498.7 -1870.8 | cover happy
+-1452.9 -1859.1 | cover happy
+639.1 -137.2 | cover lafayette
+662.1 -38.3 | cover lafayette
+664.6 -61.0 | cover lafayette
+1983.8 -2129.7 | cover springhill
+878.0 106.0 | cover stanley
+886.9 214.0 | cover stanley
+898.3 135.5 | cover stanley
+899.6 158.3 | cover stanley
+938.1 171.4 | cover stanley
+956.5 212.5 | cover stanley
+971.4 120.8 | cover stanley
+309.5 -754.5 367.5 -769.5 11.5 | solar
+402.5 -780 461 -795 12.5 | solar
+843 -434 879 -437 6.5 | solar
+
+# Las Trampas. Its new building of two stories opened in 2022; the scan and the outlines have the one it replaced, whose place it takes here
+1069.4 -256 1090.1 -228.4 24 7.6 | clinic | Las Trampas
+1039.1 -192.7 | clinic
+1081 -242.1 | gone
+1043.3 -229.6 | gone
+
+# A shed where two classrooms of Stanley stand
+983.9 177.8 | gone
 
 # Lumps that the lines above replace: only taken out of homes.json.
 -1503.6 -1859.4 | gone

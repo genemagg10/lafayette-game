@@ -91,6 +91,11 @@ export function shellCanopy(site: Site): void {
   canopy(site, stand(site, 1657.6, -801.5, 0.4113, site.ground(1657.6, -801.5)), { wide: 13.4, long: 16, eave: 4.86, rise: 0.12, roof: 0xc9c7bf, cover: 'shingle' }, SHELL)
 }
 
+/** At Stanley Boulevard and Pleasant Hill Road, by the high school. */
+export function stanleyShell(site: Site): void {
+  canopy(site, stand(site, 2421, -1580.8, 0.4041, site.ground(2421, -1580.8)), { wide: 10.5, long: 16, eave: 4.4, rise: 0.12, roof: 0xd6d3ca, cover: 'shingle' }, SHELL)
+}
+
 /** The west end, by Happy Valley Road: a hipped shop with its canopy reaching out to the boulevard. */
 export function westChevron(site: Site): void {
   const f = stand(site, -92.4, -376.3, 0.164, 100.95)

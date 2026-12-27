@@ -1,6 +1,6 @@
 """Keeps the way clear: lanes on the asphalt, and trunks and poles out of lanes, trails and walls.
 
-    pip install numpy opencv-python-headless shapely
+    pip install numpy opencv-python-headless scipy shapely triangle
     python3 scripts/streets/clear.py           # safe to run again after any change to streets or trees
 
 A lane that was measured, or guessed from the width of its street, can run over a curb where the street
@@ -8,7 +8,8 @@ narrows. Each point of it moves sideways by as little as puts a car's width of a
 lane stays on one side of a median. A trunk or a pole in the way of a car, or of a bike on a trail, steps to
 the nearest free ground, and so does one that stands on asphalt where an island used to be, on the freeway, or
 under a bridge that it is too tall for. The scan saw a tree by its top, and a top can lean over a roof: a trunk that
-came up in a house steps out of it. In `roads.json` only `l` changes, so the list of walked streets stays good.
+came up in a house steps out of it. A parked car goes where a trunk or a post is left standing in it. In `roads.json`
+only `l` changes, so the list of walked streets stays good.
 """
 import gzip
 import json
@@ -19,9 +20,11 @@ from pathlib import Path
 
 import numpy as np
 import shapely
+from scipy.spatial import cKDTree
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 import town  # noqa: E402
+from medians import OX, OZ, SIDE, TILES, read, write  # noqa: E402
 
 DATA = town.PUBLIC / "data"
 TREES = town.PUBLIC / "assets/forest/trees.lft"
@@ -257,6 +260,8 @@ def clear_posts(way):
             flat = not isinstance(held[what][0], list)
             for item in [held[what]] if flat else held[what]:
                 for k in range(first, len(item), stride) if name == "fixtures" else [first]:
+                    if abs(item[k]) > -town.WEST or abs(item[k + 1]) > -town.NORTH:
+                        continue  # beyond the edge of the map, where the power line goes on
                     # Lamps may stand out on a parking lot, but not in a gutter.
                     dry = what != "lamps" or town.off_street(item[k], item[k + 1]) > -1.5
                     tall = what not in ("stops", "corners", "hydrants")
@@ -274,6 +279,32 @@ def clear_posts(way):
     print(moved, "posts and poles moved")
 
 
+def clear_cars():
+    """The survey saw some cars and some trunks in the same place. The trunk stays."""
+    trees = np.column_stack(town.trees()[:2])
+    posts, fixtures = (json.loads((DATA / f"{name}.json").read_text()) for name in ("posts", "fixtures"))
+    poles = [row[:2] for what in ("signals", "stops", "corners", "lamps") for row in posts[what]]
+    poles += [line[k : k + 2] for line in fixtures["lines"] for k in range(0, len(line), 3)]
+    things = cKDTree(np.vstack([trees, poles]))
+    gone = 0
+    for path in sorted(TILES.glob("[0-9]*_[0-9]*.lft")):
+        tile = read(path)
+        west, north = (corner + int(n) * SIDE for corner, n in zip((OX, OZ), path.stem.split("_")))
+
+        def free(car):
+            place = np.array([west, north]) + np.array(car[:2]) / 100  # noqa: B023
+            by = things.data[things.query_ball_point(place, 2.8)] - place
+            turn = np.radians(car[2])
+            return not (abs(by @ [np.cos(turn), np.sin(turn)]) < 1.05)[abs(by @ [np.sin(turn), -np.cos(turn)]) < 2.45].any()
+
+        kept = [car for car in tile["paint"]["cars"] if free(car)]
+        if len(kept) < len(tile["paint"]["cars"]):
+            gone += len(tile["paint"]["cars"]) - len(kept)
+            tile["paint"]["cars"] = kept
+            write(path, tile)
+    print(gone, "parked cars stood in a trunk or a post")
+
+
 def main():
     file = DATA / "roads.json"
     rows = json.loads(file.read_text())
@@ -284,6 +315,7 @@ def main():
     way = Way(*ways(list(zip(rows, lines))))
     clear_trees(way)
     clear_posts(way)
+    clear_cars()
 
 
 if __name__ == "__main__":

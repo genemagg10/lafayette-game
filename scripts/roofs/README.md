@@ -20,6 +20,7 @@ python3 aerial.py 2018 && python3 aerial.py 2021   # needs the GeoPDF maps in $R
 python3 houses.py && python3 color.py $ROOFS/fit2.json
 python3 downtown.py
 python3 bake_houses.py && python3 bake_downtown.py && python3 bake_halls.py
+python3 unseen.py                  # buildings that no map shows
 ```
 
 The maps are the 7.5-minute US Topo sheets Walnut Creek, Briones Valley, Las Trampas Ridge and
@@ -29,7 +30,7 @@ Oakland East, from the USGS National Map. The county's 2022 scan does not reach 
 
 A building is a set of rectangular wings. For each one the fit finds the plan, the height of the
 eaves, the pitch, and which sides slope, by trying every combination against the scan points and
-keeping the one that lies closest. All but about 30 of 6,500 houses and other buildings and all 147 downtown buildings are fitted.
+keeping the one that lies closest. All but about 30 of 7,000 houses and other buildings and all 147 downtown buildings are fitted.
 In half of the downtown buildings, 96% or more of the points lie within 25 cm of the drawn roof.
 
 The scan and the photographs look straight down, so they say nothing about walls. Siding, windows,
@@ -46,6 +47,38 @@ Overhanging trees and anything built since 2018 are the usual reasons for a poor
 `homes.json` in the repository is an older run of `bake_houses.py` with the buildings of `halls.txt` taken
 out and the 96 of downtown added at its end by hand, because the streets it turns houses toward have been
 measured again since. A fresh run moves some front doors.
+
+## Buildings that no map shows
+
+The open maps miss about one building in twelve: granny flats, garages and barns, the wing that a house got later,
+houses built since the maps were drawn, and the covered walks at the schools. The scan has them. `unseen.json` holds
+the 534 that we found by looking for flat, smooth slopes over ground that was bare in the game: a tree is rough, and
+a roof lies within 2 cm of a plane. Each was fitted like the others and then checked by eye against the scan and
+both photographs, because a hedge or a swimming pool's deck can be as smooth as a roof. 33 more were hedges,
+bridges, or gone by 2021, and are not in it.
+
+`unseen.py` adds them after the other three. A shed or a house gets a row of its own in `homes.json`, and a wing
+joins the building it touches. Most of the larger ones have a line in `halls.txt`. It also takes out 76 trees: the
+survey of the forest had taken those roofs for crowns. It leaves what is there already alone, so it can run again,
+and it must run after every run of `bake_halls.py`. After it, `scripts/streets/walls.py` takes the asphalt out of
+the new walls.
+
+In `halls.txt`, `cover` and `solar` are roofs on posts, which you can walk and drive under: 39 covered walks and
+carports, and 21 solar roofs over parking lots. The word after `cover` names the school whose trim they wear. How
+many posts hold them is a guess.
+
+Two more are newer than the scan and have the year in `since`. The old library at Lafayette Elementary [came down in
+2019](https://lamorindaweekly.com/archive/issue1306/Lafayettes-old-library-final-days.html) for classrooms and a longer
+lane to drop children off, [with a playground for the
+kindergarten](https://hkit.com/projects/lafayette-elementary-school-lafayette). The two buildings, the lawn by the lane
+and the yellow shade over the playground stand where the photograph of 2021 has them, give or take a meter. The length
+of their shadows gave the height. All roofs were compared between the two photographs, and the 430 that differ most
+looked at: no other building of the game had been replaced by 2021.
+
+Known to be a guess as well: the new house of Las Trampas on School Street, which [reopened in
+2022](https://www.lamorindaweekly.com/archive/issue1606/Newly-renovated-Las-Trampas-facility-reopens.html). It
+stands on the outline of the old one, [with two
+stories](https://lamorindaweekly.com/archive/issue1315/Las-Trampas-state-of-the-art-facility-planned.html).
 
 ## Schools, shops and churches outside downtown
 

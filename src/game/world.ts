@@ -66,11 +66,12 @@ import type { Quality } from './pipeline.ts'
 const WHITE = new THREE.Color(0xffffff)
 /** When Highway 24 opened as a freeway through town. */
 const FREEWAY_YEAR = 1957
-/** When the station opened. */
 /** Signals on mast arms, and these signs. */
 const SIGNAL_YEAR = 1958
 /** When a scout put up signs at the creeks. */
 const CREEK_SIGNS_YEAR = 2024
+/** By now the parking lots are as full as today. */
+const FULL_LOTS = 1970
 
 /** The blocks with brick pavements and black acorn lamps: the boulevard's core and the streets round the plaza. */
 function inPaved(x: number, z: number): boolean {
@@ -621,8 +622,8 @@ export class World {
   }
 
   /** Cars standing in lots, driveways and along the curb: in every loaded tile, or only around a spot. */
-  parked(x?: number, z?: number, reach?: number): Iterable<CarState> {
-    return this.parkedCars.near(x, z, reach)
+  *parked(x?: number, z?: number, reach?: number): Iterable<CarState> {
+    for (const car of this.parkedCars.near(x, z, reach)) if (!car.since || car.since <= this.eraYear) yield car
   }
 
   signals(): readonly Signal[] {
@@ -859,8 +860,8 @@ export class World {
   }
 
   /** On a footpath or a cycle path, or right beside one. */
-  private onTrail(x: number, z: number): boolean {
-    return this.segsAround(x, z, 1).some((seg) => seg.trail && (this.segDistance(x, z, seg)?.dist ?? Infinity) < seg.w / 2 + 1.8)
+  private onTrail(x: number, z: number, room = 1.8): boolean {
+    return this.segsAround(x, z, 1).some((seg) => seg.trail && (this.segDistance(x, z, seg)?.dist ?? Infinity) < seg.w / 2 + room)
   }
 
   /**
@@ -1566,6 +1567,10 @@ export class World {
     const lanes: Roads = {
       any: (x, z, max) => this.nearestRoad(x, z, max),
       street: (x, z, max = 72) => this.closestRoad(x, z, max, 4, (seg) => /^(primary|secondary|tertiary|residential|unclassified)$/.test(seg.cls)),
+      // Only this tile is sure to have its streets by now.
+      asphalt: (x, z) => (x < left || x >= left + side || z < near || z >= near + side ? null : this.pavement.asphalt(x, z) !== null),
+      path: (x, z) => this.onTrail(x, z, 0.4),
+      signs: [],
     }
     // The station's car park got its panels long after the trains came.
     const recent: Site = { ...site, skins: Object.fromEntries(SKINS.map((name) => [name, bartPaper])) as Skins }
@@ -1656,14 +1661,15 @@ export class World {
     }
     this.driven.add(key)
     const [tx, tz] = key.split(',').map(Number)
-    const seen = this.pavement.paint(tx, tz)?.cars.map(([x, z, h]) => ({ x: area[0] + x / 100, z: area[1] + z / 100, heading: (h * Math.PI) / 180 })) ?? []
+    // In 1955 the lots had a third of the cars.
+    const seen = this.pavement.paint(tx, tz)?.cars.map(([x, z, h]) => ({ x: area[0] + x / 100, z: area[1] + z / 100, heading: (h * Math.PI) / 180, since: hash01(x + z * 3) < 0.35 ? 0 : FULL_LOTS })) ?? []
     // The player's own cars wait by the park.
     const kept = [START.car, START.vintage, START.wagon]
-    const all = [...cars, ...seen].filter((car) => !kept.some((own) => Math.hypot(own.x - car.x, own.z - car.z) < 5))
+    const all: { x: number; z: number; heading: number; since?: number }[] = [...cars, ...seen].filter((car) => !kept.some((own) => Math.hypot(own.x - car.x, own.z - car.z) < 5))
     const level: CarState[] = []
-    for (const [i, { x, z, heading }] of all.entries()) {
+    for (const [i, { x, z, heading, since }] of all.entries()) {
       if (i % 40 === 0) yield
-      const car = this.parkedAt(x, z, heading)
+      const car = Object.assign(this.parkedAt(x, z, heading), { since })
       if (Math.abs(car.pitch) < STEEP && Math.abs(car.roll) < STEEP * 0.6) level.push(car)
     }
     this.parkedCars.set(key, area[0], area[1], level)

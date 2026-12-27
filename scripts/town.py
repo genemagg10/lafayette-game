@@ -111,9 +111,15 @@ def freeway():
     return seen([part for part in parts if not part["deck"]]), seen([part for part in parts if part["deck"]] + file["bart"])
 
 
+def open_roof(row):
+    """Whether a row of halls.json is a roof on posts, with no walls under it."""
+    return row.get("look", "").startswith(("solar", "cover"))
+
+
 @lru_cache(2)
 def walls(houses=True):
-    """Every building with its eaves, or only those that are not houses, as a picture like that of the asphalt."""
+    """Every building with its eaves, or only those that are not houses, as a picture like that of the asphalt. Not the
+    roofs that stand on posts, over parked cars and the ways between classrooms."""
     import cv2
 
     seen = np.zeros((round(DEEP / CELL), round(WIDE / CELL)), np.uint8)
@@ -121,7 +127,8 @@ def walls(houses=True):
     for row in json.loads((PUBLIC / "data/homes.json").read_text()) if houses else []:
         plans.append((*row[:3], [[v / 10 for v in row[i : i + 4]] for i in range(5, len(row) - 6, 7)]))
     for name in ("halls", "shops"):
-        plans += [(row["x"], row["z"], row["yaw"], [w[:4] for w in row["wings"]]) for row in json.loads((PUBLIC / f"data/{name}.json").read_text())]
+        rows = json.loads((PUBLIC / f"data/{name}.json").read_text())
+        plans += [(row["x"], row["z"], row["yaw"], [w[:4] for w in row["wings"]]) for row in rows if not open_roof(row)]
     for x, z, yaw, wings in plans:
         c, s = np.cos(yaw), np.sin(yaw)
         for x0, z0, x1, z1 in wings:

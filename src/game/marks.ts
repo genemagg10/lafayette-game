@@ -1,3 +1,4 @@
+import { bench } from './furniture.ts'
 import { Frame, type P } from './kit.ts'
 import { hash01 } from './math.ts'
 import { signStone } from './halls.ts'
@@ -434,6 +435,51 @@ export function donsField(site: Site): void {
   const foot = y(s0, 0)
   for (let i = 0; i < 6; i++) f.box('trim', s0 - 0.75 * (i + 1), s0 - 0.75 * i, foot - 0.4, foot + 0.45 * (i + 1), -22, 22, hex(i % 2 ? 0xb9bdbd : 0xa8adad), 'u')
   site.block(f.plot(s0 - 4.5, s0, -22, 22), f.y + foot + 2.7)
+}
+
+/** Lafayette Elementary's playground, between the two buildings of 2019: a climbing tower with a slide, under a yellow shade. */
+export function schoolPlay(site: Site): void {
+  const f = stand(site, 640.8, -153.2)
+  const ring = (s0: number, s1: number, d0: number, d1: number) => {
+    const q = f.plot(s0, s1, d0, d1)
+    return [0, 2, 4, 6].map((k): [number, number] => [q[k], q[k + 1]])
+  }
+  site.lay('slab', ring(-8, 8.2, 6.7, 11.8), hex(0xc6bfb1), { lift: 0.02 })
+  site.lay('sod', ring(-7.4, 7.6, -6.4, 6.6), hex(0x775d44), { lift: 0.04 })
+  const timber = hex(0x7c6248)
+  for (const [s0, s1, d0, d1] of [[-7.55, 7.75, -6.55, -6.4], [-7.55, 7.75, 6.6, 6.75], [-7.55, -7.4, -6.4, 6.6], [7.6, 7.75, -6.4, 6.6]]) f.box('trim', s0, s1, -0.5, 0.18, d0, d1, timber)
+
+  // The shade: four posts, and a sail that rises to a point.
+  const [c, e] = [-2.3, -0.3]
+  const steel = hex(0xb9bdbb)
+  const eaves: P[] = [[c - 2.9, 3.4, e + 3.5], [c + 2.9, 3.4, e + 3.5], [c + 2.9, 3.4, e - 3.5], [c - 2.9, 3.4, e - 3.5]]
+  eaves.forEach((p, i) => {
+    const q = eaves[(i + 1) % 4]
+    const top: P = [c, 4.7, e]
+    f.face('cloth', [p, q, top], hex(0xf2cf2e))
+    f.face('cloth', [top, q, p], hex(0xd9b52a))
+    f.round('trim', p[0], p[2], -0.4, 3.42, 0.07, 0.07, steel, 8)
+  })
+  site.cover(f.plot(c - 2.9, c + 2.9, e - 3.5, e + 3.5), f.y + 3.4)
+
+  // The tower, with steps on one side, a slide on the other and a ladder at the back.
+  const [blue, red] = [hex(0x2a6a9c), hex(0xc8442f)]
+  f.box('trim', c - 0.8, c + 0.8, 1.1, 1.22, e - 0.8, e + 0.8, blue, '')
+  for (const s of [-0.75, 0.75]) for (const d of [-0.75, 0.75]) f.box('trim', c + s - 0.05, c + s + 0.05, -0.3, 2.25, e + d - 0.05, e + d + 0.05, steel)
+  for (const y of [1.7, 2.15]) f.bar('trim', [c - 0.75, y, e + 0.75], [c + 0.75, y, e + 0.75], 0.06, red)
+  for (let k = 1; k < 5; k++) f.box('trim', c - 0.8 - 0.3 * k, c - 0.5 - 0.3 * k, 1.16 - 0.24 * k, 1.22 - 0.24 * k, e - 0.4, e + 0.4, blue, '')
+  for (const d of [-0.42, 0.42]) f.bar('trim', [c - 0.8, 1.16, e + d], [c - 2, 0.16, e + d], 0.1, steel)
+  const slide: [number, number][] = [[c + 0.8, 1.2], [c + 2.8, 0.34], [c + 3.4, 0.28]]
+  for (let k = 0; k < 2; k++) {
+    const [[s0, y0], [s1, y1]] = [slide[k], slide[k + 1]]
+    f.face('trim', [[s0, y0, e + 0.3], [s1, y1, e + 0.3], [s1, y1, e - 0.3], [s0, y0, e - 0.3]], red)
+    f.face('trim', [[s0, y0 - 0.02, e - 0.3], [s1, y1 - 0.02, e - 0.3], [s1, y1 - 0.02, e + 0.3], [s0, y0 - 0.02, e + 0.3]], red)
+    for (const d of [-0.32, 0.32]) f.bar('trim', [s0, y0 + 0.08, e + d], [s1, y1 + 0.08, e + d], 0.12, red)
+  }
+  for (const s of [-0.4, 0.4]) f.bar('trim', [c + s, 0, e - 1.5], [c + s, 1.2, e - 0.8], 0.06, steel)
+  for (let k = 1; k < 5; k++) f.bar('trim', [c - 0.4, 0.24 * k, e - 1.5 + 0.14 * k], [c + 0.4, 0.24 * k, e - 1.5 + 0.14 * k], 0.05, steel)
+  site.block(f.plot(c - 0.8, c + 0.8, e - 0.8, e + 0.8), f.y + 1.22)
+  bench(site, f, 5, 5.4)
 }
 
 const GRAVES: [number, number][] = [[2196, -955], [2290, -958], [2290, -868], [2196, -868]]
