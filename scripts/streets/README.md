@@ -86,7 +86,8 @@ Nothing is taken from Google or Apple.
 28. **Sidewalks by the shops.** Under street trees the survey missed six of them on Mt. Diablo Boulevard and Moraga Road,
     and paved the street up to the walls. `fronts.py` lays 610 m2 of sidewalk there, along the curb the scan shows, two
     walks at Acalanes High, planted strips beside two parking lots and a house, and what was made new round the
-    classrooms of 2019 at Lafayette Elementary, from the photograph of 2021.
+    classrooms of 2019 at Lafayette Elementary, from the photograph of 2021. Where a street and a parking lot had run
+    together, 30 strips of sidewalk and lawn part them again, 3,300 m2, open where a driveway goes through.
 29. **Onto the ground.** The corners of the asphalt lie on the ground, but a crest between them came through it as a patch
     of grass, at 869 spots. `drape.py` puts another corner on each such crest, and points on the edges in between. It
     does the same for the lines painted on the asphalt.
@@ -108,14 +109,32 @@ Nothing is taken from Google or Apple.
     there. The edges of the roofs give the rows away, the lines that stick out from under them the stalls, and the
     photograph from 2018 shows the lots before the roofs stood. `shade.py` paves the rows, paints and fills them, and
     lays the islands at their ends.
+35. **The lines of the two-lane roads.** On the photographs the first survey lost them under every tree, and often went on
+    along the wrong one. `twolane.py` looks for the yellow line and the white ones along both edges together, down the
+    whole road at once, on 20 km of 18 roads. Averaged over twelve metres they show in the scan almost everywhere. Its
+    traffic drives in the middle between them. Across the mouth of a side street a white line only runs where it shows.
+36. **As wide as they are.** Dry earth beside a road is as level as the road, so the first survey had paved it, on both
+    sides. `verges.py` measures where the asphalt ends on those 20 km: the earth beyond is brighter, and a curb is a step.
+    It takes 27,700 m2 off the verges, paves 4,600 m2 that were missing under the lines, and keeps every mouth and
+    driveway. 51 trees that the wide roads had pushed away stand again where the scan saw them.
+37. **Walks and paths beside them.** The same bright earth had been taken for sidewalks. `sidewalks.py` lays those that
+    are there, among them the asphalt paths along Happy Valley Road and Upper Happy Valley Road, and takes away the rest.
+    Concrete and asphalt are flat to a centimetre in the scan and gray on the photographs, and the city's Walkways Plan
+    says which streets have a walk, and on which side.
+
+38. **From tile to tile.** Along 660 m of the seams between two tiles the asphalt of one ended a few centimetres early,
+    and the ground showed as a pale hairline right across the road. `seams.py` closes those cracks, gives both tiles the
+    same points on their seam, and takes away the bump of up to 13 cm that many streets had there.
 
 After any change to the streets run `below.py`, `barriers.py`, `spans.py`, `stripes.py`, `bed.py`, `stalls.py`,
-`islands.py`, `patch.py`, `walks.py`, `shade.py`, `fronts.py`, `strips.py`, `walls.py`, `marks.py`, `abreast.py`, `ramps.py`,
-`middles.py`, `drape.py`, `stalls.py` without the heights, which only moves cars, `scripts/fixtures/bake.py` and
-`clear.py`, in this order. After a change to the freeway alone the second to the fifth and `clear.py` are enough, and after one to the
-ground also `creeks.py`, before the poles are baked. All of them can be run again, and so can `earth.py`, `settle.py` and
-`creeksigns.py`. How far a sidewalk really goes is settled in the game: `fit` in `pavement.ts` stops each one where the
-walk across from it begins, and paves small islands from curb to curb.
+`islands.py`, `patch.py`, `walks.py`, `shade.py`, `fronts.py`, `strips.py`, `walls.py`, `verges.py`, `sidewalks.py`,
+`marks.py`, `abreast.py`, `twolane.py`, `ramps.py`, `middles.py`, `seams.py`, `drape.py`, `stalls.py` without the
+heights, which only moves cars, `scripts/fixtures/bake.py` and `clear.py`, in this order. After a change to the freeway alone the second to
+the fifth and `clear.py` are enough, and after one to the ground also `creeks.py`, before the poles are baked. All of
+them can be run again, and so can `earth.py`, `settle.py` and `creeksigns.py`. The color of the ground follows the edge
+of the asphalt, so where a street got narrower, `scripts/land/ground.py` belongs to it too. How far a sidewalk really
+goes is settled in the game: `fit` in `pavement.ts` stops each one where the walk across from it begins, and paves small
+islands from curb to curb.
 
 ## The files
 

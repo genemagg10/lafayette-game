@@ -17,10 +17,11 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import shapely
 from scipy import ndimage as ndi
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
-from town import roads  # noqa: E402
+from town import asphalt, freeway, roads  # noqa: E402
 
 DATA, OUT = Path(sys.argv[1]), Path(sys.argv[2])
 GAME = Path(__file__).resolve().parents[2] / "public/data"
@@ -72,20 +73,32 @@ def fill(colour, weight, keep=1.3):
     return out
 
 
-def drawn(kind):
-    """The game's own roads or water, as a mask."""
+def lakes():
+    """The game's own water, as a mask."""
     mask = np.zeros((H, W), np.uint8)
-    if kind == "roads":
-        for r in roads():
-            if r["path"]:
-                continue
-            p = r["p"] - [WEST, NORTH]
-            cv2.polylines(mask, [np.round(p * 8).astype(np.int32)], False, 1, round(r["w"] + 1.5), cv2.LINE_8, 3)
-    else:
-        for b in json.loads((GAME / "water.json").read_text())["bodies"]:
-            p = np.array(b["p"]).reshape(-1, 2) - [WEST, NORTH]
-            cv2.fillPoly(mask, [np.round(p * 8).astype(np.int32)], 1, shift=3)
+    for b in json.loads((GAME / "water.json").read_text())["bodies"]:
+        p = np.array(b["p"]).reshape(-1, 2) - [WEST, NORTH]
+        cv2.fillPoly(mask, [np.round(p * 8).astype(np.int32)], 1, shift=3)
     return mask > 0
+
+
+def streets():
+    """The game's own asphalt, as a mask, and the lines of private drives where the survey saw none for the trees."""
+    fixed = lambda line: np.round((line - [WEST, NORTH]) * 8).astype(np.int32)
+    mask = cv2.resize(asphalt()[: 2 * H, : 2 * W], (W, H), interpolation=cv2.INTER_AREA)
+    for part in shapely.get_parts(freeway()[0]):
+        cv2.fillPoly(mask, [fixed(shapely.get_coordinates(ring)) for ring in shapely.get_rings(part)], 255, shift=3)
+    near = grown(mask > 127, 2)
+    for r in roads():
+        if r["path"] or r["over"]:
+            continue
+        along = np.r_[0, np.cumsum(np.hypot(*np.diff(r["p"], axis=0).T))]
+        line = np.stack([np.interp(np.arange(along[-1]), along, r["p"][:, k]) for k in (0, 1)], 1)
+        x, z = (np.clip((line - [WEST, NORTH]).T, 0, [[W - 1], [H - 1]])).astype(int)
+        for run in np.split(np.arange(len(line)), np.flatnonzero(np.diff(near[z, x])) + 1):
+            if len(run) > 3 and not near[z[run[0]], x[run[0]]]:
+                cv2.polylines(mask, [fixed(line[max(run[0] - 3, 0) : run[-1] + 4])], False, 255, round(r["w"]), cv2.LINE_8, 3)
+    return mask > 127
 
 
 # What six known things measure in the photo, and what they are on the ground. One matrix takes the haze out.
@@ -117,7 +130,9 @@ def main():
     above = cv2.imread(str(DATA / "lidar/above16.png"), cv2.IMREAD_UNCHANGED)[:H, :W] / np.float32(100)
     trees = cv2.imread(str(DATA / "lidar/trees_mask.png"), 0)[:H, :W] > 0
     houses = cv2.imread(str(DATA / "lidar/buildings_mask.png"), 0)[:H, :W] > 0
-    road, water = drawn("roads"), drawn("water")
+    street, water = streets(), lakes()
+    # The photos lie up to a metre off, and what they show of a street is no color for the ground beside it.
+    road = grown(street, 1)
     solid = grown(trees | houses | (above > 1.8), 1)
     bare = ~solid & ~water & ~grown(gutter, 1)
     open_ground = bare & ~road
@@ -189,7 +204,7 @@ def main():
     both_years = np.minimum(now * paved_now[..., None] + then * paved_then[..., None] * 0.7, 0.5 * w.max())
     paving = cv2.medianBlur((srgb(np.clip(fill(both_years * ~grown(above > 0.6, 1)[..., None], w), 0, 1)) * 255).astype(np.uint8), 5)
     paving = blur(LINEAR[paving], 1.4)
-    hard = lots | road
+    hard = lots | street
     joined = cv2.morphologyEx(hard.astype(np.uint8), cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))) > 0
     planted = cv2.morphologyEx((grows_now | grows_then).astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)) > 0
     hard |= ((joined & ~planted & ~trees) | houses) & (shops > 0.5)
