@@ -15,6 +15,8 @@ import type { Work } from './slices.ts'
 export interface WiresFile {
   /** One row for each line: x, z and the height of the top wires, pole after pole. */
   lines: number[][]
+  /** Wires that hold the end of a line up against the pull: which line, 0 for its first pole and 1 for its last, and x and z of the anchor. */
+  stays: [line: number, end: number, x: number, z: number][]
   /** Steel towers in a row: x, z and height. */
   grid: number[]
 }
@@ -236,6 +238,7 @@ export class Wires {
   private far: Instances | null = null
   private cans: Instances | null = null
   private readonly solid: { tower: Pole; mesh: THREE.Mesh | null }[] = []
+  private readonly stays: { pole: Pole; foot: THREE.Vector3 }[]
   private steel: THREE.MeshStandardMaterial | null = null
 
   constructor(file: WiresFile, height: Heightfield) {
@@ -257,11 +260,13 @@ export class Wires {
         into.push({ x, y: height.top(x, z), z, h: at[i * 3 + 2], dx: dx / l, dz: dz / l, seed: hash01(x * 1.7 + z * 3.1) })
       }
     }
-    for (const line of file.lines) {
+    const ends = file.lines.map((line) => {
       const first = this.poles.length
       row(line, this.poles)
       for (let i = first; i + 1 < this.poles.length; i++) this.poles[i].next = this.poles[i + 1]
-    }
+      return [this.poles[first], this.poles[this.poles.length - 1]]
+    })
+    this.stays = (file.stays ?? []).map(([line, end, x, z]) => ({ pole: ends[line][end], foot: new THREE.Vector3(x, height.top(x, z), z) }))
     row(file.grid, this.towers)
     for (const pole of this.poles) {
       const key = `${Math.floor(pole.x / 64)},${Math.floor(pole.z / 64)}`
@@ -317,12 +322,13 @@ export class Wires {
           threads.add(on(a, right, a.h - (down * a.h) / TALL, down ? 0 : 0.155), on(b, right, b.h - (down * b.h) / TALL, down ? 0 : 0.155), thick, span * span * SAG * slack, Math.max(4, Math.round(span / 7)), WIRE)
         }
       }
-      // A stay holds each end up against the pull.
-      for (const [p, way] of [[this.poles[k], -1], [this.poles[k + n - 1], 1]] as const) {
-        cell(p.x, p.z).add(on(p, 0, p.h - 0.7), on(p, 0, 0, way * 4.2), 0.008, 0, 1, WIRE)
-        cell(p.x, p.z).add(on(p, 0, p.h - 0.7).lerp(on(p, 0, 0, way * 4.2), 0.78), on(p, 0, 0, way * 4.2), 0.028, 0, 1, 0.42)
-      }
       k += n
+    }
+    for (const { pole, foot } of this.stays) {
+      const top = on(pole, 0, pole.h - 0.7)
+      cell(pole.x, pole.z).add(top, foot, 0.008, 0, 1, WIRE)
+      // The sleeve that keeps people from walking into it.
+      cell(pole.x, pole.z).add(top.clone().lerp(foot, 0.78), foot, 0.028, 0, 1, 0.42)
     }
     yield
     const wire = threadMaterial(0, 420, FAINT)

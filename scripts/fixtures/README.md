@@ -8,11 +8,13 @@ These scripts write `public/data/fixtures.json`, which the game loads once the t
     python3 scripts/forest/scan.py <work>                        # the ground, one metre to a cell
     python3 scripts/fixtures/scan.py <work>                      # what hangs in the air; 3 GB to download
     python3 scripts/fixtures/bake.py things.json <work>/lone.npz
+    python3 scripts/fixtures/stays.py homes.json                 # the wires that hold up the last pole of a line
     python3 scripts/fixtures/strings.py                          # which trees wear lights in December
 
 `bake.py` takes a minute and gives the same file every time. It also marks the street lamps in `posts.json` that
 hang on a wooden pole, so the game draws no steel one under them. Run it again after a change to `roads.json`, to the
 street tiles or to the lamps. `strings.py` only needs the game's own files. Run it again after a change to the trees.
+`stays.py` comes after `scripts/streets/aside.py`, which may move a pole. Its header says what is in `homes.json`.
 
 ## What is real, and what is not
 
@@ -20,6 +22,7 @@ street tiles or to the lamps. `strings.py` only needs the game's own files. Run 
 | --- | --- |
 | Which streets have overhead lines, on which side, how high | the 2018 laser scan (USGS 3DEP): a wire shows as a row of single hits in the air |
 | Where each pole stands | the scan where it hit one, or a street lamp on the line; about every 43 m in between |
+| The wires that hold up the last pole of a line | made up, by rules: 85 of the 114 ends have bare ground for the anchor, off the street, the sidewalk and the drives |
 | The line from Moraga over the hills, 115,000 volts | towers from OpenStreetMap, heights from the scan |
 | Bus stops, their names, and about 100 hydrants | OpenStreetMap |
 | Where bus 6 stops, and in what order | OpenStreetMap, and County Connection's [route map](https://countyconnection.com/wp-content/uploads/maps/6.pdf) |

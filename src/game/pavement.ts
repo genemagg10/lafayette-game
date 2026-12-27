@@ -29,6 +29,8 @@ const LIP = 0.016
 const BACK = 0.17
 /** A driveway climbs from the gutter to the sidewalk over this distance. */
 const RAMP = 1.3
+/** Where a crosswalk meets the sidewalk, the curb is let down this far to either side. */
+const PASS = 0.78
 
 /** How far a sidewalk runs from the asphalt. From `TAR` on it is a path of old asphalt. */
 const SET_BACK = [0, 1, 1.5, 2, 2.75, 0.1, 0.8, 1.5]
@@ -285,7 +287,7 @@ export class Pavement {
     const quad = (into: Strips, t0: number, y0: (p: Rim) => (g: number) => number, t1: number, y1: (p: Rim) => (g: number) => number, mark = 0) =>
       into.quad(spot(a, t0, y0(a)), spot(b, t0, y0(b)), spot(a, t1, y1(a)), spot(b, t1, y1(b)), along, step, mark + t0, mark + t1)
     const pan = (lift: number) => (p: Rim) => (g: number) => g - p.sunk + lift
-    // The curb is let down where a driveway crosses it.
+    // The curb is let down where a driveway or a crosswalk crosses it.
     const top = (p: Rim) => (g: number) => g + 0.004 - (p.sunk - 0.02) * p.cut
     const flat = () => (g: number) => g + 0.004
     const curbed = a.curb && b.curb
@@ -397,7 +399,7 @@ interface Rim {
   wide: number
   /** Whether it is a path of asphalt. */
   tar: boolean
-  /** 1 where the curb is let down for a driveway. */
+  /** 1 where the curb is let down for a driveway or a crosswalk. */
   cut: number
 }
 
@@ -424,11 +426,14 @@ export function border(flag: number): { curb: boolean; seam: boolean; back: numb
   return { curb: (flag & F_CURB) !== 0, seam: (flag & F_SEAM) !== 0, back: SET_BACK[back], wide: WIDTHS[flag >> 5], tar: back >= TAR }
 }
 
-/** One closed ring, with points added where a driveway crosses it. */
+/** One closed ring, with points added where a driveway or a crosswalk crosses it. */
 function rim(tile: Tile, start: number, n: number, edging: Edging): Rim[] {
   const { x, z, sunk, flags } = tile
   const way = outward(x, z, flags, start, n)
   const ring: Rim[] = []
+  const ramps = (tile.paint.ramps ?? []).map(([u, v]) => [tile.x0 + u / 100, tile.z0 + v / 100])
+  /** Whether a car or a wheelchair comes over the curb here. */
+  const low = (p: Rim) => edging.drive(p.x + p.nx * 0.7, p.z + p.nz * 0.7) || ramps.some(([u, v]) => Math.hypot(p.x - u, p.z - v) < PASS)
   const point = (k: number): Rim => {
     const i = start + k
     const f = flags[i]
@@ -441,12 +446,12 @@ function rim(tile: Tile, start: number, n: number, edging: Edging): Rim[] {
     if (!a.curb || !b.curb || (a.seam && b.seam)) continue
     const len = Math.hypot(b.x - a.x, b.z - a.z)
     const steps = Math.max(1, Math.round(len / 0.35))
-    let was = edging.drive(a.x + a.nx * 0.7, a.z + a.nz * 0.7)
+    let was = low(a)
     if (was) a.cut = 1
     for (let s = 1; s < steps; s++) {
       const t = s / steps
       const mid = blend(a, b, t)
-      const is = edging.drive(mid.x + mid.nx * 0.7, mid.z + mid.nz * 0.7)
+      const is = low(mid)
       if (is === was) continue
       const before = blend(a, b, (s - 1) / steps)
       before.cut = was ? 1 : 0

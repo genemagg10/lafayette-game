@@ -1,4 +1,4 @@
-import { ARROWS, BRICKS, CROSSING, LADDER, RAIL, STYLES, SYMBOLS, YELLOW, type PaintFile } from '../paint.ts'
+import { ARROWS, BRICKS, LADDER, RAIL, STYLES, SYMBOLS, YELLOW, sides, type PaintFile } from '../paint.ts'
 import { SIDE, border, open, outward } from '../pavement.ts'
 import { unpack } from '../unpack.ts'
 import { INKS } from './colors.ts'
@@ -128,6 +128,12 @@ function trace(file: ArrayBuffer, x0: number, z0: number): Leaf {
   return { asphalt, curb, walks, ...coat(paint, x0, z0) }
 }
 
+/** Draw on from corner to corner of a line. */
+export function follow(g: CanvasPath, line: ArrayLike<number>): void {
+  g.moveTo(line[0], line[1])
+  for (let k = 2; k < line.length; k += 2) g.lineTo(line[k], line[k + 1])
+}
+
 /** Everything painted or parked. */
 function coat(file: PaintFile, x0: number, z0: number): Pick<Leaf, 'paint' | 'arrows' | 'cars' | 'glass'> {
   const strokes = new Map<string, Stroke & { order: number }>()
@@ -139,23 +145,22 @@ function coat(file: PaintFile, x0: number, z0: number): Pick<Leaf, 'paint' | 'ar
   }
   for (const line of file.lines) {
     const [code, half] = line
-    const kind = code & 15
-    const { outer, tint, period = 0, dash = 0, mode } = STYLES[kind]
-    const wide = (half || outer) / 50
+    const { outer, tint, period = 0, dash = 0, mode } = STYLES[code & 15]
     const color = code >= 16 || tint === YELLOW ? INKS.yellow : INKS.white
-    const into: Path2D[] = []
-    if (kind === BRICKS) into.push(stroke(0, INKS.brick, wide))
-    else if (kind === CROSSING) into.push(stroke(0, color, wide), stroke(1, INKS.asphalt, wide - RAIL / 50))
-    else if (kind === LADDER) into.push(stroke(0, color, wide, [dash / 10, (period - dash) / 10]))
     // A pair of stripes reads as one line from up here.
-    else into.push(stroke(2, color, Math.min(wide, 0.34), period && !mode ? [dash / 10, (period - dash) / 10] : undefined))
+    const path = stroke(2, color, Math.min((half || outer) / 50, 0.34), period && !mode ? [dash / 10, (period - dash) / 10] : undefined)
     let [px, pz] = [line[3], line[4]]
-    for (const path of into) path.moveTo(x0 + px / 100, z0 + pz / 100)
-    for (let k = 5; k < line.length; k += 2) {
-      px += line[k]
-      pz += line[k + 1]
-      for (const path of into) path.lineTo(x0 + px / 100, z0 + pz / 100)
-    }
+    path.moveTo(x0 + px / 100, z0 + pz / 100)
+    for (let k = 5; k < line.length; k += 2) path.lineTo(x0 + (px += line[k]) / 100, z0 + (pz += line[k + 1]) / 100)
+  }
+  for (const row of file.crossings ?? []) {
+    const [kind, rungs] = [row[0] & 15, row[1]]
+    const color = row[0] >= 16 ? INKS.yellow : INKS.white
+    const { left, right, half } = sides(row, x0, z0)
+    const between = (share: number) => left.map((v, k) => v + (right[k] - v) * share)
+    if (kind === BRICKS) follow(stroke(0, INKS.brick, half / 50), between(0.5))
+    if (kind === LADDER) follow(stroke(0, color, half / 50, [STYLES[LADDER].dash! / 10, (rungs - STYLES[LADDER].dash!) / 10]), between(0.5))
+    else if (kind !== BRICKS || rungs) for (const share of [RAIL / 4 / half, 1 - RAIL / 4 / half]) follow(stroke(1, color, RAIL / 100), between(share))
   }
   const stalls = stroke(3, INKS.white, 0.12)
   for (const [px, pz, dx, dz, sx, sz, lines] of file.stalls) {

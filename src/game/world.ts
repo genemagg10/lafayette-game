@@ -770,6 +770,13 @@ export class World {
     return !this.pavedTiles.has(tileKey(i, j)) || this.pavement.paint(i, j) !== null
   }
 
+  /** What a road is painted on: its asphalt, the sidewalk, or a ramp of the freeway that comes down to it. */
+  private roadway(x: number, z: number): number {
+    const street = this.pavement.at(x, z) ?? this.height.top(x, z)
+    const ramp = this.freeway?.at(x, z) ?? null
+    return ramp !== null && ramp > street && ramp < street + 1 ? ramp : street
+  }
+
   /** Asphalt under someone at height `y`, on the ground or on a bridge. */
   onPaved(x: number, z: number, y: number): boolean {
     const street = this.pavement.asphalt(x, z)
@@ -1499,7 +1506,7 @@ export class World {
     const paint = this.pavement.paint(tx, tz)
     if (paint) {
       const corner = [this.tileset.originX + tx * meters, this.tileset.originZ + tz * meters] as const
-      yield* layPaint(paint, ...corner, this.pavement, ground, group, this.paintMat)
+      yield* layPaint(paint, ...corner, (x, z) => this.roadway(x, z), group, this.paintMat)
       if (paint.trails) layTrails(paint.trails, ...corner, this.height, group, this.trailMat)
     }
     const bart = this.bartAt()
