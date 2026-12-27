@@ -14,9 +14,10 @@ from pathlib import Path
 import numpy as np
 import triangle
 from scipy.spatial import cKDTree
-from shapely import boundary, buffer, distance, points, polygons, segmentize
-from shapely.geometry import Polygon, box
+from shapely import STRtree, boundary, buffer, distance, points, polygons, segmentize
+from shapely.geometry import LinearRing, Point, Polygon, box
 from shapely.ops import unary_union
+from shapely.validation import explain_validity
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from medians import CURB, OX, OZ, SEAM, SIDE, TILES, read, rings, write  # noqa: E402
@@ -148,10 +149,24 @@ class Tile:
         self.rings = [r for r, h in zip(self.rings, hit) if not h] + fresh
         self.changed = True
 
+    def pinches(self):
+        """Where two edges meet in a point. The mesher breaks on them."""
+        lines = [LinearRing(c + self.org) for c, _, _ in self.rings]
+        out = [lines[a].intersection(lines[b]).centroid for a, b in STRtree(lines).query(lines, predicate='intersects').T if a < b]
+        for line in lines:
+            if not line.is_simple:
+                x, z = explain_validity(Polygon(line)).split('[')[1].rstrip(']').split()
+                out.append(Point(float(x), float(z)))
+        return out
+
     def save(self, more=()):
         """Meshes the asphalt inside its edges again. Its inner points stay where they are, and these places on the map join them."""
         if not self.changed and not len(more):
             return False
+        for _ in range(5):
+            if not (met := self.pinches()):
+                break
+            self.shape(cut=unary_union([p.buffer(0.5, quad_segs=2) for p in met]))
         t, org = self.t, self.org
         rim, flags, curb = (np.concatenate(q) for q in zip(*self.rings))
         lens = np.array([len(c) for c, _, _ in self.rings])
@@ -176,8 +191,9 @@ class Tile:
         assert np.allclose(p[:len(rim)], rim), 'the edge moved'
         p = np.vstack([rim, np.round(p[len(rim):] * 50) / 50])
         edge = np.minimum(np.round(distance(points(p + org), boundary(road)) * 20), 255)
-        edge[:len(rim)] = 0
         d, k = cKDTree(t['v']).query(p, k=4)
+        # What `seams.py` found to be a corner of the other tile stays marked.
+        edge[:len(rim)] = ((d[:, 0] < 0.005) & (t['edge'][k[:, 0]] == 1) & (k[:, 0] < t['lens'].sum()))[:len(rim)]
         w = 1 / (d + 0.05) ** 2
         tone = np.where(d[:, 0] < 0.005, t['tone'][k[:, 0]], np.round((t['tone'][k] * w).sum(1) / w.sum(1)))
         old = d[:, 0] < 0.005

@@ -30,7 +30,9 @@ const BACK = 0.17
 /** A driveway climbs from the gutter to the sidewalk over this distance. */
 const RAMP = 1.3
 
-const SET_BACK = [0, 1, 1.5, 2, 2.75]
+/** How far a sidewalk runs from the asphalt. From `TAR` on it is a path of old asphalt. */
+const SET_BACK = [0, 1, 1.5, 2, 2.75, 0.1, 0.8, 1.5]
+const TAR = 5
 const WIDTHS = [0, 1.25, 1.5, 1.75, 2.25, 3, 4, 5]
 
 export interface PavingMaterials {
@@ -189,26 +191,19 @@ export class Pavement {
       mesh.userData.unique = true
       group.add(mesh)
     }
-    const { x, y, z } = tile
-    const position = new Float32Array(x.length * 3)
-    for (let k = 0; k < x.length; k++) position.set([x[k], y[k], z[k]], k * 3)
-    const geo = new BufferGeometry()
-    geo.setAttribute('position', new BufferAttribute(position, 3))
-    geo.setAttribute('look', new BufferAttribute(tile.look, 4, true))
-    geo.setIndex(new BufferAttribute(tile.index, 1))
-    geo.computeVertexNormals()
-    add(geo, mats.asphalt)
-    yield
     const concrete = new Strips()
     const brick = new Strips()
+    const paths = new Strips()
     const floor = new Strips()
-    yield* this.edges(tile, concrete, brick, floor, edging)
+    yield* this.edges(tile, concrete, brick, paths, floor, edging)
+    add(surface(tile, paths), mats.asphalt)
+    yield
     add(concrete.geometry(), mats.concrete)
     add(brick.geometry(), mats.brick)
     tile.walks = floor.floor(tile.x0, tile.z0)
   }
 
-  private *edges(tile: Tile, concrete: Strips, brick: Strips, floor: Strips, edging: Edging): Work {
+  private *edges(tile: Tile, concrete: Strips, brick: Strips, paths: Strips, floor: Strips, edging: Edging): Work {
     const rings: Rim[][] = []
     let start = 0
     for (const n of tile.rings) {
@@ -226,7 +221,7 @@ export class Pavement {
         const b = ring[(k + 1) % ring.length]
         const step = Math.hypot(b.x - a.x, b.z - a.z)
         if (a.seam && b.seam) continue
-        if (step > 0.01) this.edge(a, b, along, step, tile.asphalt, concrete, paving(a), floor)
+        if (step > 0.01) this.edge(a, b, along, step, tile.asphalt, concrete, a.tar && b.tar ? paths : paving(a), floor)
         along += step
         if (++laid % 240 === 0) yield
       }
@@ -289,7 +284,8 @@ export class Pavement {
     if (!a.wide || !b.wide || a.wide + b.wide < 0.05) return
     const start = a.cut || b.cut ? RAMP : from
     const wide = Math.max(a.wide, b.wide)
-    const rows = Math.max(1, Math.ceil(wide / 2.6))
+    const tar = a.tar && b.tar
+    const rows = tar ? 2 : Math.max(1, Math.ceil(wide / 2.6))
     const across = (p: Rim, t: number) => {
       const near = Math.max(p.back, start)
       return near + (Math.max(near, p.back + p.wide) - near) * t
@@ -297,13 +293,44 @@ export class Pavement {
     for (let q = 0; q < rows; q++) {
       const [t0, t1] = [q / rows, (q + 1) / rows]
       const corners = [spot(a, across(a, t0), flat()), spot(b, across(b, t0), flat()), spot(a, across(a, t1), flat()), spot(b, across(b, t1), flat())] as const
-      paving.quad(...corners, along, step, 1 + across(a, t0), 1 + across(a, t1))
+      // A path frays at both edges, so it wants to know how far those are.
+      if (tar) paving.quad(...corners, along, step, q ? wide / 2 : 0, q ? 0 : wide / 2)
+      else paving.quad(...corners, along, step, 1 + across(a, t0), 1 + across(a, t1))
       floor.quad(...corners, along, step, 0, 0)
     }
   }
 }
 
 type Spot = readonly [number, number, number]
+
+/** How light the asphalt of a path is, a little more than that of most streets. */
+const FADED = 150
+
+/** The asphalt of a tile, and in the same mesh the paths beside it. */
+function surface({ x, y, z, look, index }: Tile, paths: Strips): BufferGeometry {
+  const n = x.length
+  const count = n + paths.count
+  const position = new Float32Array(count * 3)
+  for (let k = 0; k < n; k++) position.set([x[k], y[k], z[k]], k * 3)
+  const geo = new BufferGeometry()
+  geo.setAttribute('position', new BufferAttribute(position, 3))
+  if (paths.count) {
+    const looks = new Uint8Array(count * 4)
+    const faces = new (count > 65535 ? Uint32Array : Uint16Array)(index.length + paths.index.length)
+    looks.set(look)
+    faces.set(index)
+    position.set(paths.position, n * 3)
+    for (let k = 0; k < paths.count; k++) looks.set([FADED, paths.uv[k * 2 + 1] * 20, 0, 255], (n + k) * 4)
+    paths.index.forEach((v, k) => (faces[index.length + k] = n + v))
+    geo.setAttribute('look', new BufferAttribute(looks, 4, true))
+    geo.setIndex(new BufferAttribute(faces, 1))
+  } else {
+    geo.setAttribute('look', new BufferAttribute(look, 4, true))
+    geo.setIndex(new BufferAttribute(index, 1))
+  }
+  geo.computeVertexNormals()
+  return geo
+}
 
 /**
  * The gutter between two points, a to b along the asphalt and c to d along the curb. Asphalt runs straight from
@@ -337,6 +364,8 @@ interface Rim {
   /** Gap between the pavement and the sidewalk, and how wide the walk is. */
   back: number
   wide: number
+  /** Whether it is a path of asphalt. */
+  tar: boolean
   /** 1 where the curb is let down for a driveway. */
   cut: number
 }
@@ -359,14 +388,15 @@ function* bays<T>(ring: T[], seam: (p: T) => boolean, far: (a: T, b: T) => numbe
 }
 
 /** What a rim flag says: a curb, a seam between tiles, and the sidewalk behind it. */
-export function border(flag: number): { curb: boolean; seam: boolean; back: number; wide: number } {
-  return { curb: (flag & F_CURB) !== 0, seam: (flag & F_SEAM) !== 0, back: SET_BACK[(flag >> 2) & 7], wide: WIDTHS[flag >> 5] }
+export function border(flag: number): { curb: boolean; seam: boolean; back: number; wide: number; tar: boolean } {
+  const back = (flag >> 2) & 7
+  return { curb: (flag & F_CURB) !== 0, seam: (flag & F_SEAM) !== 0, back: SET_BACK[back], wide: WIDTHS[flag >> 5], tar: back >= TAR }
 }
 
 /** One closed ring, with points added where a driveway crosses it. */
 function rim(tile: Tile, start: number, n: number, edging: Edging): Rim[] {
   const { x, z, sunk, flags } = tile
-  const way = outward(x, z, start, n)
+  const way = outward(x, z, flags, start, n)
   const ring: Rim[] = []
   const point = (k: number): Rim => {
     const i = start + k
@@ -532,8 +562,12 @@ function blend(a: Rim, b: Rim, t: number): Rim {
   return { ...(t < 0.5 ? a : b), x: mix(a.x, b.x), z: mix(a.z, b.z), nx: mix(a.nx, b.nx), nz: mix(a.nz, b.nz), sunk: mix(a.sunk, b.sunk), back: mix(a.back, b.back), wide: a.wide && b.wide ? mix(a.wide, b.wide) : 0, seam: false, cut: 0 }
 }
 
-/** For each point of a ring, the way out of the pavement, long enough to keep corners square. */
-export function outward(x: Float32Array, z: Float32Array, start: number, n: number): Float32Array {
+/**
+ * For each point of a ring, the way out of the pavement, long enough to keep corners square. Where the ring turns
+ * to run along the seam to the next tile there is no corner: the rim goes on over there, and both ends of it lie
+ * right on the seam.
+ */
+export function outward(x: Float32Array, z: Float32Array, flags: Uint8Array, start: number, n: number): Float32Array {
   const out = new Float32Array(n * 2)
   for (let k = 0; k < n; k++) {
     const i = start + k
@@ -546,6 +580,17 @@ export function outward(x: Float32Array, z: Float32Array, start: number, n: numb
     pz /= lp
     qx /= lq
     qz /= lq
+    if (flags[i] & F_SEAM && (flags[a] ^ flags[b]) & F_SEAM) {
+      const [ux, uz] = flags[a] & F_SEAM ? [px, pz] : [qx, qz]
+      if (flags[a] & F_SEAM) [px, pz] = [qx, qz]
+      else [qx, qz] = [px, pz]
+      const over = ux * pz - uz * px
+      if (Math.abs(over) > 0.5) {
+        out[k * 2] = ux / over
+        out[k * 2 + 1] = uz / over
+        continue
+      }
+    }
     let [nx, nz] = [pz + qz, -(px + qx)]
     const len = Math.hypot(nx, nz)
     if (len < 0.2) [nx, nz] = [qz, -qx]
@@ -571,10 +616,14 @@ function facing(a: Spot, b: Spot, c: Spot, d: Spot): Spot {
 
 /** Ribbons with their own length and breadth as texture coordinates, in metres. */
 class Strips {
-  private readonly position: number[] = []
-  private readonly uv: number[] = []
+  readonly position: number[] = []
+  readonly uv: number[] = []
+  readonly index: number[] = []
   private readonly normal: number[] = []
-  private readonly index: number[] = []
+
+  get count(): number {
+    return this.position.length / 3
+  }
 
   /** a to b runs along, c and d lie further out. */
   quad(a: Spot, b: Spot, c: Spot, d: Spot, along: number, step: number, t0: number, t1: number): void {
@@ -728,7 +777,8 @@ function read(buffer: ArrayBuffer, x0: number, z0: number, height: Heightfield):
   const file = open(buffer, x0, z0)
   const { x, z, rings, edge, curb, tone, flags, paint } = file
   const spans = height.spansIn(x0, z0, x0 + SIDE, z0 + SIDE)
-  for (const k of joints(x, z, rings, flags, x0, z0)) edge[k] = JOINT * 20
+  // The file marks those that are a corner of the next tile, so that both lie at the same height there.
+  for (const k of joints(x, z, rings, flags, x0, z0)) if (!edge[k]) edge[k] = JOINT * 20
   const n = x.length
   const y = new Float32Array(n)
   const sunk = new Float32Array(n)

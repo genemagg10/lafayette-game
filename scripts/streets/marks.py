@@ -15,7 +15,8 @@ the streets. It can be run again: then it finds nothing to do. Its parts, all in
     wipe        old lines that are not there
     gone        the middles of old crosswalks, stop bars, words and short lines that are not there
 
-Where two lines of one color lie on each other, the shorter one goes.
+Where two lines of one color lie on each other, the shorter one goes. The lines of the two-lane roads come from
+`twolane.json`, and take the place of everything that ran along those roads before.
 """
 import json
 import sys
@@ -23,13 +24,13 @@ from pathlib import Path
 
 import numpy as np
 from shapely import STRtree, points
-from shapely.geometry import LineString
+from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from medians import OX, OZ, SIDE, TILES, read, write  # noqa: E402
 
-MARKS = Path(__file__).with_name('marks.json')
+MARKS, TWO_LANE = (Path(__file__).with_name(f'{name}.json') for name in ('marks', 'twolane'))
 SYMBOLS = ['STOP', 'SLOW', 'SCHOOL', 'XING', 'PED', 'KEEP', 'CLEAR', 'SIGNAL', 'AHEAD', '25', '35', 'LEFT', 'RIGHT', 'AHEAD_ARROW', 'BIKE', 'ACCESS', 'MERGE',
            'AHEAD_RIGHT', 'AHEAD_LEFT']
 """In the order of `src/game/paint.ts`."""
@@ -41,6 +42,8 @@ BESIDE = {'white': 1.2, 'yellow': 0.6}
 """A new line takes away what runs this close to it."""
 WIDE = 11
 """A street that was read reaches this far to either side of its middle."""
+ROOM = 1
+"""And beside the edges of a two-lane road, where the first survey often drew the edge of the asphalt."""
 SHORT = 16
 """Up to this long a line can be in `gone`: the first survey took some arrows and words for lines."""
 
@@ -168,6 +171,9 @@ def main():
     streets = Streets(data['read'])
     fresh = [LineString(pairs(p)) for _, *p in data['lines']]
     wipe = [LineString(pairs(p)).buffer(0.5, cap_style='flat') for p in data['wipe']]
+    for road in json.loads(TWO_LANE.read_text()):
+        data['lines'] += road['lines']
+        wipe.append(Polygon(np.vstack([pairs(road['left']), pairs(road['right'])[::-1]])).buffer(ROOM, join_style='mitre'))
     zones = {k: wipe + [f.buffer(wide, cap_style='flat') for f in fresh] for k, wide in BESIDE.items()}
     changed = 0
     for path in sorted(TILES.glob('[0-9]*_[0-9]*.lft')):

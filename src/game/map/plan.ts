@@ -103,7 +103,7 @@ function trace(file: ArrayBuffer, x0: number, z0: number): Leaf {
   const walks = new Path2D()
   let start = 0
   for (const n of rings) {
-    const out = outward(x, z, start, n)
+    const out = outward(x, z, flags, start, n)
     for (let k = 0; k < n; k++) {
       const [a, b] = [start + k, start + ((k + 1) % n)]
       if (k) asphalt.lineTo(x[a], z[a])

@@ -188,8 +188,8 @@ export interface Neighborhood {
   nearestRoad(x: number, z: number, max: number): RoadSpot | null
   /** Where a drive or a path from a house comes out: the nearest road again, but beside a bridge and not on it. */
   access(x: number, z: number, max: number): RoadSpot | null
-  /** True on asphalt, as surveyed. */
-  onStreet(x: number, z: number): boolean
+  /** Height of the asphalt, as surveyed, or null beside it. */
+  street(x: number, z: number): number | null
   onTrail(x: number, z: number): boolean
   /** In a creek, or where the bank falls away to it beside a bridge. */
   inCreek(x: number, z: number): boolean
@@ -202,7 +202,12 @@ interface Strip {
   bx: number
   bz: number
   w: number
+  /** How much further it reaches on its right than in the middle, where it meets the street at an angle. */
+  skew?: number
 }
+
+/** The last metres of a driveway run down to the gutter. */
+const APRON = 1.3
 
 export class Homes {
   private readonly height: Heightfield
@@ -535,18 +540,28 @@ export class Homes {
       } else if (home.style === Style.Shed || dist < 9) return null
     } else if (home.style === Style.Shed) return null
     let len = Math.hypot(bx - ax, bz - az)
+    let skew = 0
     const [dx, dz] = [(bx - ax) / len, (bz - az) / len]
     // The road list only knows about where the street is. Its edge is wherever the asphalt begins.
-    const street = (d: number) => [-w / 2, 0, w / 2].some((side) => this.town.onStreet(ax + dx * d - dz * side, az + dz * d + dx * side))
-    for (let d = 1.5; d < len + 6; d += 0.25) {
-      if (!street(d)) continue
-      len = d
-      break
+    const reach = (from: number, to: number, ...sides: number[]) => {
+      for (let d = from; d < to; d += 0.25) if (sides.some((side) => this.town.street(ax + dx * d - dz * side, az + dz * d + dx * side) !== null)) return d
+      return 0
+    }
+    let near = reach(1.5, len + 6, -w / 2, 0, w / 2)
+    if (!near) {
+      // Another street than the nearest may lie ahead, a little further on.
+      const far = reach(len + 6, 32, -w / 2, 0, w / 2)
+      if (far && this.free(ax, az, ax + dx * far, az + dz * far, 2.5, 1)) near = far
+    }
+    if (near) {
+      const [left, right] = [-w / 2, w / 2].map((side) => reach(near, near + w * 1.2, side))
+      len = left && right ? (left + right) / 2 : near
+      skew = left && right ? (right - left) / 2 : 0
     }
     bx = ax + dx * len
     bz = az + dz * len
     // Nobody drives through the neighbour's kitchen, or a creek.
-    return this.free(ax, az, bx, bz, 2.5, 1) ? { ax, az, bx, bz, w, y: home.y + hole.y } : null
+    return this.free(ax, az, bx, bz, 2.5, 1) ? { ax, az, bx, bz, w, skew, y: home.y + hole.y } : null
   }
 
   /** From the front step out to the street, or over to the driveway where a neighbour or a creek is in the way. */
@@ -838,36 +853,48 @@ export class Homes {
   /** The driveway, laid over the ground in short slabs, a walk to the door, and a letterbox. */
   private pave(home: Home, slab: Pile, paint: Pile, mail: Pile): void {
     const m = new Matrix4()
-    const strip = (ax: number, az: number, bx: number, bz: number, w: number, from: number | null) => {
-      const len = Math.hypot(bx - ax, bz - az)
-      if (len < 0.6) return
-      const n = Math.max(1, Math.round(len / 2.4))
-      const [dx, dz] = [(bx - ax) / len, (bz - az) / len]
+    const strip = ({ ax, az, bx, bz, w, skew = 0 }: Strip, from: number | null) => {
+      const whole = Math.hypot(bx - ax, bz - az)
+      if (whole < 0.6) return
+      const [dx, dz] = [(bx - ax) / whole, (bz - az) / whole]
+      const at = (d: number, side: number): [number, number] => [ax + dx * d - dz * side, az + dz * d + dx * side]
       const level = (d: number, side: number): number => {
-        const g = this.height.sample(ax + dx * d - dz * side, az + dz * d + dx * side) + 0.05
+        const g = this.height.sample(...at(d, side)) + 0.05
         // Ramp from the floor to the ground over the first few metres.
         return from === null || d > 6 ? g : g + (Math.max(from, g) - g) * (1 - d / 6)
       }
-      for (let i = 0; i < n; i++) {
-        const d0 = (len * i) / n
-        const d1 = (len * (i + 1)) / n + 0.02
-        const [p, q, r, s] = [level(d0, -w / 2), level(d0, w / 2), level(d1, -w / 2), level(d1, w / 2)]
+      // Its right side lies `lean` further along than its middle, its left side as much less.
+      const lay = (d0: number, d1: number, thick: number, lean = 0, [r, s] = [level(d1 - lean, -w / 2), level(d1 + lean, w / 2)]) => {
+        const [p, q] = [level(d0 - lean, -w / 2), level(d0 + lean, w / 2)]
         const mid = (d0 + d1) / 2
-        // The ground gives way to whatever lies in it, so a deep slab would show its sides.
-        const thick = from !== null && i < Math.min(3, n - 1) ? 1.2 : 0.07
         m.set(
-          dz * w, 0, dx * (d1 - d0), ax + dx * mid,
+          dz * w - dx * lean * 2, 0, dx * (d1 - d0), ax + dx * mid,
           (p + r - q - s) / 2, thick, (r + s - p - q) / 2, (p + q + r + s) / 4 - thick,
-          -dx * w, 0, dz * (d1 - d0), az + dz * mid,
+          -dx * w - dz * lean * 2, 0, dz * (d1 - d0), az + dz * mid,
           0, 0, 0, 1,
         )
         slab.add(m, 0xf4efe6)
       }
+      // A driveway ends along the edge of the street, and runs down to it.
+      const lean = Math.abs(skew)
+      const len = from === null || whole < APRON + lean + 2 ? whole : whole - APRON - lean
+      const n = Math.max(1, Math.round(len / 2.4))
+      for (let i = 0; i < n; i++) {
+        // The ground gives way to whatever lies in it, so a deep slab would show its sides.
+        lay((len * i) / n, (len * (i + 1)) / n + 0.02, from !== null && i < Math.min(3, n - 1) ? 1.2 : 0.07)
+      }
+      if (len === whole) return
+      if (lean > 0.05) lay(len - lean, whole - APRON, 0.067, skew)
+      const street = (side: number) => {
+        const [x, z] = at(whole + 0.1 + (skew * side * 2) / w, side)
+        return (this.town.street(x, z) ?? this.height.sample(x, z)) + 0.03
+      }
+      lay(whole - APRON - 0.02, whole, 0.067, skew, [street(-w / 2), street(w / 2)])
     }
     const drive = this.driveway(home)
-    if (drive) strip(drive.ax, drive.az, drive.bx, drive.bz, drive.w, drive.y)
+    if (drive) strip(drive, drive.y)
     const walk = this.walk(home)
-    if (walk) strip(walk.ax, walk.az, walk.bx, walk.bz, walk.w, null)
+    if (walk) strip(walk, null)
     const post = this.letterbox(home)
     if (!post) return
     paint.add(post.put(0, 0, 0, 0.1, 1.05, 0.1), 0x5a4636)
@@ -883,7 +910,8 @@ export class Homes {
     const len = Math.hypot(drive.bx - drive.ax, drive.bz - drive.az)
     if (len < 7.5) return null
     const [nx, nz] = [-(drive.bz - drive.az) / len, (drive.bx - drive.ax) / len]
-    const [px, pz] = [drive.bx + nx * (drive.w / 2 + 0.6) - nz * 1.9, drive.bz + nz * (drive.w / 2 + 0.6) + nx * 1.9]
+    const back = 1.9 - (drive.skew ?? 0)
+    const [px, pz] = [drive.bx + nx * (drive.w / 2 + 0.6) - nz * back, drive.bz + nz * (drive.w / 2 + 0.6) + nx * back]
     if (this.town.inCreek(px, pz)) return null
     return new Frame().at(px, this.height.sample(px, pz), pz, Math.atan2(nx, nz))
   }
@@ -979,9 +1007,10 @@ function nearestOn(x: number, z: number, { ax, az, bx, bz }: Strip): { x: number
 }
 
 /** The corners of a strip, `more` wider on either side. */
-function outline({ ax, az, bx, bz, w }: Strip, more: number): number[] {
+function outline({ ax, az, bx, bz, w, skew = 0 }: Strip, more: number): number[] {
   const len = Math.hypot(bx - ax, bz - az)
   const nx = (-(bz - az) / len) * (w / 2 + more)
   const nz = ((bx - ax) / len) * (w / 2 + more)
-  return [ax + nx, az + nz, bx + nx, bz + nz, bx - nx, bz - nz, ax - nx, az - nz]
+  const [ox, oz] = [((bx - ax) / len) * skew, ((bz - az) / len) * skew]
+  return [ax + nx, az + nz, bx + nx + ox, bz + nz + oz, bx - nx - ox, bz - nz - oz, ax - nx, az - nz]
 }
