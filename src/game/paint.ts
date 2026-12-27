@@ -1,4 +1,5 @@
 import { BufferAttribute, BufferGeometry, CanvasTexture, Mesh, type Group, type Material, type Object3D } from 'three/webgpu'
+import { lerp } from './math.ts'
 import { SIDE } from './pavement.ts'
 import type { Work } from './slices.ts'
 
@@ -85,8 +86,14 @@ const PAD_TO = 1.1
 const COAT = 0.014
 /** Long lines follow the road with a point at least this often. */
 const STEP = 1.8
-/** A crosswalk is wide and lies where two roads with their own slopes meet. It has points this close, along and across. */
+/** Crosswalks, words and arrows are wide, and may lie where two roads with their own slopes meet. They have points this close, along and across. */
 const CLOSE = 0.8
+/** Where the road rises this far above a straight line between two points, there are more of them, or it would come up through the paint. */
+const BULGE = 0.007
+/** They are never closer than this. */
+const FINE = 0.2
+/** No street is steeper than this from side to side. */
+const SLOPE = 0.3
 
 export const SYMBOLS = ['STOP', 'SLOW', 'SCHOOL', 'XING', 'PED', 'KEEP', 'CLEAR', 'SIGNAL', 'AHEAD', '25', '35', 'LEFT', 'RIGHT', 'AHEAD_ARROW', 'BIKE', 'ACCESS', 'MERGE', 'AHEAD_RIGHT', 'AHEAD_LEFT', 'BUS'] as const
 
@@ -97,7 +104,7 @@ export class Coat {
   readonly shape: number[] = []
   readonly tint: number[] = []
   readonly index: number[] = []
-  private readonly floor: Floor
+  readonly floor: Floor
 
   constructor(floor: Floor) {
     this.floor = floor
@@ -120,11 +127,12 @@ export class Coat {
       // To the right of the way it runs.
       const [sx, sz] = [-dz / len, dx / len]
       if (k > 0) s += Math.hypot(x - points[k * 2 - 2], z - points[k * 2 - 1])
-      const wide = half > 0.4
-      const middle = wide ? 0 : this.floor(x, z)
+      const middle = this.floor(x, z)
       for (const way of [-1, 1]) {
         const [px, pz] = [x + sx * way * half, z + sz * way * half]
-        this.position.push(px, (wide ? this.floor(px, pz) : middle) + COAT, pz)
+        const y = this.floor(px, pz)
+        // A line beside the curb does not climb it.
+        this.position.push(px, (half > 0.4 || Math.abs(y - middle) < half * SLOPE ? y : middle) + COAT, pz)
         this.side.push(sx, sz)
         this.run.push(way, s)
         this.shape.push(inner, outer, period, dash)
@@ -137,7 +145,6 @@ export class Coat {
 
   /** A crosswalk between its left side and its right one, corner by corner from end to end. Each side ends at its own curb. */
   crosswalk(left: number[], right: number[], { inner, outer, tint, mode = PAIR, period = 10, dash = 10 }: Style, yellow = false): void {
-    const columns = Math.ceil(outer / 50 / CLOSE)
     let along = 0
     for (let k = 2; k < left.length; k += 2) {
       const [ax, az, bx, bz] = [left[k - 2], left[k - 1], left[k], left[k + 1]]
@@ -146,26 +153,19 @@ export class Coat {
       const [vx, vz] = [(bx + dx) / 2 - mx, (bz + dz) / 2 - mz]
       const long = Math.hypot(vx, vz) || 1
       const [ux, uz] = [vx / long, vz / long]
-      const rows = Math.ceil(Math.max(Math.hypot(bx - ax, bz - az), Math.hypot(dx - cx, dz - cz)) / CLOSE)
-      const o = this.position.length / 3
-      for (let r = 0; r <= rows; r++) {
-        const t = r / rows
-        const [lx, lz] = [ax + (bx - ax) * t, az + (bz - az) * t]
-        const [rx, rz] = [cx + (dx - cx) * t, cz + (dz - cz) * t]
-        for (let q = 0; q <= columns; q++) {
-          const [x, z] = [lx + ((rx - lx) * q) / columns, lz + ((rz - lz) * q) / columns]
-          this.position.push(x, this.floor(x, z) + COAT, z)
+      const start = along
+      this.patch(
+        Math.max(Math.hypot(bx - ax, bz - az), Math.hypot(dx - cx, dz - cz)),
+        outer / 50,
+        (t, u) => [lerp(lerp(ax, bx, t), lerp(cx, dx, t), u), lerp(lerp(az, bz, t), lerp(cz, dz, t), u)],
+        (_, u, x, z) => {
           this.side.push(-uz, ux)
           // Rungs stand square to the way people walk, whatever the ends look like.
-          this.run.push((q / columns) * 2 - 1, along + (x - mx) * ux + (z - mz) * uz)
+          this.run.push(u * 2 - 1, start + (x - mx) * ux + (z - mz) * uz)
           this.shape.push(inner, outer, period, dash)
           this.tint.push(yellow ? YELLOW : tint, mode, 0, 0)
-          if (!r || !q) continue
-          const at = o + r * (columns + 1) + q
-          const before = at - columns - 1
-          this.index.push(before - 1, before, at - 1, before, at, at - 1)
-        }
-      }
+        },
+      )
       along += long
     }
   }
@@ -173,25 +173,65 @@ export class Coat {
   /** A word or an arrow, read by a driver going `heading`. */
   symbol(code: number, x: number, z: number, heading: number, width: number, length: number): void {
     const [dx, dz] = [Math.sin(heading), -Math.cos(heading)]
-    const [sx, sz] = [-dz, dx]
-    const rows = Math.max(1, Math.round(length / 1.2))
-    const o = this.position.length / 3
-    for (let r = 0; r <= rows; r++) {
-      const t = r / rows
-      const [cx, cz] = [x + dx * length * (t - 0.5), z + dz * length * (t - 0.5)]
-      for (const way of [-1, 1]) {
-        const [px, pz] = [cx + (sx * way * width) / 2, cz + (sz * way * width) / 2]
-        this.position.push(px, this.floor(px, pz) + COAT, pz)
-        this.side.push(sx, sz)
-        this.run.push(way, t)
+    this.patch(
+      length,
+      width,
+      (t, u) => [x + dx * length * (t - 0.5) - dz * width * (u - 0.5), z + dz * length * (t - 0.5) + dx * width * (u - 0.5)],
+      (t, u) => {
+        this.side.push(-dz, dx)
+        this.run.push(u * 2 - 1, t)
         this.shape.push(0, Math.round(width * 50), 10, 10)
         this.tint.push(code & 32 ? YELLOW : WHITE, SYMBOL, code & 31, 0)
-      }
-      if (r > 0) {
-        const k = o + r * 2 - 2
-        this.index.push(k, k + 1, k + 2, k + 1, k + 3, k + 2)
+      },
+    )
+  }
+
+  /**
+   * A patch of paint, `long` and `wide` metres, with points at most `CLOSE` apart. `spot` says where a place lies, `t` along
+   * it and `u` across, and `rest` adds what else a point needs. Where the road bulges, a cell gets points of its own.
+   */
+  private patch(
+    long: number,
+    wide: number,
+    spot: (t: number, u: number) => [x: number, z: number],
+    rest: (t: number, u: number, x: number, z: number) => void,
+    [t0, u0, t1, u1]: number[] = [0, 0, 1, 1],
+    close = CLOSE,
+  ): void {
+    const [rows, columns] = [long, wide].map((size) => Math.max(1, Math.ceil(size / close - 1e-6)))
+    const o = this.position.length / 3
+    const again: number[][] = []
+    for (let r = 0; r <= rows; r++) {
+      for (let q = 0; q <= columns; q++) {
+        const [t, u] = [lerp(t0, t1, r / rows), lerp(u0, u1, q / columns)]
+        const [x, z] = spot(t, u)
+        this.position.push(x, this.floor(x, z) + COAT, z)
+        rest(t, u, x, z)
+        if (!r || !q) continue
+        const at = o + r * (columns + 1) + q
+        const before = at - columns - 1
+        if (close > FINE && this.sunk(before - 1, before, at - 1, at)) again.push([lerp(t0, t1, (r - 1) / rows), lerp(u0, u1, (q - 1) / columns), t, u])
+        else this.index.push(before - 1, before, at - 1, before, at, at - 1)
       }
     }
+    for (const cell of again) this.patch(long / rows, wide / columns, spot, rest, cell, close / 2)
+  }
+
+  /** Whether the road comes up through the two triangles between four points. */
+  private sunk(a: number, b: number, c: number, d: number): boolean {
+    const p = this.position
+    const steps = 4
+    for (let i = 0; i <= steps; i++) {
+      for (let k = 0; k <= steps; k++) {
+        const [t, u] = [i / steps, k / steps]
+        const near = t + u <= 1
+        const corner = (near ? a : d) * 3
+        const [m, n, o] = near ? [1 - t - u, u, t] : [t + u - 1, 1 - t, 1 - u]
+        const mix = (axis: number) => p[corner + axis] * m + p[b * 3 + axis] * n + p[c * 3 + axis] * o
+        if (this.floor(mix(0), mix(2)) > mix(1) - COAT + BULGE) return true
+      }
+    }
+    return false
   }
 
   private geometry(): BufferGeometry | null {
@@ -219,13 +259,26 @@ export class Coat {
   }
 }
 
-/** Points along a line at most `STEP` apart. */
-export function closer(points: number[]): number[] {
+/** Points along a line at most `STEP` apart, and closer where the road bulges between them. */
+export function closer(points: number[], floor: Floor): number[] {
   const out = [points[0], points[1]]
   for (let k = 2; k < points.length; k += 2) {
     const [ax, az, bx, bz] = [points[k - 2], points[k - 1], points[k], points[k + 1]]
-    const n = Math.ceil(Math.hypot(bx - ax, bz - az) / STEP)
-    for (let s = 1; s <= n; s++) out.push(ax + ((bx - ax) * s) / n, az + ((bz - az) * s) / n)
+    const long = Math.hypot(bx - ax, bz - az)
+    const height = (t: number) => floor(lerp(ax, bx, t), lerp(az, bz, t))
+    const lay = (from: number, to: number): void => {
+      const [low, high] = [height(from), height(to)]
+      const n = Math.floor(((to - from) * long) / FINE)
+      let sunk = false
+      for (let s = 1; s < n && !sunk; s++) sunk = height(lerp(from, to, s / n)) > lerp(low, high, s / n) + BULGE
+      if (sunk) {
+        const middle = (from + to) / 2
+        lay(from, middle)
+        lay(middle, to)
+      } else out.push(lerp(ax, bx, to), lerp(az, bz, to))
+    }
+    const n = Math.ceil(long / STEP)
+    for (let s = 0; s < n; s++) lay(s / n, (s + 1) / n)
   }
   return out
 }
@@ -272,7 +325,7 @@ export function* layPaint(file: PaintFile, x0: number, z0: number, floor: Floor,
     const [code, half, phase] = line
     const points = places(line, 3, x0, z0)
     const style = STYLES[code & 15]
-    coat.ribbon(closer(points), half ? { ...style, outer: half } : style, phase / 100, code >= 16)
+    coat.ribbon(closer(points, coat.floor), half ? { ...style, outer: half } : style, phase / 100, code >= 16)
     laid += points.length
     if (laid > 160) {
       laid = 0
@@ -288,19 +341,22 @@ export function* layPaint(file: PaintFile, x0: number, z0: number, floor: Floor,
     if (kind === LADDER) coat.crosswalk(left, right, { ...crossing(LADDER, half), period: rungs }, code >= 16)
     // Only some of the brick ones have white lines along their sides. By a school they are yellow.
     else if (kind === CROSSING || rungs) coat.crosswalk(left, right, crossing(CROSSING, half), code >= 16)
+    yield
   }
   for (const [x, z, heading] of file.ramps ?? []) {
     const [ux, uz] = [Math.sin((heading * Math.PI) / 180), -Math.cos((heading * Math.PI) / 180)]
     coat.ribbon([PAD_FROM, PAD_TO].flatMap((d) => [x0 + x / 100 + ux * d, z0 + z / 100 + uz * d]), PAD)
   }
   yield
-  for (const [code, x, z, heading, width, length] of file.marks) coat.symbol(code, x0 + x / 100, z0 + z / 100, (heading * Math.PI) / 180, width / 100, length / 100)
-  yield
+  for (const [code, x, z, heading, width, length] of file.marks) {
+    coat.symbol(code, x0 + x / 100, z0 + z / 100, (heading * Math.PI) / 180, width / 100, length / 100)
+    yield
+  }
   for (const [x, z, dx, dz, sx, sz, lines] of file.stalls) {
     for (let k = 0; k < lines.length; k++) {
       if (lines[k] !== '1') continue
       const [ax, az] = [x0 + x / 100 + (sx * k) / 1000, z0 + z / 100 + (sz * k) / 1000]
-      coat.ribbon(closer([ax, az, ax + dx / 100, az + dz / 100]), STALL)
+      coat.ribbon(closer([ax, az, ax + dx / 100, az + dz / 100], coat.floor), STALL)
       if (++laid % 60 === 0) yield
     }
   }

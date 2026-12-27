@@ -10,7 +10,8 @@ many decimetres, then the middle from end to end.
 Plain rules bring them to where people can walk on. Each side of a crosswalk goes on to the edge of the asphalt by
 itself, so it meets a round corner too, and stops at the gutter, as crews do. An island in the way divides it in two.
 Where two meet at a corner, the inner lines stop at each other and the outer ones go on to the curb; a ladder or a band
-of brick stops at the one it meets. The curb is let down where one lands on it: those places go into the file as well.
+of brick stops at the one it meets, and the bricks fill the corner behind them up to the curb. The curb is let down where
+one lands on it: those places go into the file as well.
 Lane lines stop at a crosswalk, and lines along its sides, which the first survey took for lane lines, go.
 It prints every end that finds no curb, to be looked at, and can be run again. A band of brick has no white lines along
 its sides, except where a number stands in place of the rungs.
@@ -20,14 +21,14 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from shapely import STRtree, contains_xy, points
+from shapely import STRtree, contains_xy, get_coordinates, points
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from marks import BAR, DASHED, pieces, points_of as places_of, row_of  # noqa: E402
 from medians import CURB, OX, OZ, SEAM, SIDE, TILES, read, rings, write  # noqa: E402
-from patch import WIDE, area  # noqa: E402
+from patch import WIDE, area, parts  # noqa: E402
 from ramps import Ramps  # noqa: E402
 from scipy.spatial import cKDTree  # noqa: E402
 
@@ -46,6 +47,12 @@ ISLAND, REST = 0.5, 1.2
 """An island this long in the middle of a crosswalk divides it, if there is this much of it on either side."""
 PAST = 2.2
 """A crosswalk that goes on this far on both sides of an end is not met at a corner."""
+FILL, LANE, LAP = 4.5, 0.9, 0.03
+"""Bricks go on for at most this far behind the end of a band, in strips of this width, which overlap a little."""
+OPEN = 1 / 3
+"""Where the street goes on behind more than this much of an end, the bricks end there too."""
+CHINK = 0.3
+"""An opening between bricks narrower than twice this is closed."""
 LANDING = 2.5
 """From the middle of an end to the curb that is let down for it."""
 DEEP = 1.8
@@ -235,6 +242,61 @@ def meet(walks):
     return len(cuts)
 
 
+def fill(asphalt, walks):
+    """The bricks between the end of a band and the curb, or the next band: strips as (crosswalk, left side, right side)."""
+    bands = [walk for walk in walks if walk.kind == BRICK]
+    laid, out = unary_union([walk.shape() for walk in bands]), []
+
+    def gap(p, way):
+        """How far it is from here to the curb or to the next bricks, or nothing if the street goes on."""
+        long = asphalt.run(p, way, 0, FILL) if asphalt.off(p[None])[0][0] < 0 else 0
+        hit = LineString([p + way * 1e-3, p + way * ((FILL if long is None else long) + 2e-3)]).intersection(laid)
+        return long if hit.is_empty else hit.distance(points(p))
+
+    # What is laid behind one band may close the gap behind another, so all of them get a second turn.
+    for walk, end in [(walk, end) for _ in range(2) for walk in bands for end in (0, 1)]:
+        way = walk.ways[end]
+        a, b = (walk.corner(end, side) for side in ((0, 1) if end else (1, 0)))
+        wide = np.hypot(*(b - a))
+        across = (b - a) / wide
+        # A strip ends where a corner of the other bricks lies ahead, so that no sliver is left beside it.
+        s, t = np.linalg.solve(np.stack([across, way], 1), (get_coordinates(laid) - a).T)
+        at = np.unique(np.round([*np.arange(0, wide, LANE), *s[(s > 0) & (s < wide) & (abs(t - FILL / 2) < FILL / 2)], wide], 2))
+        strips, open_ = [], 0
+        for low, high in zip(at, at[1:]):
+            long = [gap(a + across * v, way) for v in (min(low + 0.02, high), max(high - 0.02, low))]
+            if long == [None, None]:
+                open_ += high - low
+                continue
+            if None in long:
+                # The street goes on beside this strip: it ends level where that is only just so, or else in a point.
+                side = long.index(None)
+                long[side] = gap(a + across * (high - 0.2 if side else low + 0.2), way) or 0
+            if max(long) > LAP:
+                strips.append([a + across * v + way * np.array([[-LAP], [far + LAP]]) for v, far in zip((low - LAP / 2, high + LAP / 2), long)])
+        if open_ < wide * OPEN:
+            out += [(walk, *sides) for sides in strips]
+            laid = unary_union([laid, *(Polygon(np.vstack([left, rig[::-1]])).buffer(0) for left, rig in strips)])
+    # Chinks between the pieces.
+    for chink in parts(laid.buffer(CHINK, join_style='mitre').buffer(-CHINK, join_style='mitre').difference(laid)):
+        if chink.area < CHINK**2 / 20:
+            continue
+        walk = min(bands, key=lambda band: band.shape().distance(chink))
+        frame = np.array([right(walk.ways[1]), walk.ways[1]])
+        s, t = (get_coordinates(chink) @ frame.T).T
+        at = np.unique(s.round(2))
+        for low, high in zip(at, at[1:]):
+            sides = []
+            for v, out_of in ((low + 0.003, -LAP), (high - 0.003, LAP)):
+                cut = LineString(np.array([[v, t.min() - 1], [v, t.max() + 1]]) @ frame).intersection(chink)
+                if not cut.is_empty:
+                    ends = np.sort((get_coordinates(cut) @ frame.T)[:, 1])
+                    sides.append(np.array([[v + out_of, ends[0] - LAP], [v + out_of, ends[-1] + LAP]]) @ frame)
+            if len(sides) == 2:
+                out.append((walk, *sides))
+    return out
+
+
 def landings(asphalt, walks):
     """Where the curb goes down: the place on the edge and the way on to the sidewalk."""
     out = []
@@ -265,10 +327,10 @@ def split(sides):
     return [sides]
 
 
-def laid(row, sides, org):
+def laid(style, rungs, sides, org):
     """A crosswalk as a row of the file: style, rungs, then the left side and the right one."""
     q = np.round((np.vstack(sides) - org) * 100).astype(int)
-    return [row.style, row.rungs, *q[0].tolist(), *np.diff(q, axis=0).ravel().tolist()]
+    return [style, rungs, *q[0].tolist(), *np.diff(q, axis=0).ravel().tolist()]
 
 
 def part(row, org, shapes, tree):
@@ -297,23 +359,26 @@ def main():
     for walk in walks:
         land(asphalt, walk)
     joints = meet(walks)
+    corners = fill(asphalt, walks)
     ramps = landings(asphalt, walks)
     kinds = [k for w in walks for k in w.kinds]
     print(len(walks), 'crosswalks;', kinds.count('curb'), 'ends at a curb,', kinds.count('joint'), 'at another one,', kinds.count('free'), 'open;',
-          joints, 'lines stop at another one;', len(ramps), 'curbs let down')
+          joints, 'lines stop at another one;', len(corners), 'strips of brick behind the ends;', len(ramps), 'curbs let down')
     for walk in walks:
         for end in (0, 1):
             if walk.kinds[end] == 'free':
                 print('  no curb:', walk.name, 'at', walk.ends[end].round(1).tolist())
-    cut = [(walk, sides) for walk in walks for sides in split(walk.edges())]
+    cut = [(walk.style, walk.rungs, sides) for walk in walks for sides in split(walk.edges())]
+    cut += [(walk.style, 0, sides) for walk, *sides in corners]
     shapes = [(walk.shape(), [LineString(side) for side in walk.edges()]) for walk in walks]
+    shapes += [(Polygon(np.vstack([left, rig[::-1]])).buffer(0), []) for _, left, rig in corners]
     tree = STRtree([shape for shape, _ in shapes])
     changed, lost = 0, 0
     for path in sorted(TILES.glob('[0-9]*_[0-9]*.lft')):
         t = read(path)
         org = np.array([OX, OZ]) + np.array(list(map(int, path.stem.split('_')))) * SIDE
         mine = lambda p: (org <= p).all() and (p < org + SIDE).all()  # noqa: B023, E731
-        rows = [laid(walk, sides, org) for walk, sides in cut if mine(np.mean(sides, (0, 1)))]
+        rows = [laid(*walk, org) for walk in cut if mine(np.mean(walk[2], (0, 1)))]
         down = [[*np.round((edge - org) * 100).astype(int).tolist(), round(float(np.degrees(np.arctan2(way[0], -way[1])))) % 360]
                 for edge, way, _ in ramps if mine(edge)]
         lines = [r for row in t['paint']['lines'] for r in ([row] if row[0] & 15 == BAR else part(row, org, shapes, tree))]

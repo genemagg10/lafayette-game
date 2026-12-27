@@ -348,7 +348,7 @@ export class Freeway {
         z += line[k + 1]
         points.push(originX + x / 100, originZ + z / 100)
       }
-      const close = closer(points)
+      const close = closer(points, floor)
       const tile = (k: number) => `${Math.floor((close[k * 2] - originX) / SIDE)},${Math.floor((close[k * 2 + 1] - originZ) / SIDE)}`
       const n = close.length / 2
       let along = 0

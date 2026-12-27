@@ -185,7 +185,8 @@ Nothing is taken from Google or Apple.
     2 to 4 m short of the curb or ran on over an island. `crosswalks.json` is the one list of them, 219: the style, the
     width and the middle line, each read again off the scan. `crosswalks.py` takes both sides of each to the curb by
     plain rules, lets the curb down there, with a yellow bumpy pad, and stops lane lines in front of it. Brick ones
-    have no white lines, but for those of Golden Gate Way and 1st Street.
+    have no white lines, but for those of Golden Gate Way and 1st Street, and their bricks fill the corner where two
+    of them meet, up to the curb.
 49. **Where cars stop.** The first survey put a stop sign on many roads that go straight on, and in a roundabout.
     `stopsigns.json` says which of them nothing speaks for, neither paint nor the open map: 58 are gone. `halts.py`
     then finds the stop line in front of each light and sign, or else the crosswalk, so that cars wait there and not on
