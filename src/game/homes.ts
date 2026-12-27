@@ -190,6 +190,8 @@ export interface Neighborhood {
   access(x: number, z: number, max: number): RoadSpot | null
   /** Height of the asphalt, as surveyed, or null beside it. */
   street(x: number, z: number): number | null
+  /** How far the curb and the sidewalk reach out from the edge of the asphalt near a place. */
+  verge(x: number, z: number): number
   onTrail(x: number, z: number): boolean
   /** In a creek, or where the bank falls away to it beside a bridge. */
   inCreek(x: number, z: number): boolean
@@ -569,20 +571,28 @@ export class Homes {
     const entry = this.openings(home).find((hole) => hole.kind === 'door')
     if (!entry) return null
     const [ax, az] = this.spot(home, entry.face, entry.u, 1.9)
-    const to = (x: number, z: number, short: number, most: number): Strip | null => {
+    const to = (x: number, z: number, short: number, beyond: number, most: number): Strip | null => {
       const dist = Math.hypot(x - ax, z - az)
-      const len = dist - short
+      const [dx, dz] = [(x - ax) / dist, (z - az) / dist]
+      let len = dist - short
+      // It ends where the asphalt begins, or at the sidewalk along it.
+      for (let d = 0; d < dist + beyond; d += 0.1) {
+        const [u, v] = [ax + dx * d, az + dz * d]
+        if (this.town.street(u, v) === null) continue
+        len = d - this.town.verge(u, v)
+        break
+      }
       if (len <= 1 || len >= most) return null
-      const [bx, bz] = [ax + ((x - ax) / dist) * len, az + ((z - az) / dist) * len]
+      const [bx, bz] = [ax + dx * len, az + dz * len]
       return this.free(ax, az, bx, bz, 1, 0.4) ? { ax, az, bx, bz, w: 1.2 } : null
     }
     const road = this.town.access(ax, az, 40)
-    const out = road && to(road.x, road.z, road.w / 2 + (road.w > 5 ? 1.4 : 0), 26)
+    const out = road && to(road.x, road.z, road.w / 2 + (road.w > 5 ? 1.4 : 0), 6, 26)
     if (out || !road) return out
     const drive = this.driveway(home)
     if (!drive) return null
     const { x, z } = nearestOn(ax, az, drive)
-    return to(x, z, drive.w / 2 - 0.1, 12)
+    return to(x, z, drive.w / 2 - 0.1, -drive.w / 2, 12)
   }
 
   /** Whether a strip of ground stays `pad` metres off every wall and out of the creeks, from `start` metres on. */
@@ -910,7 +920,7 @@ export class Homes {
     const len = Math.hypot(drive.bx - drive.ax, drive.bz - drive.az)
     if (len < 7.5) return null
     const [nx, nz] = [-(drive.bz - drive.az) / len, (drive.bx - drive.ax) / len]
-    const back = 1.9 - (drive.skew ?? 0)
+    const back = Math.max(1.9, this.town.verge(drive.bx, drive.bz) + 0.4) - (drive.skew ?? 0)
     const [px, pz] = [drive.bx + nx * (drive.w / 2 + 0.6) - nz * back, drive.bz + nz * (drive.w / 2 + 0.6) + nx * back]
     if (this.town.inCreek(px, pz)) return null
     return new Frame().at(px, this.height.sample(px, pz), pz, Math.atan2(nx, nz))

@@ -336,6 +336,7 @@ export class World {
       nearestRoad: (x, z, max) => this.nearestRoad(x, z, max),
       access: (x, z, max) => this.access(x, z, max),
       street: (x, z) => this.pavement.asphalt(x, z),
+      verge: (x, z) => this.pavement.verge(x, z),
       onTrail: (x, z) => this.onTrail(x, z),
       inCreek: (x, z) => (this.creeks?.shore(x, z) ?? 9) < 0.6 || this.height.filled(x, z) - this.height.sample(x, z) > 0.3,
     }
