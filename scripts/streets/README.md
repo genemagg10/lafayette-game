@@ -125,16 +125,31 @@ Nothing is taken from Google or Apple.
 38. **From tile to tile.** Along 660 m of the seams between two tiles the asphalt of one ended a few centimetres early,
     and the ground showed as a pale hairline right across the road. `seams.py` closes those cracks, gives both tiles the
     same points on their seam, and takes away the bump of up to 13 cm that many streets had there.
+39. **What the first survey left out.** It took a street for asphalt only where the scan showed enough of it, so 189 rows of
+    the map ran over bare ground. Looked at one by one, smooth and dark in the scan or gray on the photographs, about 135
+    of them are paved: Visitor Center Road at the reservoir with its loop, long drives in the hills, the lanes between the
+    apartments by the freeway, the lot of the glass offices, and one downtown behind a bridge of its own. `gaps.json`
+    holds their outlines, 55,000 m2, with their islands, curbs and stalls. `gaps.py` paves them, each as light or dark as
+    the scan shows it, and `middles.py` after it gives the narrow ones points along their middle.
+40. **Side streets, as wide as they are.** Most of them run under trees. The first survey kept what it saw of them between
+    the leaves, half the width or an edge with a bite out of it, and where it saw nothing it went by the line of the map,
+    which in the hills lies up to 8 m beside the road. Both edges of all 160 km were measured again in the scan, metre by
+    metre, and the whole town was searched for round ends and parking bays that were missing. Where the first survey was
+    off by more than half a metre, `sides.json` has outlines of what to pave and what to take away, after a look at each
+    place. `sides.py` lays them, 27,800 m2 more and 8,600 m2 less, with the curb and the walk of the old edge next to
+    them, and moves the traffic along. Where the line of the map ran beside the asphalt, `lines.py` moves its points to
+    the middle of the road, because names, walked streets and travellers go by that line.
 
 After any change to the streets run `below.py`, `barriers.py`, `spans.py`, `stripes.py`, `bed.py`, `stalls.py`,
-`islands.py`, `patch.py`, `walks.py`, `shade.py`, `fronts.py`, `strips.py`, `walls.py`, `verges.py`, `sidewalks.py`,
-`marks.py`, `abreast.py`, `twolane.py`, `ramps.py`, `middles.py`, `seams.py`, `drape.py`, `stalls.py` without the
-heights, which only moves cars, `scripts/fixtures/bake.py` and `clear.py`, in this order. After a change to the freeway alone the second to
-the fifth and `clear.py` are enough, and after one to the ground also `creeks.py`, before the poles are baked. All of
-them can be run again, and so can `earth.py`, `settle.py` and `creeksigns.py`. The color of the ground follows the edge
-of the asphalt, so where a street got narrower, `scripts/land/ground.py` belongs to it too. How far a sidewalk really
-goes is settled in the game: `fit` in `pavement.ts` stops each one where the walk across from it begins, and paves small
-islands from curb to curb.
+`islands.py`, `patch.py`, `walks.py`, `shade.py`, `gaps.py`, `sides.py`, `lines.py`, `fronts.py`, `strips.py`,
+`walls.py`, `verges.py`, `sidewalks.py`, `marks.py`, `abreast.py`, `twolane.py`, `ramps.py`, `middles.py`,
+`seams.py`, `drape.py`, `stalls.py` without the heights, which only moves cars, `scripts/fixtures/bake.py` and
+`clear.py`, in this order. After a change to the freeway alone the second to the fifth and `clear.py` are enough,
+and after one to the ground also `creeks.py`, before the poles are baked. All of them can be run again, and so can
+`earth.py`, `settle.py` and `creeksigns.py`. The color of the ground follows the edge of the asphalt, so where a
+street got narrower, `scripts/land/ground.py` belongs to it too. How far a sidewalk really goes is settled in the
+game: `fit` in `pavement.ts` stops each one where the walk across from it begins, and paves small islands from curb
+to curb.
 
 ## The files
 
