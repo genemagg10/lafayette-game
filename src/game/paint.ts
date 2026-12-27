@@ -11,7 +11,7 @@ import type { Work } from './slices.ts'
 export interface PaintFile {
   /** Style, half width of a crossing, start of the dashes, then the first point and the steps to the rest. */
   lines: number[][]
-  /** Symbol, middle x and z, heading in degrees, width, length. */
+  /** Symbol, and 32 more for a yellow one, middle x and z, heading in degrees, width, length. */
   marks: number[][]
   /** First stall line from curb to aisle, the step from line to line in millimetres, which lines are there. */
   stalls: [x: number, z: number, dx: number, dz: number, sx: number, sz: number, lines: string][]
@@ -122,7 +122,7 @@ export class Coat {
   }
 
   /** A word or an arrow, read by a driver going `heading`. */
-  symbol(cell: number, x: number, z: number, heading: number, width: number, length: number): void {
+  symbol(code: number, x: number, z: number, heading: number, width: number, length: number): void {
     const [dx, dz] = [Math.sin(heading), -Math.cos(heading)]
     const [sx, sz] = [-dz, dx]
     const rows = Math.max(1, Math.round(length / 1.2))
@@ -136,7 +136,7 @@ export class Coat {
         this.side.push(sx, sz)
         this.run.push(way, t)
         this.shape.push(0, Math.round(width * 50), 10, 10)
-        this.tint.push(WHITE, SYMBOL, cell, 0)
+        this.tint.push(code & 32 ? YELLOW : WHITE, SYMBOL, code & 31, 0)
       }
       if (r > 0) {
         const k = o + r * 2 - 2
@@ -208,7 +208,7 @@ export function* layPaint(file: PaintFile, x0: number, z0: number, pavement: Pav
       yield
     }
   }
-  for (const [cell, x, z, heading, width, length] of file.marks) coat.symbol(cell, x0 + x / 100, z0 + z / 100, (heading * Math.PI) / 180, width / 100, length / 100)
+  for (const [code, x, z, heading, width, length] of file.marks) coat.symbol(code, x0 + x / 100, z0 + z / 100, (heading * Math.PI) / 180, width / 100, length / 100)
   yield
   for (const [x, z, dx, dz, sx, sz, lines] of file.stalls) {
     for (let k = 0; k < lines.length; k++) {
