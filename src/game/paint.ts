@@ -72,7 +72,7 @@ const COAT = 0.014
 /** Long lines follow the road with a point at least this often. */
 const STEP = 1.8
 
-export const SYMBOLS = ['STOP', 'SLOW', 'SCHOOL', 'XING', 'PED', 'KEEP', 'CLEAR', 'SIGNAL', 'AHEAD', '25', '35', 'LEFT', 'RIGHT', 'AHEAD_ARROW', 'BIKE', 'ACCESS'] as const
+export const SYMBOLS = ['STOP', 'SLOW', 'SCHOOL', 'XING', 'PED', 'KEEP', 'CLEAR', 'SIGNAL', 'AHEAD', '25', '35', 'LEFT', 'RIGHT', 'AHEAD_ARROW', 'BIKE', 'ACCESS', 'MERGE', 'AHEAD_RIGHT', 'AHEAD_LEFT'] as const
 
 export class Coat {
   readonly position: number[] = []
@@ -219,8 +219,8 @@ export function* layPaint(file: PaintFile, x0: number, z0: number, pavement: Pav
   coat.dry(group, material)
 }
 
-/** Every word and arrow on one sheet, eight by two cells. White on clear. */
-export const SHEET = { columns: 8, rows: 2 }
+/** Every word and arrow on one sheet, eight by three cells. White on clear. */
+export const SHEET = { columns: 8, rows: 3 }
 
 export function symbolSheet(font: string): CanvasTexture {
   const [w, h] = [128, 256]
@@ -273,6 +273,10 @@ export const ARROWS: Partial<Record<(typeof SYMBOLS)[number], number[]>> = {
   LEFT: [92, 250, 92, 118, 88, 96, 74, 82, 58, 80, 58, 116, 6, 66, 58, 14, 58, 52, 84, 54, 104, 66, 116, 88, 118, 118, 118, 250],
   RIGHT: [36, 250, 36, 118, 40, 96, 54, 82, 70, 80, 70, 116, 122, 66, 70, 14, 70, 52, 44, 54, 24, 66, 12, 88, 10, 118, 10, 250],
   AHEAD_ARROW: [50, 250, 50, 104, 18, 104, 64, 6, 110, 104, 78, 104, 78, 250],
+  // This lane ends: move over to the right.
+  MERGE: [4, 251, 63, 106, 29, 78, 124, 5, 104, 142, 76, 117, 21, 251],
+  AHEAD_RIGHT: [32, 252, 32, 62, 14, 62, 41, 4, 68, 62, 50, 62, 50, 146, 58, 132, 72, 124, 88, 124, 88, 100, 122, 133, 88, 166, 88, 142, 74, 144, 62, 156, 50, 186, 50, 252],
+  AHEAD_LEFT: [96, 252, 96, 62, 114, 62, 87, 4, 60, 62, 78, 62, 78, 146, 70, 132, 56, 124, 40, 124, 40, 100, 6, 133, 40, 166, 40, 142, 54, 144, 66, 156, 78, 186, 78, 252],
 }
 
 /** Arrows and signs in the same cell. */
@@ -280,6 +284,9 @@ const SHAPES: Partial<Record<(typeof SYMBOLS)[number], Draw>> = {
   LEFT: poly(ARROWS.LEFT!),
   RIGHT: poly(ARROWS.RIGHT!),
   AHEAD_ARROW: poly(ARROWS.AHEAD_ARROW!),
+  MERGE: poly(ARROWS.MERGE!),
+  AHEAD_RIGHT: poly(ARROWS.AHEAD_RIGHT!),
+  AHEAD_LEFT: poly(ARROWS.AHEAD_LEFT!),
   BIKE: (g) => {
     g.lineWidth = 7
     for (const x of [30, 98]) {

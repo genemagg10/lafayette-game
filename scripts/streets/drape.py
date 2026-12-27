@@ -6,16 +6,19 @@
 The asphalt is a sheet of triangles with its corners on the ground, and the ground is a grid of 3 m cells. Where that is
 uneven, a crest between the corners of a large triangle came through the asphalt, as patches of grass on a driveway,
 and a long straight edge cut through a bump or hung over a dip, with its curb and sidewalk. Here such triangles get
-another corner, right on the crest, and such edges another point. It can be run again: then it finds little left to do.
+another corner, right on the crest, and such edges another point. The paint lies on the asphalt in the same way, only
+a centimetre above it, so where a line runs over a crest it gets a point there too. It can be run again: then it finds
+little left to do.
 """
 import sys
 from pathlib import Path
 
 import numpy as np
+from shapely import STRtree, points, polygons
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import town  # noqa: E402
-from medians import CURB, SEAM, TILES  # noqa: E402
+from medians import CURB, SEAM, TILES, read, write  # noqa: E402
 from patch import BACKS, WIDE, Tile  # noqa: E402
 
 LIMIT = 0.2
@@ -25,6 +28,8 @@ BEND = 0.08
 STEP = 0.5
 APART = 0.6
 """Metres between two new corners."""
+REACH, COAT = 1.8, 0.008
+"""A line of paint has a point at least this often in `paint.ts`, and may lie this far under the asphalt between two of them."""
 
 
 def grid(n):
@@ -72,12 +77,16 @@ def bend(tile, ground):
     return count
 
 
+def heights(t, org, ground):
+    """The corners of the asphalt. As in pavement.ts: down at the curb, and a little higher in the middle of the street."""
+    return ground.at(*(t['v'] + org).T) - (t['curb'] / 15 * 0.13 - 0.02 * np.minimum(3.6, t['edge'] / 20))
+
+
 def crests(tile, ground):
     """The highest place of the ground over each triangle, and how far it stands above the asphalt."""
     t = tile.t
     v, tri = t['v'] + tile.org, t['tri']
-    # As in pavement.ts: down at the curb, and a little higher in the middle of the street.
-    y = ground.at(*v.T) - (t['curb'] / 15 * 0.13 - 0.02 * np.minimum(3.6, t['edge'] / 20))
+    y = heights(t, tile.org, ground)
     p = v[tri]
     wide = np.hypot(*np.moveaxis(p - np.roll(p, 1, 1), 2, 0)).max(1)
     n = np.clip(np.ceil(wide / STEP), 2, 40).astype(int)
@@ -92,14 +101,76 @@ def crests(tile, ground):
     return top, spot
 
 
+def coat(path, org, ground):
+    """Puts another point into every line of paint where the asphalt rises over it. Gives back how many."""
+    t = read(path)
+    if not len(t['tri']) or not t['paint']['lines']:
+        return 0
+    v, y = t['v'], heights(t, org, ground)
+    tree = STRtree(polygons(v[t['tri']]))
+
+    def asphalt(p):
+        k, q = tree.query(points(p), 'intersects')
+        a, b, c = np.moveaxis(v[t['tri'][q]], 1, 0)
+        cross = lambda m, n: m[:, 0] * n[:, 1] - m[:, 1] * n[:, 0]
+        whole = cross(b - a, c - a)
+        u, w = cross(p[k] - a, c - a) / whole, cross(b - a, p[k] - a) / whole
+        out = np.full(len(p), np.nan)
+        out[k] = ((1 - u - w)[:, None] * y[t['tri'][q]][:, :1] + u[:, None] * y[t['tri'][q]][:, 1:2] + w[:, None] * y[t['tri'][q]][:, 2:])[:, 0]
+        return out
+
+    count = 0
+    open_rows = range(len(t['paint']['lines']))
+    for _ in range(4):
+        spots, where = [], []
+        for r in open_rows:
+            row = t['paint']['lines'][r]
+            p = np.cumsum(np.reshape(row[3:], (-1, 2)), 0) / 100
+            # A crossing lies on its two edges, any other line on its middle.
+            sides = (-row[1] / 100, row[1] / 100) if row[1] > 40 else (0,)
+            for k, (a, b) in enumerate(zip(p, p[1:])):
+                long = np.hypot(*(b - a))
+                if long < 0.3:
+                    continue
+                n = int(np.ceil(long / REACH))
+                right = np.array([a[1] - b[1], b[0] - a[0]]) / long
+                share = np.linspace(0, 1, n * 12 + 1)[:, None]
+                for side in sides:
+                    spots.append(a + (b - a) * share + right * side)
+                    where.append((r, k, n))
+        if not spots:
+            break
+        h = np.split(asphalt(np.vstack(spots)), np.cumsum([len(q) for q in spots])[:-1])
+        more = {}
+        for (r, k, n), here in zip(where, h):
+            span = np.append(here[:-1].reshape(n, 12), here[12::12, None], 1)
+            over = np.nan_to_num(span - span[:, :1] - (span[:, -1:] - span[:, :1]) * np.linspace(0, 1, 13))
+            step = int(over.max(1).argmax())
+            if over[step].max() > max(COAT, more.get((r, k), (0, 0))[0]):
+                more[r, k] = over[step].max(), (step + over[step].argmax() / 12) / n
+        if not more:
+            break
+        for (r, k), (_, share) in sorted(more.items(), reverse=True):
+            row = t['paint']['lines'][r]
+            i = 3 + 2 * (k + 1)
+            dx, dz = row[i], row[i + 1]
+            x, z = round(dx * share), round(dz * share)
+            row[i:i + 2] = [x, z, dx - x, dz - z]
+        open_rows = sorted({r for r, _ in more})
+        count += len(more)
+    if count:
+        write(path, t)
+    return count
+
+
 def main():
     ground = town.Ground()
-    before = after = added = points = 0
+    before = after = added = edges = paint = 0
     for path in sorted(TILES.glob('[0-9]*_[0-9]*.lft')):
         for turn in range(12):
             tile = Tile(path)
             while (more := bend(tile, ground)):
-                points += more
+                edges += more
             if tile.save():
                 tile = Tile(path)
             top, spot = crests(tile, ground)
@@ -119,8 +190,10 @@ def main():
                 break
             added += len(new)
         after += left
-    print(points, 'points more on the edges')
+        paint += coat(path, tile.org, ground)
+    print(edges, 'points more on the edges')
     print(before, 'triangles had ground more than', LIMIT, 'm above them,', after, 'still have;', added, 'corners more')
+    print(paint, 'points more on lines of paint')
 
 
 if __name__ == '__main__':

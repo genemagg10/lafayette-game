@@ -86,15 +86,28 @@ Nothing is taken from Google or Apple.
     and paved the street up to the walls. `fronts.py` lays 610 m2 of sidewalk there, along the curb the scan shows, and
     two planted strips beside a parking lot and a house, 200 m2 more.
 29. **Onto the ground.** The corners of the asphalt lie on the ground, but a crest between them came through it as a patch
-    of grass, at 869 spots. `drape.py` puts another corner on each such crest, and points on the edges in between.
+    of grass, at 869 spots. `drape.py` puts another corner on each such crest, and points on the edges in between. It
+    does the same for the lines painted on the asphalt.
+30. **Medians.** Many here are no wider than a person is long, and the first survey missed them, or took a median and the
+    turn lane beside it for one wide island. In the scan they are a strip ten centimetres higher than the street.
+    `strips.py` lays 26 of them between the curbs traced there, 1,800 m2, and paves 1,900 m2 of turn lanes beside them.
+31. **Paint.** `marks.py` puts it where the scan is bright: every word and arrow on Mt. Diablo Boulevard, Pleasant Hill
+    Road, Deer Hill Road, Moraga Road and 1st Street, all crosswalks, and a yellow line at each edge of a turn lane
+    instead of one down its middle. Some 60 crosswalks are new, 36 moved, by up to four metres, and 18 went, as did 160
+    of the 457 stop bars. The line between two lanes is mostly a row of dots there, which the laser misses. Averaged over
+    ten metres of street it shows after all, in 30 of 33 places less than 0.3 m from the middle between the lines beside
+    it. So 4 km of these lines that were missing run in the middle, and 2 km that had strayed from it are back.
+32. **Side by side.** The lanes in `roads.json` were measured from the asphalt alone. On 12 km of Pleasant Hill Road, Deer
+    Hill Road and the boulevard that sent all cars down the dashes between two lanes. `abreast.py` reads the paint and
+    gives each file of cars the middle of its own lane.
 
 After any change to the streets run `below.py`, `barriers.py`, `spans.py`, `stripes.py`, `bed.py`, `stalls.py`,
-`islands.py`, `patch.py`, `walks.py`, `fronts.py`, `ramps.py`, `middles.py`, `drape.py`, `stalls.py` without the heights,
-which only moves cars, `scripts/fixtures/bake.py` and `clear.py`, in this order. After a change to the freeway alone the
-second to the fifth and `clear.py` are enough, and after one to the ground also `creeks.py`, before the poles are baked.
-All of them can be run again, and so can `earth.py`, `settle.py` and `creeksigns.py`. How far a sidewalk really goes is
-settled in the game: `fit` in `pavement.ts` stops each one where the walk across from it begins, and paves small islands
-from curb to curb.
+`islands.py`, `patch.py`, `walks.py`, `fronts.py`, `strips.py`, `marks.py`, `abreast.py`, `ramps.py`, `middles.py`,
+`drape.py`, `stalls.py` without the heights, which only moves cars, `scripts/fixtures/bake.py` and `clear.py`, in this
+order. After a change to the freeway alone the second to the fifth and `clear.py` are enough, and after one to the
+ground also `creeks.py`, before the poles are baked. All of them can be run again, and so can `earth.py`, `settle.py` and
+`creeksigns.py`. How far a sidewalk really goes is settled in the game: `fit` in `pavement.ts` stops each one where the
+walk across from it begins, and paves small islands from curb to curb.
 
 ## The files
 
