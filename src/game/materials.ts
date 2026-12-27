@@ -711,8 +711,11 @@ export function roadPaintMaterial(sheet: Texture): MeshStandardNodeMaterial {
   material.opacityNode = cover.mul(mix(kept, float(0.92), paver.max(pad))).clamp(0, 1) as never
   // Bricks of 10 by 20 cm, every other row moved by half a brick, and the bumps of a pad, as far off as they can be made out.
   const near = smoothstep(0.034, 0.012, breadth.max(length))
-  const course = along.div(0.1).floor()
-  const brick = vec2(across.div(0.2).add(course.mul(0.5)), along.div(0.1))
+  // Counted from the middle of the town, so that the strips which fill a corner go on where the crosswalk ends.
+  const { x, z } = positionGeometry
+  const plan = varying(vec2(x.mul(side.x).add(z.mul(side.y)), z.mul(side.x).sub(x.mul(side.y))))
+  const course = plan.y.div(0.1).floor()
+  const brick = vec2(plan.x.div(0.2).add(course.mul(0.5)), plan.y.div(0.1))
   const gap = brick.fract().sub(0.5).abs().oneMinus().sub(0.5).mul(vec2(0.2, 0.1))
   const mortar = smoothstep(0.009, 0.004, gap.x.min(gap.y)).mul(0.42)
   const baked = noiseAt(vec2(brick.x.floor().mul(0.171), course.mul(0.137))).r.sub(0.5).mul(0.55)

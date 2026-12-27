@@ -1,3 +1,5 @@
+import { clamp } from './math.ts'
+
 export const F_WATER = 1
 export const F_PARK = 2
 export const F_WOOD = 4
@@ -63,9 +65,12 @@ export class Heightfield {
 
   sample(x: number, z: number): number {
     const { cols, rows, heights } = this
-    const fx = ((x - this.originX) / this.sizeX) * (cols - 1)
-    const fz = ((z - this.originZ) / this.sizeZ) * (rows - 1)
-    if (!(fx >= 0 && fz >= 0 && fx <= cols - 1 && fz <= rows - 1)) return this.minElev
+    const ux = ((x - this.originX) / this.sizeX) * (cols - 1)
+    const uz = ((z - this.originZ) / this.sizeZ) * (rows - 1)
+    const fx = clamp(ux, 0, cols - 1)
+    const fz = clamp(uz, 0, rows - 1)
+    // Some streets end a little beyond the border.
+    if (!(Math.abs(ux - fx) + Math.abs(uz - fz) < 1)) return this.minElev
     const i = Math.min(cols - 2, Math.floor(fx))
     const j = Math.min(rows - 2, Math.floor(fz))
     const tx = fx - i
