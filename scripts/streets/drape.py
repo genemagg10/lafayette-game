@@ -20,9 +20,11 @@ from shapely.ops import unary_union
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import town  # noqa: E402
 from medians import CURB, SEAM, TILES, read, write  # noqa: E402
-from patch import BACKS, WIDE, Tile  # noqa: E402
+from patch import WIDE, Tile  # noqa: E402
 from strips import rest  # noqa: E402
 
+BACKS, TAR = np.array([0, 1, 1.5, 2, 2.75, 0.1, 0.8, 1.5]), 5
+"""How far a sidewalk stands back from the curb. From the sixth on it is a path of old asphalt. As in `pavement.ts`."""
 LIMIT = 0.2
 """Metres. Beside a curb the asphalt lies 0.13 below the ground anyway, and the game draws the ground 0.3 lower."""
 BEND = 0.08
@@ -50,8 +52,11 @@ def between(a, b, t):
     flags = a & b & (CURB | SEAM)
     if a >> 5 and b >> 5:
         wide = WIDE[a >> 5] * (1 - t) + WIDE[b >> 5] * t
-        back = BACKS[a >> 2 & 7] * (1 - t) + BACKS[b >> 2 & 7] * t
-        flags |= int(abs(WIDE[1:] - wide).argmin() + 1) << 5 | int(abs(BACKS - back).argmin()) << 2
+        a, b = a >> 2 & 7, b >> 2 & 7
+        # Where concrete goes over into a path of old asphalt, it is what the nearer end is.
+        alike = np.arange(8) // TAR == (a if t < 0.5 else b) // TAR
+        back = BACKS[a] * (1 - t) + BACKS[b] * t
+        flags |= int(abs(WIDE[1:] - wide).argmin() + 1) << 5 | int(np.where(alike, abs(BACKS - back), 9).argmin()) << 2
     return flags
 
 

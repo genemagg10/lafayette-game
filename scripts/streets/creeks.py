@@ -28,6 +28,8 @@ HALF = 2.2
 """Half the width of the bed. No spot in the middle of it is farther from all places of the grid."""
 MOST = 6
 """Metres of ground that are ever dug away."""
+WALL, ROUND, NARROW, STEEP = (727, -357.5), 8, 1.7, 2.2
+"""Behind a downtown lot the creek runs between walls: the place, the metres around it, and what goes for HALF and BANK there."""
 LEAST = 8
 """Metres of open water that are worth keeping."""
 
@@ -57,7 +59,8 @@ def dig(ground, lines):
     far, k = tree.query(grid, distance_upper_bound=6)
     near = np.flatnonzero(np.isfinite(far))
     far, k, spot = far[near], k[near], grid[near]
-    bed = water[k, 2] - DEEP + np.maximum(0, far - HALF) * BANK
+    wall = np.hypot(*(spot - WALL).T) < ROUND
+    bed = water[k, 2] - DEEP + np.maximum(0, far - np.where(wall, NARROW, HALF)) * np.where(wall, STEEP, BANK)
     now = ground.heights.reshape(-1)[near]
     free = (now > bed) & (now - bed < MOST)
     ring = [town.indoors(spot[:, 0] + a, spot[:, 1] + b) for a in (-2.5, 0, 2.5) for b in (-2.5, 0, 2.5)]

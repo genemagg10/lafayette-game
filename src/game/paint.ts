@@ -17,6 +17,8 @@ export interface PaintFile {
   stalls: [x: number, z: number, dx: number, dz: number, sx: number, sz: number, lines: string][]
   /** Footpaths and fire roads. See `layTrails`. */
   trails?: number[][]
+  /** Gaps in the middle of a sidewalk that are paved with it: a corner, then the steps to the others. */
+  scraps?: number[][]
   /** Cars that stood here: x, z, heading in degrees. */
   cars: [x: number, z: number, heading: number][]
 }
