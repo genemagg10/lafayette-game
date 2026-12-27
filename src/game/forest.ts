@@ -60,9 +60,11 @@ import {
   vec4,
 } from 'three/tsl'
 import { makeAgain } from './again.ts'
+import { lowestLeaf } from './headroom.ts'
 import { loadKtx } from './ktx.ts'
 import type { Heightfield } from './height.ts'
 import { unpack } from './unpack.ts'
+import type { Work } from './slices.ts'
 import { hash01 } from './math.ts'
 import { leafGlow, windDir, windStrength, windTime } from './wind.ts'
 
@@ -91,11 +93,12 @@ const SQUARE = 8
 /** Trunk radius against crown radius, for oak, street tree, tall tree, conifer and shrub. */
 const TRUNK = [0.1, 0.062, 0.088, 0.11, 0]
 
-type Tier = { near: number; mid: number; shade: number }
+/** How far, in metres, trees are drawn whole, as light models, with a shadow, and at all. */
+type Tier = { near: number; mid: number; shade: number; far: number }
 const TIERS: Record<'low' | 'medium' | 'high', Tier> = {
-  high: { near: 46, mid: 210, shade: 360 },
-  medium: { near: 30, mid: 130, shade: 240 },
-  low: { near: 17, mid: 72, shade: 120 },
+  high: { near: 46, mid: 210, shade: 360, far: 4600 },
+  medium: { near: 30, mid: 130, shade: 240, far: 3900 },
+  low: { near: 17, mid: 72, shade: 120, far: 3200 },
 }
 
 export type ForestFiles = {
@@ -169,6 +172,11 @@ export async function loadForest(base: string, small: boolean, ready: Promise<We
   return { models, trees, leaf, leafCut, bark, far, farShape }
 }
 
+/** The woods past the edge of the map. */
+export async function loadBeyond(base: string): Promise<ArrayBuffer> {
+  return unpack(await fetch(`${base}assets/forest/beyond.lft`))
+}
+
 /** Where the picture is taken from. Shadow passes have cameras of their own, so shaders read this one. */
 const eye = uniform(new Vector3())
 /** The player's shoulders, and how strongly to clear the view to them. */
@@ -233,8 +241,13 @@ class LeafMaterial extends MeshStandardNodeMaterial {
   }
 }
 
+/** A small tree is trimmed over the street too, but keeps this much of its height. */
+const KEPT = 0.55
+/** The first of the hedges among the models. Those stand beside the street and are never trimmed from below. */
+const HEDGES = 8
+
 /** A model with real leaves and limbs. `leafy` is 1 on leaves, and `lod` 1 on the light version. */
-function modelMaterial(files: ForestFiles): MeshStandardNodeMaterial {
+function modelMaterial(files: ForestFiles, west: number, north: number): MeshStandardNodeMaterial {
   const mat = new LeafMaterial({ roughness: 0.82, metalness: 0, side: DoubleSide, alphaTest: 0.5 })
   const leafy = varying(attribute('leafy', 'float')) as unknown as Float
   const lod = varying(attribute('lod', 'float')) as unknown as Float
@@ -251,6 +264,11 @@ function modelMaterial(files: ForestFiles): MeshStandardNodeMaterial {
     return iPos.add(turned(local as unknown as Vec3)).add(vec3(windDir.x.mul(blow), flutter.mul(windStrength).mul(0.6), windDir.y.mul(blow)))
   })() as never
   mat.normalNode = cameraViewMatrix.transformDirection(normalLocal).normalize() as never
+  // Trimmed to just above whatever has to pass below, a little higher here than there.
+  const reach = turned(vec3(positionGeometry.x.mul(crown), 0, positionGeometry.z.mul(crown)) as unknown as Vec3)
+  const most = mix(tall.mul(1 - KEPT), float(-9), step(HEDGES - 0.5, iSize.w.mul(255)))
+  const ragged = sin(positionGeometry.x.mul(31).add(positionGeometry.y.mul(47)).add(positionGeometry.z.mul(23))).mul(0.3)
+  const trimmed = varying(lowestLeaf(iPos.xz.add(reach.xz).sub(vec2(west, north))).min(iPos.y.add(most)).add(ragged)) as unknown as Float
   const tint = varying(iTint.xyz.mul(TINT_MAX)) as unknown as Vec3
   // Read a sharper copy than the distance asks for, and stretch its light and dark: a crown is a
   // thousand small leaves, and the smooth copy turns it into a painting of one.
@@ -267,16 +285,18 @@ function modelMaterial(files: ForestFiles): MeshStandardNodeMaterial {
     const spread = at.mul(vec2(1536, 768))
     const blur = max(length(spread.dFdx()), length(spread.dFdy())).max(1).log2()
     const cut = texture(files.leafCut, at).bias(float(-0.6)).r.mul(blur.mul(0.2).add(1))
-    // A card seen edge-on is only a streak.
+    // A card seen edge-on is only a streak, and close by a long one.
     const face = cross(positionWorld.dFdx(), positionWorld.dFdy()).normalize()
     const toEye = eye.sub(positionWorld)
     const near = length(toEye).toVar()
     const flat = face.dot(toEye.div(near)).abs()
-    const solid = mix(float(1), step(0.36, cut).mul(step(0.2, flat.add(grainAt.mul(0.12)))), leafy).toVar()
+    const streak = mix(float(0.42), float(0.2), smoothstep(6, 28, near))
+    const solid = mix(float(1), step(0.36, cut).mul(step(streak, flat.add(grainAt.mul(0.12)))), leafy).toVar()
     // The light model takes up exactly where the full one leaves off.
     const nearer = step(pastNear, grainAt)
     const farther = float(1).sub(nearer).mul(step(pastMid, grainAt))
     solid.mulAssign(mix(nearer, farther, lod))
+    solid.mulAssign(step(trimmed, positionWorld.y.add(float(1).sub(leafy).mul(100))))
     // Clear a line of sight from the lens to the player, and the lens itself.
     const line = subject.xyz.sub(eye)
     const along = eye.sub(positionWorld).negate().dot(line).div(line.dot(line).max(0.01)).toVar()
@@ -427,19 +447,41 @@ type Trees = {
   tint: Uint8Array
 }
 
+const roomFor = (count: number): Trees => ({
+  count,
+  x: new Float32Array(count),
+  y: new Float32Array(count),
+  z: new Float32Array(count),
+  size: new Uint8Array(count * 4),
+  tint: new Uint8Array(count * 4),
+})
+
+/** Trees by squares of the ground they stand on, so that those around a place are found at once. */
+interface Stand {
+  trees: Trees
+  cols: number
+  rows: number
+  cell: number
+  originX: number
+  originZ: number
+  /** The first tree of each cell. One more entry than there are cells. */
+  start: Uint32Array
+}
+
 export type Trunk = { x: number; z: number; y: number; r: number }
 
 export class Forest {
   readonly root = new Group()
-  private readonly trees: Trees
-  private readonly cols: number
-  private readonly rows: number
-  private readonly cell: number
-  private readonly originX: number
-  private readonly originZ: number
-  /** The first tree of each cell. One more entry than there are cells. */
-  private readonly start: Uint32Array
+  /** Every tree in town. */
+  private readonly town: Stand
+  /** Those, and the woods around the map once they are here. */
+  private readonly stands: Stand[]
   private readonly shapes: Shape[]
+  /** Sixteen tones of leaves, three bytes each. */
+  private readonly palette: Uint8Array
+  private readonly far: { card: BufferGeometry; material: NodeMaterial }
+  /** The far pictures, square by square. */
+  private readonly squares: Mesh[] = []
   private readonly near: Copies[] = []
   private readonly mid: Copies[] = []
   private readonly shade: Copies
@@ -455,35 +497,28 @@ export class Forest {
   /** `bank` finds a spot out of the water for a tree that the survey put in a creek, which it sees only from above. */
   constructor(files: ForestFiles, height: Heightfield, bank: (x: number, z: number) => [number, number]) {
     this.root.name = 'forest'
-    this.originX = height.originX
-    this.originZ = height.originZ
+    const { originX, originZ } = height
     const shapes = (this.shapes = readModels(files.models))
     const head = new DataView(files.trees)
     const count = head.getUint32(4, true)
-    this.cols = head.getUint16(8, true)
-    this.rows = head.getUint16(10, true)
-    this.cell = head.getFloat32(12, true)
+    const [cols, rows] = [head.getUint16(8, true), head.getUint16(10, true)]
+    const cell = head.getFloat32(12, true)
     const pitch = head.getFloat32(16, true)
     let o = 20
     const take = (n: number) => new Uint8Array(files.trees, (o += n) - n, n)
-    const palette = take(48)
-    const cells = this.cols * this.rows
+    const palette = (this.palette = take(48))
+    const cells = cols * rows
     const counts = take(cells * 2)
     const [dx, dz, tallness, radius, sort] = [take(count), take(count), take(count), take(count), take(count)]
-    const trees: Trees = (this.trees = {
-      count,
-      x: new Float32Array(count),
-      y: new Float32Array(count),
-      z: new Float32Array(count),
-      size: new Uint8Array(count * 4),
-      tint: new Uint8Array(count * 4),
-    })
-    this.start = new Uint32Array(cells + 1)
+    const trees = roomFor(count)
+    const start = new Uint32Array(cells + 1)
+    this.town = { trees, cols, rows, cell, originX, originZ, start }
+    this.stands = [this.town]
     let i = 0
     for (let c = 0; c < cells; c++) {
-      this.start[c] = i
-      const cx = this.originX + (c % this.cols) * this.cell
-      const cz = this.originZ + Math.floor(c / this.cols) * this.cell
+      start[c] = i
+      const cx = originX + (c % cols) * cell
+      const cz = originZ + Math.floor(c / cols) * cell
       for (const end = i + counts[c * 2] + counts[c * 2 + 1] * 256; i < end; i++) {
         const [x, z] = bank(cx + dx[i] * pitch, cz + dz[i] * pitch)
         const model = sort[i] >> 4
@@ -497,9 +532,9 @@ export class Forest {
         trees.tint.set([palette[tone * 3], palette[tone * 3 + 1], palette[tone * 3 + 2], Math.round(shapes[model].wide * 128)], i * 4)
       }
     }
-    this.start[cells] = i
+    start[cells] = i
 
-    const model = modelMaterial(files)
+    const model = modelMaterial(files, height.originX, height.originZ)
     for (const { full, light } of shapes) {
       this.near.push(new Copies(full, model, 220))
       this.mid.push(new Copies(light, model, 2200))
@@ -518,7 +553,58 @@ export class Forest {
     this.shade.mesh.layers.set(SHADOW_LAYER)
     this.shade.mesh.name = 'tree-shadows'
     this.root.add(this.shade.mesh)
-    this.raiseFar(card, farMaterial(files))
+    this.far = { card, material: farMaterial(files) }
+    for (const work = this.raiseFar(this.town, SQUARE); !work.next().done; );
+  }
+
+  /**
+   * Carry the woods on past the edge of the map, where nobody gets to but everybody can see. The file says where
+   * something grows, and each tree is a copy of one in town. `ground` is the height out there.
+   */
+  *surround(file: ArrayBuffer, ground: (x: number, z: number) => number): Work {
+    const head = new DataView(file)
+    const [cols, rows] = [head.getUint16(4, true), head.getUint16(6, true)]
+    const [originX, originZ, cell] = [8, 12, 16].map((at) => head.getFloat32(at, true))
+    const cells = cols * rows
+    const tones = new Uint8Array(file, 20, cells)
+    // Places for trees in each square, and the wider ones for trees that stand for four.
+    const layers = [{ side: 6, bytes: 5, at: 20 + cells, wide: 1, tall: 1 }, { side: 3, bytes: 2, at: 20 + cells * 6, wide: 1.9, tall: 1.35 }]
+    const spots: number[] = []
+    const start = new Uint32Array(cells + 1)
+    for (let c = 0; c < cells; c++) {
+      start[c] = spots.length
+      layers.forEach(({ side, bytes, at }, layer) => {
+        for (let k = 0; k < side * side; k++) if (head.getUint8(at + c * bytes + (k >> 3)) & (1 << (k & 7))) spots.push(layer * 64 + k)
+      })
+    }
+    start[cells] = spots.length
+    const trees = roomFor(spots.length)
+    const like = this.town.trees
+    for (let c = 0; c < cells; c++) {
+      if (c % cols === 0) yield
+      for (let i = start[c]; i < start[c + 1]; i++) {
+        const { side, wide, tall } = layers[spots[i] >> 6]
+        const k = spots[i] & 63
+        const about = (n: number) => 0.5 + (hash01(i * 3 + n) - 0.5) * 0.8
+        const x = originX + ((c % cols) + ((k % side) + about(0)) / side) * cell
+        const z = originZ + (Math.floor(c / cols) + (Math.floor(k / side) + about(1)) / side) * cell
+        // Any grown tree will do, but none so big or small that the wood gets lumps or holes.
+        let twin = Math.floor(hash01(i * 3 + 2) * like.count)
+        for (let n = 0; n < 40 && (like.size[twin * 4] < 55 || like.size[twin * 4] > 102 || like.size[twin * 4 + 3] > 7); n++) twin = (twin + 7919) % like.count
+        const [r, h, , model] = like.size.subarray(twin * 4, twin * 4 + 4)
+        const tone = hash01(i * 5) < 0.6 ? tones[c] : Math.floor(hash01(i * 7) * 16)
+        trees.x[i] = x
+        trees.z[i] = z
+        trees.y[i] = ground(x, z) - 0.4
+        trees.size.set([Math.min(255, r * wide), Math.min(255, h * tall), hash01(i * 11) * 255, model], i * 4)
+        trees.tint.set([...this.palette.subarray(tone * 3, tone * 3 + 3), Math.round(this.shapes[model].wide * 128)], i * 4)
+      }
+    }
+    const stand = { trees, cols, rows, cell, originX, originZ, start }
+    yield* this.raiseFar(stand, SQUARE * 2)
+    this.stands.push(stand)
+    this.stale = true
+    this.shadeAt.x = Infinity
   }
 
   setQuality(quality: 'low' | 'medium' | 'high'): void {
@@ -529,13 +615,13 @@ export class Forest {
     this.shadeAt.x = Infinity
   }
 
-  /** The far pictures never move, so each square of them is sent once. */
-  private raiseFar(card: BufferGeometry, material: NodeMaterial): void {
-    const { trees, start, cols, rows } = this
-    for (let j = 0; j < rows; j += SQUARE) {
-      for (let i = 0; i < cols; i += SQUARE) {
+  /** The far pictures never move, so each square of `side` cells of them is sent once. */
+  private *raiseFar({ trees, start, cols, rows }: Stand, side: number): Work {
+    const { card, material } = this.far
+    for (let j = 0; j < rows; j += side) {
+      for (let i = 0; i < cols; i += side) {
         const list: number[] = []
-        for (let b = j; b < Math.min(rows, j + SQUARE); b++) for (let a = i; a < Math.min(cols, i + SQUARE); a++) for (let t = start[b * cols + a]; t < start[b * cols + a + 1]; t++) list.push(t)
+        for (let b = j; b < Math.min(rows, j + side); b++) for (let a = i; a < Math.min(cols, i + side); a++) for (let t = start[b * cols + a]; t < start[b * cols + a + 1]; t++) list.push(t)
         if (!list.length) continue
         const geo = new InstancedBufferGeometry()
         geo.index = card.index
@@ -562,6 +648,8 @@ export class Forest {
         const mesh = new Mesh(geo, material)
         mesh.name = 'far-trees'
         this.root.add(mesh)
+        this.squares.push(mesh)
+        yield
       }
     }
   }
@@ -584,42 +672,51 @@ export class Forest {
       this.frustum.setFromProjectionMatrix(this.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem, camera.reversedDepth)
       for (const copies of this.near) copies.n = 0
       for (const copies of this.mid) copies.n = 0
-      const { x, y, z, size } = this.trees
-      // A big tree counts as nearer than it is, up to this much.
-      this.around(at.x, at.z, mid / 0.62 + 4, (i) => {
-        const h = size[i * 4 + 1] * 0.2
-        const d = Math.hypot(x[i] - at.x, z[i] - at.z) * Math.min(1.7, Math.max(0.62, 10 / Math.max(h, 1)))
-        if (d > mid + 3) return
-        const r = size[i * 4] * 0.08
-        this.ball.center.set(x[i], y[i] + h * 0.5, z[i])
-        this.ball.radius = Math.max(h * 0.5, r * 1.5) + 2 + d * 0.05
-        if (!this.frustum.intersectsSphere(this.ball)) return
-        const model = size[i * 4 + 3]
-        if (d < near + 3) this.near[model].add(this.trees, i)
-        if (d > near * 0.84 - 3) this.mid[model].add(this.trees, i)
-      })
+      for (const stand of this.stands) {
+        const { trees } = stand
+        const { x, y, z, size } = trees
+        // A big tree counts as nearer than it is, up to this much.
+        const visit = (i: number) => {
+          const h = size[i * 4 + 1] * 0.2
+          const d = Math.hypot(x[i] - at.x, z[i] - at.z) * Math.min(1.7, Math.max(0.62, 10 / Math.max(h, 1)))
+          if (d > mid + 3) return
+          const r = size[i * 4] * 0.08
+          this.ball.center.set(x[i], y[i] + h * 0.5, z[i])
+          this.ball.radius = Math.max(h * 0.5, r * 1.5) + 2 + d * 0.05
+          if (!this.frustum.intersectsSphere(this.ball)) return
+          const model = size[i * 4 + 3]
+          if (d < near + 3) this.near[model].add(trees, i)
+          if (d > near * 0.84 - 3) this.mid[model].add(trees, i)
+        }
+        this.around(at.x, at.z, mid / 0.62 + 4, visit, stand)
+      }
       for (const copies of this.near) copies.send()
       for (const copies of this.mid) copies.send()
+      // Past this a tree is a speck in the haze.
+      for (const square of this.squares) {
+        const { center, radius } = square.geometry.boundingSphere!
+        square.visible = at.distanceTo(center) - radius < this.tier.far
+      }
     }
     if (Math.hypot(at.x - this.shadeAt.x, at.z - this.shadeAt.z) > 14) {
       this.shadeAt.copy(at)
       this.shade.n = 0
-      this.around(at.x, at.z, shade, (i) => this.shade.add(this.trees, i))
+      for (const stand of this.stands) this.around(at.x, at.z, shade, (i) => this.shade.add(stand.trees, i), stand)
       this.shade.send()
     }
   }
 
   /** Visit every tree in the cells within `reach` of a point. Some are a little farther off. */
-  private around(x: number, z: number, reach: number, visit: (i: number) => void): void {
-    const { cols, rows, cell, start } = this
-    const i0 = Math.max(0, Math.floor((x - reach - this.originX) / cell))
-    const i1 = Math.min(cols - 1, Math.floor((x + reach - this.originX) / cell))
-    const j0 = Math.max(0, Math.floor((z - reach - this.originZ) / cell))
-    const j1 = Math.min(rows - 1, Math.floor((z + reach - this.originZ) / cell))
+  private around(x: number, z: number, reach: number, visit: (i: number) => void, stand = this.town): void {
+    const { cols, rows, cell, start, originX, originZ } = stand
+    const i0 = Math.max(0, Math.floor((x - reach - originX) / cell))
+    const i1 = Math.min(cols - 1, Math.floor((x + reach - originX) / cell))
+    const j0 = Math.max(0, Math.floor((z - reach - originZ) / cell))
+    const j1 = Math.min(rows - 1, Math.floor((z + reach - originZ) / cell))
     for (let j = j0; j <= j1; j++) {
-      const gz = Math.max(this.originZ + j * cell - z, z - this.originZ - (j + 1) * cell, 0)
+      const gz = Math.max(originZ + j * cell - z, z - originZ - (j + 1) * cell, 0)
       for (let i = i0; i <= i1; i++) {
-        const gx = Math.max(this.originX + i * cell - x, x - this.originX - (i + 1) * cell, 0)
+        const gx = Math.max(originX + i * cell - x, x - originX - (i + 1) * cell, 0)
         if (gx * gx + gz * gz > reach * reach) continue
         const c = j * cols + i
         for (let t = start[c]; t < start[c + 1]; t++) visit(t)
@@ -629,7 +726,7 @@ export class Forest {
 
   /** Middle and radius of every crown in a box, for the map. */
   crowns({ x0, z0, x1, z1 }: { x0: number; z0: number; x1: number; z1: number }, visit: (x: number, z: number, r: number) => void): void {
-    const { x, z, size } = this.trees
+    const { x, z, size } = this.town.trees
     this.around((x0 + x1) / 2, (z0 + z1) / 2, Math.hypot(x1 - x0, z1 - z0) / 2 + 8, (i) => {
       const r = size[i * 4] * 0.08
       if (x[i] + r > x0 && x[i] - r < x1 && z[i] + r > z0 && z[i] - r < z1) visit(x[i], z[i], r)
@@ -638,7 +735,7 @@ export class Forest {
 
   /** The tree whose trunk is closest to a point, within two metres of it. */
   nearest(x: number, z: number): { id: number; x: number; y: number; z: number; tall: number; conifer: boolean } | null {
-    const { trees } = this
+    const { trees } = this.town
     let [id, best] = [-1, 2]
     this.around(x, z, 2, (i) => {
       const d = Math.hypot(trees.x[i] - x, trees.z[i] - z)
@@ -650,7 +747,7 @@ export class Forest {
 
   /** `count` places on a tree, `leafy` of them out among the leaves and the rest on its bark. */
   *perches(id: number, count: number, leafy: number): Iterable<[number, number, number]> {
-    const { trees } = this
+    const { trees } = this.town
     const [wide, tall, turn] = [trees.size[id * 4] * 0.08, trees.size[id * 4 + 1] * 0.2, (trees.size[id * 4 + 2] / 255) * TAU]
     const { full } = this.shapes[trees.size[id * 4 + 3]]
     const at = full.getAttribute('position')
@@ -692,7 +789,7 @@ export class Forest {
 
   /** Some tree between `near` and `far` from a point, taller than a person. */
   perch(x: number, z: number, near: number, far: number): { x: number; y: number; z: number; tall: number } | null {
-    const { trees } = this
+    const { trees } = this.town
     let found = -1
     let seen = 0
     this.around(x, z, far, (i) => {
@@ -705,7 +802,7 @@ export class Forest {
 
   /** How many trees stand within `reach` of a point. */
   count(x: number, z: number, reach: number): number {
-    const { trees } = this
+    const { trees } = this.town
     let n = 0
     this.around(x, z, reach, (i) => {
       if (Math.hypot(trees.x[i] - x, trees.z[i] - z) < reach) n++
@@ -716,7 +813,7 @@ export class Forest {
   /** Trunks whose bark comes within `reach` of a point. */
   trunks(x: number, z: number, reach: number): Trunk[] {
     const out: Trunk[] = []
-    const { trees } = this
+    const { trees } = this.town
     this.around(x, z, reach + 1.5, (i) => {
       const r = TRUNK[trees.size[i * 4 + 3] >> 1] * trees.size[i * 4] * 0.08
       if (r > 0 && Math.hypot(trees.x[i] - x, trees.z[i] - z) < reach + r) out.push({ x: trees.x[i], z: trees.z[i], y: trees.y[i], r })

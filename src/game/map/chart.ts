@@ -5,7 +5,7 @@ import type { StreetAtlas } from '../streets.ts'
 import type { Road, WaterFile } from '../types.ts'
 import type { AtlasFile } from './atlas.ts'
 import { INKS } from './colors.ts'
-import type { Box, Plan, Stroke } from './plan.ts'
+import { follow, type Box, type Plan, type Stroke } from './plan.ts'
 import type { Plots } from './plots.ts'
 
 /** What part of town a canvas shows, and how. */
@@ -94,11 +94,6 @@ function boxOf(line: ArrayLike<number>, pad = 0): Box {
 }
 
 const meets = (a: Box, b: Box) => a.x0 < b.x1 && a.x1 > b.x0 && a.z0 < b.z1 && a.z1 > b.z0
-
-function follow(g: CanvasPath, line: ArrayLike<number>): void {
-  g.moveTo(line[0], line[1])
-  for (let k = 2; k < line.length; k += 2) g.lineTo(line[k], line[k + 1])
-}
 
 /** Between two `#rrggbb` colors. */
 function blend(a: string, b: string, t: number): string {

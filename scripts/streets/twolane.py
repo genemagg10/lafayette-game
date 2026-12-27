@@ -14,6 +14,9 @@ bends faster than a road does. Where no white line is painted, the edge of the a
 `bright.npy` holds how bright the ground points of the scan came back, four pixels to a metre, as `heights.npy` holds
 their heights. In `twolane.json` each stretch of road has the middle and the two edges of its lanes from end to end, and
 the lines that are painted, style first. All of it is in metres on the map.
+
+Where a turn lane opens in the middle, the lanes bend around it. `pockets.json` has the middle of each lane past such
+places, read by hand from the lines in `marks.json`: the name of the road, then the points in the direction of travel.
 """
 import json
 import sys
@@ -30,7 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import town  # noqa: E402
 from abreast import FILE, YELLOW, file, paint  # noqa: E402
 
-READ, VERGES = (Path(__file__).with_name(name) for name in ('twolane.json', 'verges.json'))
+READ, VERGES, POCKETS = (Path(__file__).with_name(name) for name in ('twolane.json', 'verges.json', 'pockets.json'))
 ROADS = [
     'Acalanes Road', 'Burton Drive', 'Camino Diablo', 'Deer Hill Road', 'El Nido Ranch Road', 'Glen Road', 'Glenside Drive', 'Hall Drive',
     'Happy Valley Road', 'Hidden Valley Road', 'Moraga Road', 'Murray Lane', 'Olympic Boulevard', 'Reliez Station Road', 'Rheem Boulevard',
@@ -300,37 +303,45 @@ def measure(bright):
 
 
 def drive():
-    """Puts the traffic of these roads in the middle of its lanes."""
+    """Puts the traffic of these roads in the middle of its lanes, and around the turn lanes."""
     roads, changed = json.loads(FILE.read_text()), 0
-    known = {}
+    known, past = {}, {}
     for row, wide in zip(json.loads(READ.read_text()), json.loads(VERGES.read_text())):
         lines = [LineString(np.reshape(row[k], (-1, 2))) for k in ('middle', 'left', 'right')]
         known.setdefault(row['road'], []).append((*lines, np.array([wide['left'], wide['right']]) / 10))
+    for name, *lane in json.loads(POCKETS.read_text()):
+        past.setdefault(name, []).append(LineString(np.reshape(lane, (-1, 2))))
     for road in roads:
-        if road['n'] not in known or 'l' not in road or road.get('o'):
+        if road['n'] not in {*known, *past} or 'l' not in road or road.get('o'):
             continue
         p = np.cumsum(np.array(road['p'], float).reshape(-1, 2), 0) / 10
         line, old = LineString(p), np.array(road['l'], float).reshape(4, -1) / 10
-        new, sure = old.copy(), np.zeros(old.shape[1], bool)
+        new, sure = old.copy(), np.zeros(old.shape, bool)
         for k in range(old.shape[1]):
             s = min(k * 10.0, line.length)
             here, ahead, behind = (np.array(line.interpolate(np.clip(v, 0, line.length)).coords[0]) for v in (s, s + 4, s - 4))
             d = (ahead - behind) / np.hypot(*(ahead - behind))
-            right = np.array([-d[1], d[0]])
-            for middle, *edges, wide in known[road['n']]:
-                at = Point(here)
+            at, right = Point(here), np.array([-d[1], d[0]])
+            off = lambda way: float((np.array(way.interpolate(way.project(at)).coords[0]) - here) @ right)
+            for middle, *edges, wide in known.get(road['n'], []):
                 along = middle.project(at)
                 if middle.distance(at) > 7 or not 1 < along < middle.length - 1:
                     continue
-                off = lambda way: float((np.array(way.interpolate(way.project(at)).coords[0]) - here) @ right)
                 y, a, b = off(middle), *map(off, edges)
                 # Where no white line is painted, a lane ends with the asphalt.
                 a, b = np.minimum(np.abs([a - y, b - y]), wide[:, min(int(along), wide.shape[1] - 1)])[::1 if a < b else -1]
                 # Beside a wide shoulder nobody drives in the middle.
-                new[:2, k], new[2:, k], sure[k] = y + np.clip(b / 2, 1.3, 1.9), np.clip(a / 2, 1.3, 1.9) - y, True
-        if sure.sum() < 2:
-            continue
-        after = np.array([file(o, v, sure) for o, v in zip(old, new)])
+                new[:2, k], new[2:, k], sure[:, k] = y + np.clip(b / 2, 1.3, 1.9), np.clip(a / 2, 1.3, 1.9) - y, True
+            for lane in past.get(road['n'], []):
+                along = lane.project(at)
+                if lane.distance(at) > 7 or not 1 < along < lane.length - 1:
+                    continue
+                behind, ahead = (np.array(lane.interpolate(along + v).coords[0]) for v in (-1, 1))
+                with_it = float((ahead - behind) @ d)
+                if abs(with_it) > 1.4:
+                    files = slice(0, 2) if with_it > 0 else slice(2, 4)
+                    new[files, k], sure[files, k] = off(lane) * np.sign(with_it), True
+        after = np.array([file(o, v, s) if s.sum() > 1 else o for o, v, s in zip(old, new, sure)])
         if np.abs(after - old).max() > 0.15:
             road['l'], changed = [int(v) for v in np.round(after * 10).ravel()], changed + 1
     FILE.write_text(json.dumps(roads, separators=(',', ':')))

@@ -1,5 +1,5 @@
 import { BufferAttribute, BufferGeometry, CanvasTexture, Mesh, type Group, type Material, type Object3D } from 'three/webgpu'
-import type { Pavement } from './pavement.ts'
+import { SIDE } from './pavement.ts'
 import type { Work } from './slices.ts'
 
 /**
@@ -9,9 +9,13 @@ import type { Work } from './slices.ts'
 
 /** Metres are too coarse here, so everything is in centimetres from the corner of the tile. */
 export interface PaintFile {
-  /** Style, half width of a crossing, start of the dashes, then the first point and the steps to the rest. */
+  /** Style, half width, start of the dashes, then the first point and the steps to the rest. */
   lines: number[][]
-  /** Symbol, middle x and z, heading in degrees, width, length. */
+  /** Style, a rung every so many decimetres, then the left side from end to end and the right side, with as many points. See `sides`. */
+  crossings?: number[][]
+  /** Where a crosswalk meets the sidewalk and the curb is let down: x, z, the way up onto the sidewalk in degrees. */
+  ramps?: number[][]
+  /** Symbol, and 32 more for a yellow one, middle x and z, heading in degrees, width, length. */
   marks: number[][]
   /** First stall line from curb to aisle, the step from line to line in millimetres, which lines are there. */
   stalls: [x: number, z: number, dx: number, dz: number, sx: number, sz: number, lines: string][]
@@ -19,6 +23,8 @@ export interface PaintFile {
   trails?: number[][]
   /** Gaps in the middle of a sidewalk that are paved with it: a corner, then the steps to the others. */
   scraps?: number[][]
+  /** The ground behind the sidewalk of an island, to be planted. As `scraps`. */
+  beds?: number[][]
   /** Cars that stood here: x, z, heading in degrees. */
   cars: [x: number, z: number, heading: number][]
 }
@@ -34,6 +40,8 @@ const TURN = 1
 /** Rails with bars between them. */
 const BARS = 2
 const SYMBOL = 3
+/** Filled, with rows of bumps to be felt underfoot. */
+const DOMES = 4
 
 interface Style {
   /** The stripe on either side of the middle, in centimetres from it. */
@@ -68,13 +76,19 @@ export const RAIL = 30
 /** A crossing that reaches `half` centimetres to either side of its middle. */
 export const crossing = (kind: number, half: number): Style => ({ ...STYLES[kind], outer: half, inner: half - RAIL })
 const STALL: Style = { inner: 0, outer: 5, tint: WHITE }
+/** The yellow pad at the foot of a ramp tells people who can't see it that the street begins. From the curb, in metres. */
+const PAD: Style = { inner: 0, outer: 61, tint: YELLOW, mode: DOMES }
+const PAD_FROM = 0.2
+const PAD_TO = 1.1
 
 /** Paint is laid this far above the asphalt. */
 const COAT = 0.014
 /** Long lines follow the road with a point at least this often. */
 const STEP = 1.8
+/** A crosswalk is wide and lies where two roads with their own slopes meet. It has points this close, along and across. */
+const CLOSE = 0.8
 
-export const SYMBOLS = ['STOP', 'SLOW', 'SCHOOL', 'XING', 'PED', 'KEEP', 'CLEAR', 'SIGNAL', 'AHEAD', '25', '35', 'LEFT', 'RIGHT', 'AHEAD_ARROW', 'BIKE', 'ACCESS', 'MERGE', 'AHEAD_RIGHT', 'AHEAD_LEFT'] as const
+export const SYMBOLS = ['STOP', 'SLOW', 'SCHOOL', 'XING', 'PED', 'KEEP', 'CLEAR', 'SIGNAL', 'AHEAD', '25', '35', 'LEFT', 'RIGHT', 'AHEAD_ARROW', 'BIKE', 'ACCESS', 'MERGE', 'AHEAD_RIGHT', 'AHEAD_LEFT', 'BUS'] as const
 
 export class Coat {
   readonly position: number[] = []
@@ -83,9 +97,9 @@ export class Coat {
   readonly shape: number[] = []
   readonly tint: number[] = []
   readonly index: number[] = []
-  private readonly floor: (x: number, z: number) => number
+  private readonly floor: Floor
 
-  constructor(floor: (x: number, z: number) => number) {
+  constructor(floor: Floor) {
     this.floor = floor
   }
 
@@ -121,8 +135,43 @@ export class Coat {
     }
   }
 
+  /** A crosswalk between its left side and its right one, corner by corner from end to end. Each side ends at its own curb. */
+  crosswalk(left: number[], right: number[], { inner, outer, tint, mode = PAIR, period = 10, dash = 10 }: Style, yellow = false): void {
+    const columns = Math.ceil(outer / 50 / CLOSE)
+    let along = 0
+    for (let k = 2; k < left.length; k += 2) {
+      const [ax, az, bx, bz] = [left[k - 2], left[k - 1], left[k], left[k + 1]]
+      const [cx, cz, dx, dz] = [right[k - 2], right[k - 1], right[k], right[k + 1]]
+      const [mx, mz] = [(ax + cx) / 2, (az + cz) / 2]
+      const [vx, vz] = [(bx + dx) / 2 - mx, (bz + dz) / 2 - mz]
+      const long = Math.hypot(vx, vz) || 1
+      const [ux, uz] = [vx / long, vz / long]
+      const rows = Math.ceil(Math.max(Math.hypot(bx - ax, bz - az), Math.hypot(dx - cx, dz - cz)) / CLOSE)
+      const o = this.position.length / 3
+      for (let r = 0; r <= rows; r++) {
+        const t = r / rows
+        const [lx, lz] = [ax + (bx - ax) * t, az + (bz - az) * t]
+        const [rx, rz] = [cx + (dx - cx) * t, cz + (dz - cz) * t]
+        for (let q = 0; q <= columns; q++) {
+          const [x, z] = [lx + ((rx - lx) * q) / columns, lz + ((rz - lz) * q) / columns]
+          this.position.push(x, this.floor(x, z) + COAT, z)
+          this.side.push(-uz, ux)
+          // Rungs stand square to the way people walk, whatever the ends look like.
+          this.run.push((q / columns) * 2 - 1, along + (x - mx) * ux + (z - mz) * uz)
+          this.shape.push(inner, outer, period, dash)
+          this.tint.push(yellow ? YELLOW : tint, mode, 0, 0)
+          if (!r || !q) continue
+          const at = o + r * (columns + 1) + q
+          const before = at - columns - 1
+          this.index.push(before - 1, before, at - 1, before, at, at - 1)
+        }
+      }
+      along += long
+    }
+  }
+
   /** A word or an arrow, read by a driver going `heading`. */
-  symbol(cell: number, x: number, z: number, heading: number, width: number, length: number): void {
+  symbol(code: number, x: number, z: number, heading: number, width: number, length: number): void {
     const [dx, dz] = [Math.sin(heading), -Math.cos(heading)]
     const [sx, sz] = [-dz, dx]
     const rows = Math.max(1, Math.round(length / 1.2))
@@ -136,7 +185,7 @@ export class Coat {
         this.side.push(sx, sz)
         this.run.push(way, t)
         this.shape.push(0, Math.round(width * 50), 10, 10)
-        this.tint.push(WHITE, SYMBOL, cell, 0)
+        this.tint.push(code & 32 ? YELLOW : WHITE, SYMBOL, code & 31, 0)
       }
       if (r > 0) {
         const k = o + r * 2 - 2
@@ -181,34 +230,71 @@ export function closer(points: number[]): number[] {
   return out
 }
 
-/** Paint one tile. `x0` and `z0` are its corner. */
-export function* layPaint(file: PaintFile, x0: number, z0: number, pavement: Pavement, ground: (x: number, z: number) => number, group: Group, material: Material): Work {
-  const coat = new Coat((x, z) => pavement.asphalt(x, z) ?? ground(x, z))
+/** The places of a row of the file, in metres on the map. */
+function places(row: number[], from: number, x0: number, z0: number): number[] {
+  const out: number[] = []
+  let [x, z] = [0, 0]
+  for (let k = from; k < row.length; k += 2) {
+    x += row[k]
+    z += row[k + 1]
+    out.push(x0 + x / 100, z0 + z / 100)
+  }
+  return out
+}
+
+/** A crosswalk of the file: its two sides, and how many centimetres they lie from its middle. */
+export function sides(row: number[], x0: number, z0: number): { left: number[]; right: number[]; half: number } {
+  const both = places(row, 2, x0, z0)
+  const [left, right] = [both.slice(0, both.length / 2), both.slice(both.length / 2)]
+  const [ux, uz] = [left[2] - left[0], left[3] - left[1]]
+  const wide = Math.abs((right[0] - left[0]) * uz - (right[1] - left[1]) * ux) / Math.hypot(ux, uz)
+  return { left, right, half: Math.round(wide * 50) }
+}
+
+type Floor = (x: number, z: number) => number
+
+/** How high the road lies on one tile. Past its border, where the next tile may not be there yet, it goes on as steep as it gets there. */
+function onward(floor: Floor, x0: number, z0: number): Floor {
+  const inside = (v: number, from: number) => Math.min(Math.max(v, from + 0.02), from + SIDE - 0.02)
+  return (x, z) => {
+    const [a, b] = [inside(x, x0), inside(z, z0)]
+    const edge = floor(a, b)
+    const out = Math.hypot(x - a, z - b)
+    return out < 0.05 ? edge : edge + (edge - floor(a - (x - a) / out, b - (z - b) / out)) * out
+  }
+}
+
+/** Paint one tile. `x0` and `z0` are its corner, and `floor` says how high the road lies. */
+export function* layPaint(file: PaintFile, x0: number, z0: number, floor: Floor, group: Group, material: Material): Work {
+  const coat = new Coat(onward(floor, x0, z0))
   let laid = 0
   for (const line of file.lines) {
     const [code, half, phase] = line
-    let [x, z] = [line[3], line[4]]
-    const points = [x0 + x / 100, z0 + z / 100]
-    for (let k = 5; k < line.length; k += 2) {
-      x += line[k]
-      z += line[k + 1]
-      points.push(x0 + x / 100, z0 + z / 100)
-    }
-    const kind = code & 15
-    // School crossings are yellow.
-    const yellow = code >= 16
-    let style = STYLES[kind]
-    if (kind === CROSSING || kind === LADDER) style = crossing(kind, half)
-    else if (half) style = { ...style, outer: half }
-    if (kind === LADDER && phase) style = { ...style, period: phase }
-    coat.ribbon(closer(points), style, kind === LADDER ? 0 : phase / 100, yellow)
+    const points = places(line, 3, x0, z0)
+    const style = STYLES[code & 15]
+    coat.ribbon(closer(points), half ? { ...style, outer: half } : style, phase / 100, code >= 16)
     laid += points.length
     if (laid > 160) {
       laid = 0
       yield
     }
   }
-  for (const [cell, x, z, heading, width, length] of file.marks) coat.symbol(cell, x0 + x / 100, z0 + z / 100, (heading * Math.PI) / 180, width / 100, length / 100)
+  yield
+  for (const row of file.crossings ?? []) {
+    const [code, rungs] = row
+    const { left, right, half } = sides(row, x0, z0)
+    const kind = code & 15
+    if (kind === BRICKS) coat.crosswalk(left, right, { ...STYLES[BRICKS], outer: half })
+    if (kind === LADDER) coat.crosswalk(left, right, { ...crossing(LADDER, half), period: rungs }, code >= 16)
+    // Only some of the brick ones have white lines along their sides. By a school they are yellow.
+    else if (kind === CROSSING || rungs) coat.crosswalk(left, right, crossing(CROSSING, half), code >= 16)
+  }
+  for (const [x, z, heading] of file.ramps ?? []) {
+    const [ux, uz] = [Math.sin((heading * Math.PI) / 180), -Math.cos((heading * Math.PI) / 180)]
+    coat.ribbon([PAD_FROM, PAD_TO].flatMap((d) => [x0 + x / 100 + ux * d, z0 + z / 100 + uz * d]), PAD)
+  }
+  yield
+  for (const [code, x, z, heading, width, length] of file.marks) coat.symbol(code, x0 + x / 100, z0 + z / 100, (heading * Math.PI) / 180, width / 100, length / 100)
   yield
   for (const [x, z, dx, dz, sx, sz, lines] of file.stalls) {
     for (let k = 0; k < lines.length; k++) {

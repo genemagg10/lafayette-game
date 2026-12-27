@@ -8,13 +8,15 @@ uneven, a crest between the corners of a large triangle came through the asphalt
 and a long straight edge cut through a bump or hung over a dip, with its curb and sidewalk. Here such triangles get
 another corner, right on the crest, and such edges another point. The paint lies on the asphalt in the same way, only
 a centimetre above it, so where a line runs over a crest it gets a point there too, and where one ran on over the curb
-and the grass it is cut off at the edge. It can be run again: then it finds little left to do.
+and the grass it is cut off at the edge. Nobody paints a gutter either: a line along one moves onto the asphalt, and a
+short one that has nothing else was the bright concrete itself, taken for paint. It can be run again: then it finds
+little left to do.
 """
 import sys
 from pathlib import Path
 
 import numpy as np
-from shapely import STRtree, points, polygons
+from shapely import STRtree, get_coordinates, linestrings, points, polygons
 from shapely.ops import unary_union
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -38,6 +40,10 @@ ACROSS = (5, 6, 7, 8)
 """Stop bars and crossings end at the edge of the asphalt."""
 BESIDE = 0.25
 """Any other line may lie this many metres beside it."""
+PAN, EASE = 0.45, 0.12
+"""How wide the gutter is, with a little asphalt beside it, and by how much a line that moves off it may turn, sideways by the metre."""
+SCRAP, ALONG = 8, 0.85
+"""A line on the gutter is concrete if it is shorter than this, and runs along the curb if the cosine between them is more than that."""
 
 
 def grid(n):
@@ -130,6 +136,49 @@ def trim(path, freeway):
     return gone
 
 
+def swept(path):
+    """Moves the lines that run along a gutter onto the asphalt, and drops the scraps. Gives back how many of each."""
+    tile = Tile(path)
+    a, b = [np.concatenate(q) for q in zip(*((c, np.roll(c, -1, 0)) for c, _, _ in tile.rings))] if tile.rings else (np.empty((0, 2)),) * 2
+    curb = np.concatenate([flags & np.roll(flags, -1) & CURB > 0 for _, flags, _ in tile.rings]) if tile.rings else np.empty(0, bool)
+    a, b = a[curb], b[curb]
+    if not len(a):
+        return 0, 0
+    way = (b - a) / np.maximum(np.hypot(*(b - a).T), 1e-6)[:, None]
+    tree, lines, moved, gone = STRtree(linestrings(np.stack([a, b], 1))), [], 0, 0
+    for row in tile.t['paint']['lines']:
+        p = np.cumsum(np.reshape(row[3:], (-1, 2)), 0) / 100
+        if row[0] & 15 in ACROSS or len(p) < 2:
+            lines.append(row)
+            continue
+        # A point every metre or so, with those that are there.
+        q = np.vstack([p[:1], *(u + (v - u) * (np.arange(1, n + 1) / n)[:, None] for u, v in zip(p, p[1:]) for n in [max(1, round(np.hypot(*(v - u))))])])
+        s = np.r_[0, np.cumsum(np.hypot(*np.diff(q, axis=0).T))]
+        run = np.gradient(q, axis=0)
+        run /= np.maximum(np.hypot(*run.T), 1e-6)[:, None]
+        k = tree.nearest(points(q))
+        t = ((q - a[k]) * way[k]).sum(1)
+        into = np.column_stack([-way[k][:, 1], way[k][:, 0]])
+        far = ((q - a[k]) * into).sum(1)
+        beside = (t > -0.1) & (t < np.hypot(*(b[k] - a[k]).T) + 0.1) & (abs((run * way[k]).sum(1)) > ALONG)
+        short = np.where(beside & (far > -PAN), np.maximum(0, PAN + row[1] / 100 - far), 0)
+        if (short > 0.02).sum() < 2:
+            lines.append(row)
+        elif s[-1] < SCRAP and (short > 0).mean() > 0.6:
+            gone += 1
+        else:
+            # The way back to where it was is a gentle one.
+            ease = short[None] - EASE * abs(s[:, None] - s[None])
+            q = q + into[ease.argmax(1)] * np.maximum(0, ease.max(1))[:, None]
+            q = np.round(get_coordinates(linestrings(q).simplify(0.01)) * 100).astype(int)
+            lines.append([*row[:3], *q[0].tolist(), *np.diff(q, axis=0).ravel().tolist()])
+            moved += 1
+    if moved or gone:
+        tile.t['paint']['lines'] = lines
+        write(path, tile.t)
+    return moved, gone
+
+
 def coat(path, org, ground):
     """Puts another point into every line of paint where the asphalt rises over it. Gives back how many."""
     t = read(path)
@@ -194,7 +243,7 @@ def coat(path, org, ground):
 
 def main():
     ground, freeway = town.Ground(), unary_union(town.freeway())
-    before = after = added = edges = paint = gone = 0
+    before = after = added = edges = paint = gone = aside = scraps = 0
     for path in sorted(TILES.glob('[0-9]*_[0-9]*.lft')):
         for turn in range(12):
             tile = Tile(path)
@@ -220,10 +269,13 @@ def main():
             added += len(new)
         after += left
         gone += trim(path, freeway)
+        some, few = swept(path)
+        aside, scraps = aside + some, scraps + few
         paint += coat(path, tile.org, ground)
     print(edges, 'points more on the edges')
     print(before, 'triangles had ground more than', LIMIT, 'm above them,', after, 'still have;', added, 'corners more')
     print(f'{gone:.0f} m of paint beside the asphalt gone,', paint, 'points more on lines of paint')
+    print(aside, 'lines moved off a gutter,', scraps, 'were nothing else')
 
 
 if __name__ == '__main__':

@@ -170,17 +170,22 @@ export class Litter {
     if (this.cells.size > 400) this.cells.clear()
     const r = Math.ceil(REACH / CELL)
     let left = 3
+    let known = true
     for (let j = -r; j <= r && left > 0; j++) {
       for (let i = -r; i <= r && left > 0; i++) {
         const key = `${cx + i},${cz + j}`
         if (this.cells.has(key) || this.items.some((item) => item.cell === key)) continue
+        if (!this.world.surveyed((cx + i + 0.5) * CELL, (cz + j + 0.5) * CELL)) {
+          known = false
+          continue
+        }
         this.cells.add(key)
         left -= 1
         this.fill(cx + i, cz + j, key)
         this.changed = true
       }
     }
-    this.stocked = left > 0 ? `${cx},${cz}` : ''
+    this.stocked = left > 0 && known ? `${cx},${cz}` : ''
   }
 
   private fill(i: number, j: number, key: string): void {
@@ -189,15 +194,6 @@ export class Litter {
     const { world } = this
     const px = (i + hash01(seed + 1)) * CELL
     const pz = (j + hash01(seed + 2)) * CELL
-    const road = world.nearestRoad(px, pz, 24)
-    if (!road) return
-    const away = Math.hypot(px - road.x, pz - road.z)
-    if (away < 0.5) return
-    const ux = (px - road.x) / away
-    const uz = (pz - road.z) / away
-    const out = road.w * 0.55 + 0.6
-    // Nobody puts anything out on a median.
-    if ([2, 4, 6].some((d) => world.onPaved(road.x + ux * (out + d), road.z + uz * (out + d), world.surface(road.x, road.z, null)))) return
     const downtown = Math.hypot(px - 500, pz + 430) < 480
     const pick = hash01(seed + 3)
     const usual: Thing = downtown ? (pick < 0.55 ? 'cone' : pick < 0.8 ? 'box' : 'bin') : pick < 0.82 ? 'bin' : pick < 0.93 ? 'box' : 'cone'
@@ -205,20 +201,38 @@ export class Litter {
     const kind = usual === 'bin' && this.year < 1980 ? 'box' : usual
     const count = kind === 'cone' ? 3 : kind === 'bin' ? 2 + Math.round(hash01(seed + 4)) : 2
     const gap = kind === 'cone' ? 1.6 : kind === 'bin' ? 0.86 : 0.7
-    for (let n = 0; n < count; n++) {
-      const x = road.x + ux * out - uz * (n - 1) * gap
-      const z = road.z + uz * out + ux * (n - 1) * gap
+    // Out of town, carts and cartons stand in front of a house, and nowhere else.
+    const row = downtown || kind === 'cone' ? this.kerb(px, pz, count, gap) : world.homes.carts(i * CELL, j * CELL, (i + 1) * CELL, (j + 1) * CELL, count)
+    for (const [n, { x, z, facing }] of row.entries()) {
       const y = world.surface(x, z, null)
       if (world.isDeep(x, z) || world.onPaved(x, z, y) || world.blockers.resolve(x, z, 0.4).hit) continue
       const size = kind === 'box' ? 0.75 + hash01(seed + n * 5) * 0.55 : 1
-      const facing = Math.atan2(-ux, -uz) + (hash01(seed + n * 11) - 0.5) * (kind === 'box' ? 2 : 0.25)
+      const turn = facing + (hash01(seed + n * 11) - 0.5) * (kind === 'box' ? 2 : 0.25)
       this.items.push({
         kind, cell: key, x, y: y + KINDS[kind].half * size, z, vx: 0, vy: 0, vz: 0,
-        turn: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), facing),
+        turn: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), turn),
         axis: new THREE.Vector3(1, 0, 0), spin: 0, still: true, hit: false, size,
         tint: new THREE.Color(kind === 'bin' ? CARTS[n % 3] : 0xffffff),
       })
     }
+  }
+
+  /** Places in a row along the edge of the street nearest to a spot, on the spot's side. */
+  private kerb(px: number, pz: number, count: number, gap: number): { x: number; z: number; facing: number }[] {
+    const { world } = this
+    const road = world.nearestRoad(px, pz, 24)
+    if (!road) return []
+    const away = Math.hypot(px - road.x, pz - road.z)
+    if (away < 0.5) return []
+    const [ux, uz] = [(px - road.x) / away, (pz - road.z) / away]
+    const y = world.surface(road.x, road.z, null)
+    const paved = (d: number) => world.onPaved(road.x + ux * d, road.z + uz * d, y)
+    let out = road.w * 0.3
+    while (out < road.w + 6 && paved(out)) out += 0.25
+    out += 0.6
+    // Nobody puts anything out on a median.
+    if ([2, 4, 6].some((d) => paved(out + d))) return []
+    return Array.from({ length: count }, (_, n) => ({ x: road.x + ux * out - uz * (n - 1) * gap, z: road.z + uz * out + ux * (n - 1) * gap, facing: Math.atan2(-ux, -uz) }))
   }
 
   private draw(): void {

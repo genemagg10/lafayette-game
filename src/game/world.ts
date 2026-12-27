@@ -25,6 +25,7 @@ import { DECK_FLOORS } from './deck.ts'
 import type { Bridge } from './bridges.ts'
 import { Creeks } from './creeks.ts'
 import { Guard } from './guard.ts'
+import { Headroom } from './headroom.ts'
 import { raiseGuides } from './guides.ts'
 import { coreBoulevard, inDowntown, plantBushes, plantClumps, type Bush } from './downtown.ts'
 import type { Forest } from './forest.ts'
@@ -161,6 +162,8 @@ export class World {
   private readonly pavedTiles = new Set<string>()
   /** The streets as surveyed. */
   readonly pavement: Pavement
+  /** Where branches are trimmed over them. */
+  private readonly headroom: Headroom
   private readonly built = new Map<string, THREE.Group>()
   /** Tiles whose windows are among the lights. */
   private readonly lit = new Set<string>()
@@ -257,6 +260,7 @@ export class World {
     for (const pair of tileset.rich) this.richTiles.add(tileKey(pair[0], pair[1]))
     for (const pair of tileset.paved) this.pavedTiles.add(tileKey(pair[0], pair[1]))
     this.pavement = new Pavement(height)
+    this.headroom = new Headroom(this.pavement, height, (i, j) => this.streetsIn(i, j), (x, z) => this.onTrail(x, z, 1))
     this.waterLevel = height.waterLevel
     this.lamplight = new Lamplight(height, this.blockers)
     scene.add(this.lamplight)
@@ -755,6 +759,22 @@ export class World {
     const y = Math.max(this.surface(x, z, Infinity), this.blockers.lidAt(x, z))
     const water = this.memoryFloor === null && y < this.waterline && (this.height.flag(x, z) & F_WATER) !== 0
     return { y: water ? this.waterline : y, water }
+  }
+
+  /** Whether the streets around a place have come in, or there are none to come. */
+  surveyed(x: number, z: number): boolean {
+    return this.streetsIn(...tileOf(x, z, this.tileset.originX, this.tileset.originZ, this.tileset.tileMeters))
+  }
+
+  private streetsIn(i: number, j: number): boolean {
+    return !this.pavedTiles.has(tileKey(i, j)) || this.pavement.paint(i, j) !== null
+  }
+
+  /** What a road is painted on: its asphalt, the sidewalk, or a ramp of the freeway that comes down to it. */
+  private roadway(x: number, z: number): number {
+    const street = this.pavement.at(x, z) ?? this.height.top(x, z)
+    const ramp = this.freeway?.at(x, z) ?? null
+    return ramp !== null && ramp > street && ramp < street + 1 ? ramp : street
   }
 
   /** Asphalt under someone at height `y`, on the ground or on a bridge. */
@@ -1298,6 +1318,7 @@ export class World {
     // High above town nobody can make out a letterbox.
     if (camera.position.y < this.height.sample(camera.position.x, camera.position.z) + 160) this.homes.tend(camera.position.x, camera.position.z, this.yardReach, 1.5)
     const [cx, cz] = tileOf(x, z, this.tileset.originX, this.tileset.originZ, this.tileset.tileMeters)
+    this.headroom.tend(cx, cz, 0.6)
     for (const [key, group] of this.built) {
       const [ix, iz] = key.split(',').map(Number)
       if (Math.abs(ix - cx) > radius + 1 || Math.abs(iz - cz) > radius + 1) this.unloadTile(key, group)
@@ -1485,7 +1506,7 @@ export class World {
     const paint = this.pavement.paint(tx, tz)
     if (paint) {
       const corner = [this.tileset.originX + tx * meters, this.tileset.originZ + tz * meters] as const
-      yield* layPaint(paint, ...corner, this.pavement, ground, group, this.paintMat)
+      yield* layPaint(paint, ...corner, (x, z) => this.roadway(x, z), group, this.paintMat)
       if (paint.trails) layTrails(paint.trails, ...corner, this.height, group, this.trailMat)
     }
     const bart = this.bartAt()

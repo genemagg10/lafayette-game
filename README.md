@@ -285,7 +285,7 @@ Terrain is one heightfield. Buildings stream by tile. Cars, crowds, trees, lamps
 
 ### Trees, ground and skyline
 
-`scripts/forest` finds the town's trees in the laser scan and makes `public/assets/forest`: where each one stands (442 KB before packing), ten tree meshes in two sizes, their leaves, and pictures of each from 24 sides for the distance. [Its README](scripts/forest/README.md) says how. `src/game/forest.ts` draws them: whole trees close by, lighter ones further off, and pictures past that, faded from one to the next so nothing pops.
+`scripts/forest` finds the town's trees in the laser scan and makes `public/assets/forest`: where each one stands (442 KB before packing), ten tree meshes in two sizes, their leaves, and pictures of each from 24 sides for the distance. [Its README](scripts/forest/README.md) says how. `src/game/forest.ts` draws them: whole trees close by, lighter ones further off, and pictures past that, faded from one to the next so nothing pops. `src/game/headroom.ts` keeps a map of the streets around you with how low a leaf may hang there, and the shader trims every crown to it, 14 feet over a street. The woods go on past the edge of the map, read off an aerial photograph and built once the town is up.
 
 `scripts/land` makes `public/assets/land`: `ground.py` the colors of the ground, `far.py` the hills beyond the map, `asphalt.py` the grain and the cracks of the roads. Each says at the top what it needs. `src/game/ground.ts` and `src/game/horizon.ts` draw them. In winter one rule in `ground.ts` turns whatever is straw-colored green, near and far.
 

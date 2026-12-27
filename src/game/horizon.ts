@@ -4,6 +4,7 @@ import { throughAir } from './fog.ts'
 import { kindOf, seasonal } from './ground.ts'
 import { loadKtx } from './ktx.ts'
 import { fineNoise, gradeNight } from './materials.ts'
+import { clamp, lerp } from './math.ts'
 import { unpack } from './unpack.ts'
 
 /**
@@ -14,6 +15,9 @@ import { unpack } from './unpack.ts'
 
 /** Slices of the ring, so what is behind the camera is not drawn. */
 const SLICES = 16
+/** Pixels of its picture. */
+const WIDE = 4096
+const HIGH = 1024
 
 function plain(): DataTexture {
   const tex = new DataTexture(new Uint8Array([124, 122, 92, 255]), 1, 1)
@@ -35,7 +39,9 @@ function farMaterial(): MeshStandardNodeMaterial {
   const far = varying(dist)
   const at = varying(vec2(positionGeometry.x, positionGeometry.z))
 
-  const base = photo.sample(uv()).rgb as unknown as ReturnType<typeof vec3>
+  // The file keeps squares of four by four, each almost one colour. Four looks around a place melt them into each other.
+  const looks = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, y]) => photo.sample(uv().add(vec2(x / WIDE, y / HIGH))).rgb)
+  const base = looks[0].add(looks[1]).add(looks[2]).add(looks[3]).div(4) as unknown as ReturnType<typeof vec3>
   // Breaks up the picture's pixels on the nearest hills, where a tree is about one of them.
   const speck = fineNoise(at.mul(0.031)).sub(0.5).mul(smoothstep(9000, 2500, far)).mul(0.9)
   mat.colorNode = seasonal(base).mul(speck.add(1)) as never
@@ -52,19 +58,27 @@ function farMaterial(): MeshStandardNodeMaterial {
 }
 
 export class Horizon {
+  /** Points round the compass, and rings of them. */
+  private readonly across: number
+  private readonly out: number
+  private readonly halfX: number
+  private readonly halfZ: number
+  private readonly reach: number
+  private readonly height: Float32Array
+
   constructor(scene: Object3D, file: ArrayBuffer) {
     const head = new DataView(file)
-    const across = head.getUint16(4, true)
-    const out = head.getUint16(6, true)
-    const halfX = head.getFloat32(8, true)
-    const halfZ = head.getFloat32(12, true)
-    const reach = head.getFloat32(16, true)
+    const across = (this.across = head.getUint16(4, true))
+    const out = (this.out = head.getUint16(6, true))
+    this.halfX = head.getFloat32(8, true)
+    this.halfZ = head.getFloat32(12, true)
+    this.reach = head.getFloat32(16, true)
     const low = head.getFloat32(20, true)
     const packed = new Uint8Array(file, 24)
     const count = across * out
 
     // Each height is stored as its step from the one before it.
-    const height = new Float32Array(count)
+    const height = (this.height = new Float32Array(count))
     let first = 0
     for (let j = 0; j < out; j++) {
       let at = first
@@ -79,8 +93,7 @@ export class Horizon {
     const point = (i: number, j: number, to: Float32Array, o: number) => {
       const turn = (i / across) * Math.PI * 2
       const [c, s] = [Math.cos(turn), Math.sin(turn)]
-      const edge = Math.min(halfX / Math.max(1e-6, Math.abs(c)), halfZ / Math.max(1e-6, Math.abs(s)))
-      const r = edge * (reach / edge) ** (j / (out - 1))
+      const r = this.ring(i, j)
       to[o] = c * r
       to[o + 1] = height[j * across + (((i % across) + across) % across)]
       to[o + 2] = s * r
@@ -133,6 +146,28 @@ export class Horizon {
       ring.add(mesh)
     }
     scene.add(ring)
+  }
+
+  /** How far out a ring is, seen from the middle of the map toward one of the points on it. */
+  private ring(i: number, j: number): number {
+    const turn = (i / this.across) * Math.PI * 2
+    const edge = Math.min(this.halfX / Math.max(1e-6, Math.abs(Math.cos(turn))), this.halfZ / Math.max(1e-6, Math.abs(Math.sin(turn))))
+    return edge * (this.reach / edge) ** (j / (this.out - 1))
+  }
+
+  /** Height of this ground somewhere past the edge of the map. */
+  at(x: number, z: number): number {
+    const { across, out, height } = this
+    const r = Math.hypot(x, z)
+    const turn = (Math.atan2(z, x) / (Math.PI * 2) + 1) * across
+    const along = (i: number) => {
+      const edge = this.ring(i, 0)
+      const j = clamp(Math.floor((Math.log(r / edge) / Math.log(this.reach / edge)) * (out - 1)), 0, out - 2)
+      const [near, far] = [this.ring(i, j), this.ring(i, j + 1)]
+      return lerp(height[j * across + (i % across)], height[(j + 1) * across + (i % across)], clamp((r - near) / (far - near), 0, 1))
+    }
+    const i = Math.floor(turn)
+    return lerp(along(i), along(i + 1), turn - i)
   }
 }
 

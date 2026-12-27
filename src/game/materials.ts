@@ -700,16 +700,27 @@ export function roadPaintMaterial(sheet: Texture): MeshStandardNodeMaterial {
   const column = cell.sub(cell.div(SHEET.columns).floor().mul(SHEET.columns)).add(0.5).floor()
   const row = cell.div(SHEET.columns).add(0.001).floor()
   const drawn = texture(sheet, vec2(column.add(inCell.x).div(SHEET.columns), row.add(inCell.y.oneMinus()).div(SHEET.rows))).a
-  const cover = left.add(right).mul(dashes).mul(is(0)).add(right.add(left.mul(dashes)).mul(is(1))).add(left.add(right).max(whole.mul(dashes)).mul(is(2))).add(drawn.mul(whole).mul(is(3)))
+  const pad = is(4)
+  const cover = left.add(right).mul(dashes).mul(is(0)).add(right.add(left.mul(dashes)).mul(is(1))).add(left.add(right).max(whole.mul(dashes)).mul(is(2))).add(drawn.mul(whole).mul(is(3))).add(whole.mul(pad))
   // Tyres wear it away in patches, and the stones show through.
   const xz = vec2(positionWorld.x, positionWorld.z)
   const wear = noiseAt(xz.mul(0.71)).r.mul(0.55).add(noiseAt(xz.mul(0.09)).g.mul(0.45))
   const grit = noiseAt(xz.mul(5.3)).g.sub(0.5).mul(smoothstep(24, 6, positionView.length()))
   const kept = smoothstep(0.16, 0.5, wear.add(grit.mul(0.7))).mul(0.62).add(0.32)
   const paver = step(1.5, tint)
-  material.opacityNode = cover.mul(mix(kept, float(0.9), paver)).clamp(0, 1) as never
-  const paint = mix(color(town.laneWhite), color(town.laneYellow), step(0.5, tint))
-  const laidOn = mix(paint.mul(wear.mul(0.24).add(0.84)), color(town.paver).mul(wear.mul(0.5).add(0.72)), paver) as Node<'vec3'>
+  material.opacityNode = cover.mul(mix(kept, float(0.92), paver.max(pad))).clamp(0, 1) as never
+  // Bricks of 10 by 20 cm, every other row moved by half a brick, and the bumps of a pad, as far off as they can be made out.
+  const near = smoothstep(0.034, 0.012, breadth.max(length))
+  const course = along.div(0.1).floor()
+  const brick = vec2(across.div(0.2).add(course.mul(0.5)), along.div(0.1))
+  const gap = brick.fract().sub(0.5).abs().oneMinus().sub(0.5).mul(vec2(0.2, 0.1))
+  const mortar = smoothstep(0.009, 0.004, gap.x.min(gap.y)).mul(0.42)
+  const baked = noiseAt(vec2(brick.x.floor().mul(0.171), course.mul(0.137))).r.sub(0.5).mul(0.55)
+  const bump = (at: Node<'float'>) => at.mul((2 * Math.PI) / 0.06).cos()
+  const domes = bump(across).mul(bump(along)).mul(near).mul(pad).mul(0.16)
+  const paint = mix(color(town.laneWhite), color(town.laneYellow), step(0.5, tint)).mul(wear.mul(0.24).add(0.84)).mul(domes.add(1))
+  const bricks = color(town.paver).mul(wear.mul(0.5).add(0.72)).mul(baked.sub(mortar).mul(near).add(1))
+  const laidOn = mix(paint, bricks, paver) as Node<'vec3'>
   soak(material, { color: laidOn, roughness: materialRoughness, drink: 0.24, flat: true })
   return material
 }
