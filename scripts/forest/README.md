@@ -35,8 +35,8 @@ sidewalks, and added 430: 85,940 with the few vines, umbrellas and flags taken o
 `scripts/streets/clear.py` then moved 230 trunks off lanes and trails and dropped 5.
 Some trees were none: `solid.py` counts how much of the light went through each crown, and how flat it is. It took out
 37 roofs, 15 pieces of the freeway's bridges and 12 of its signs, and left 85,871.
-`young.py` planted 52 young trees along the lanes of Woodbury Highlands, which was built after the scan. Where those stand
+`young.py` planted 51 young trees along the lanes of Woodbury Highlands, which was built after the scan. Where those stand
 is a guess. The scan sees a tree by its top, and that can lean over a roof: `clear.py` let 220 trunks that had come up in
-a house step out of it and dropped 15 that had no room, which leaves 85,904.
+a house step out of it and dropped 15 that had no room, which leaves 85,903.
 `points.py` fetches the scan's points over any part of town.
 Anything else planted since 2018 is missing.

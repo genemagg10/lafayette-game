@@ -196,6 +196,8 @@ export class Litter {
     const ux = (px - road.x) / away
     const uz = (pz - road.z) / away
     const out = road.w * 0.55 + 0.6
+    // Nobody puts anything out on a median.
+    if ([2, 4, 6].some((d) => world.onPaved(road.x + ux * (out + d), road.z + uz * (out + d), world.surface(road.x, road.z, null)))) return
     const downtown = Math.hypot(px - 500, pz + 430) < 480
     const pick = hash01(seed + 3)
     const usual: Thing = downtown ? (pick < 0.55 ? 'cone' : pick < 0.8 ? 'box' : 'bin') : pick < 0.82 ? 'bin' : pick < 0.93 ? 'box' : 'cone'

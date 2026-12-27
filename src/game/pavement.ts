@@ -23,6 +23,8 @@ const CROWN_REACH = 3.6
 const JOINT = 2
 /** Width of the concrete pan along a curb. */
 const PAN = 0.42
+/** How far its edge lies above the asphalt. */
+const LIP = 0.016
 /** From the gutter to the back of the curb. */
 const BACK = 0.17
 /** A driveway climbs from the gutter to the sidewalk over this distance. */
@@ -132,24 +134,12 @@ export class Pavement {
       if (area(ring) < -1.5) found.push(ring)
     }
     const side = (k: number) => Math.min(tile.x[k] - tile.x0, tile.z[k] - tile.z0, tile.x0 + SIDE - tile.x[k], tile.z0 + SIDE - tile.z[k]) < 0.05
+    const far = (a: number, b: number) => Math.hypot(tile.x[a] - tile.x[b], tile.z[a] - tile.z[b])
     let start = 0
     for (const n of tile.rings) {
       const at = Array.from({ length: n }, (_, k) => start + k)
       start += n
-      const cut = at.findIndex(side)
-      if (cut < 0) {
-        keep(at)
-        continue
-      }
-      let run: number[] = []
-      for (let k = 0; k <= n; k++) {
-        const point = at[(cut + k) % n]
-        run.push(point)
-        if (k === 0 || !side(point)) continue
-        const [a, b] = [run[0], point]
-        if (run.length > 3 && Math.hypot(tile.x[a] - tile.x[b], tile.z[a] - tile.z[b]) < 8) keep(run)
-        run = [point]
-      }
+      for (const points of bays(at, side, far)) keep(points)
     }
     return found
   }
@@ -226,27 +216,30 @@ export class Pavement {
       start += n
     }
     yield
-    const full = yield* fit(rings, tile.x0, tile.z0)
+    const paving = (p: Rim) => (edging.bricked(p.x, p.z) ? brick : concrete)
+    for (const whole of yield* fit(rings, tile.x0, tile.z0)) this.fill(whole, paving(whole[0]), floor, tile)
     let laid = 0
     for (const ring of rings) {
-      const paving = (p: Rim) => (edging.bricked(p.x, p.z) ? brick : concrete)
-      if (full.has(ring)) this.fill(ring, paving(ring[0]), floor)
       let along = 0
       for (let k = 0; k < ring.length; k++) {
         const a = ring[k]
         const b = ring[(k + 1) % ring.length]
         const step = Math.hypot(b.x - a.x, b.z - a.z)
         if (a.seam && b.seam) continue
-        if (step > 0.01) this.edge(a, b, along, step, concrete, paving(a), floor)
+        if (step > 0.01) this.edge(a, b, along, step, tile.asphalt, concrete, paving(a), floor)
         along += step
         if (++laid % 240 === 0) yield
       }
     }
   }
 
-  /** Pave an island from curb to curb. */
-  private fill(ring: Rim[], paving: Strips, floor: Strips): void {
-    const edge = ring.map((p): [number, number] => [p.x + p.nx * (p.curb ? BACK : 0), p.z + p.nz * (p.curb ? BACK : 0)])
+  /** Pave an island from curb to curb. One that runs on into the next tile is paved right up to the seam. */
+  private fill(ring: Rim[], paving: Strips, floor: Strips, { x0, z0 }: Tile): void {
+    const last = (v: number, from: number) => Math.min(v - from, from + SIDE - v) < 0.05
+    const edge = ring.map((p): [number, number] => {
+      const back = p.curb ? BACK : 0
+      return [p.x + (p.seam && last(p.x, x0) ? 0 : p.nx * back), p.z + (p.seam && last(p.z, z0) ? 0 : p.nz * back)]
+    })
     // The slabs run with its longest side.
     let [ux, uz, long] = [1, 0, 0]
     ring.forEach((a, k) => {
@@ -264,7 +257,7 @@ export class Pavement {
   }
 
   /** The gutter, the curb and the sidewalk between two points of the rim. */
-  private edge(a: Rim, b: Rim, along: number, step: number, concrete: Strips, paving: Strips, floor: Strips): void {
+  private edge(a: Rim, b: Rim, along: number, step: number, asphalt: Floor, concrete: Strips, paving: Strips, floor: Strips): void {
     const spot = (p: Rim, out: number, y: (ground: number) => number): Spot => {
       const x = p.x + p.nx * out
       const z = p.z + p.nz * out
@@ -278,7 +271,11 @@ export class Pavement {
     const flat = () => (g: number) => g + 0.004
     const curbed = a.curb && b.curb
     if (curbed) {
-      quad(concrete, -PAN, pan(0.016), 0, pan(0.012))
+      const lip = (p: Rim): Spot => {
+        const [x, y, z] = spot(p, -PAN, pan(0)(p))
+        return [x, (asphalt.at(x, z) ?? y) + LIP, z]
+      }
+      gutter(asphalt, concrete, lip(a), lip(b), spot(a, 0, pan(0.012)(a)), spot(b, 0, pan(0.012)(b)), along, step)
       quad(concrete, 0, pan(0.012), 0.03, top)
       quad(concrete, 0.03, top, BACK, top)
       quad(floor, 0, top, BACK, top)
@@ -308,6 +305,26 @@ export class Pavement {
 
 type Spot = readonly [number, number, number]
 
+/**
+ * The gutter between two points, a to b along the asphalt and c to d along the curb. Asphalt runs straight from
+ * corner to corner of its triangles and not over every dip and bump of the ground, so where it would come up
+ * through the gutter, the gutter bends over it.
+ */
+function gutter(asphalt: Floor, into: Strips, a: Spot, b: Spot, c: Spot, d: Spot, along: number, step: number, bends = 2): void {
+  const [x, y, z] = middle(a, b)
+  const road = bends ? asphalt.at(x, z) : null
+  if (road === null || road + LIP / 4 < y) {
+    into.quad(a, b, c, d, along, step, -PAN, 0)
+    return
+  }
+  const over: Spot = [x, road + LIP, z]
+  const half = middle(c, d)
+  gutter(asphalt, into, a, over, c, half, along, step / 2, bends - 1)
+  gutter(asphalt, into, over, b, half, d, along + step / 2, step / 2, bends - 1)
+}
+
+const middle = (a: Spot, b: Spot): Spot => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2]
+
 /** A point of the rim, with the way out of the pavement. */
 interface Rim {
   x: number
@@ -322,6 +339,23 @@ interface Rim {
   wide: number
   /** 1 where the curb is let down for a driveway. */
   cut: number
+}
+
+/** A ring as it is. Where it meets the next tile, each bay that comes in from there: a median that runs on. */
+function* bays<T>(ring: T[], seam: (p: T) => boolean, far: (a: T, b: T) => number): Generator<T[]> {
+  const cut = ring.findIndex(seam)
+  if (cut < 0) {
+    yield ring
+    return
+  }
+  let run: T[] = []
+  for (let k = 0; k <= ring.length; k++) {
+    const p = ring[(cut + k) % ring.length]
+    run.push(p)
+    if (k === 0 || !seam(p)) continue
+    if (run.length > 3 && far(run[0], p) < 8) yield run
+    run = [p]
+  }
 }
 
 /** What a rim flag says: a curb, a seam between tiles, and the sidewalk behind it. */
@@ -364,6 +398,8 @@ function rim(tile: Tile, start: number, n: number, edging: Edging): Rim[] {
   return ring
 }
 
+/** In square metres. Anything larger is a block of the town and no island. */
+const LARGE = 2500
 /** Metres between the places on a rim that a sidewalk across from it looks at. */
 const LOOK = 0.7
 const CELL = 8
@@ -372,9 +408,9 @@ const CELL = 8
  * Keep every sidewalk to its own side. Where the ground between two streets is narrow, or an island is small, the
  * widths the survey gives would lay a walk over the one across from it and out into the traffic beyond. So a walk
  * goes as far as the largest circle that touches its curb and no other, and at a corner halfway across. Gives back
- * the islands that are all walk.
+ * the islands that are to be paved whole.
  */
-function* fit(rings: Rim[][], x0: number, z0: number): Generator<void, Set<Rim[]>> {
+function* fit(rings: Rim[][], x0: number, z0: number): Generator<void, Rim[][]> {
   // Places along all rims: x, z, the way out, whether there is a walk, which ring, and which side of it.
   const at: number[] = []
   const cells = new Map<number, number[]>()
@@ -396,16 +432,23 @@ function* fit(rings: Rim[][], x0: number, z0: number): Generator<void, Set<Rim[]
       }
     })
   })
-  const full = new Set<Rim[]>()
+  const full: Rim[][] = []
+  const size = (ring: Rim[]) => -area(ring.map((p) => [p.x, p.z]))
   let seen = 0
   for (let r = 0; r < rings.length; r++) {
     const ring = rings[r]
     const n = ring.length
+    // What the survey calls concrete all over needs no walks.
+    for (const whole of bays(ring, (p) => p.seam, (a, b) => Math.hypot(a.x - b.x, a.z - b.z))) {
+      if (!whole.every((p) => p.seam || p.wide >= WIDTHS[7]) || !(size(whole) > 0 && size(whole) < LARGE)) continue
+      full.push(whole)
+      for (const p of whole) p.wide = 0
+    }
     // Everybody looks at the rims as they were surveyed, so the order makes no difference.
     const room = ring.map((p, k) => (p.wide ? free(p, r, k, (k + n - 1) % n) : null))
     const tight = room.filter(Boolean).length
-    if (tight > n * 0.6 && !ring.some((p) => p.seam) && area(ring.map((p) => [p.x, p.z])) < 0) {
-      full.add(ring)
+    if (tight > n * 0.6 && !ring.some((p) => p.seam) && size(ring) > 0) {
+      full.push(ring)
       for (const p of ring) p.wide = 0
     } else if (tight) {
       const more: Rim[] = []

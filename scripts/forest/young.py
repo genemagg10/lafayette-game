@@ -4,7 +4,8 @@
     python3 scripts/forest/young.py            # safe to run again, before scripts/streets/clear.py
 
 Old trees that would reach far into the new homes are taken out. Young ones go along the lanes, about ten metres apart,
-where there is room between the sidewalk and the walls, and none in front of a garage. Where they stand is a guess.
+where there is room between the sidewalk and the walls, none in front of a garage and none in front of the sign. Where
+they stand is a guess.
 """
 import json
 import sys
@@ -20,6 +21,8 @@ LOOKS = {'rows', 'condos', 'clubhouse'}
 # From the asphalt, past the sidewalk, and from any wall.
 VERGE, WALL = 2.2, 2.6
 STREET_TREE = 1
+# The neighborhood's stone sign, and how far trees stay from it.
+SIGN, VIEW = (-583, -237.6), 8
 
 
 def homes():
@@ -55,7 +58,7 @@ def main():
     at = np.array([[row['x'], row['z']] for row in built])
     box = np.r_[at.min(0) - 45, at.max(0) + 32]
 
-    keep = np.ones(len(t['x']), bool)
+    keep = np.hypot(t['x'] - SIGN[0], t['z'] - SIGN[1]) > VIEW
     for row in built:
         ends, sides = seat(row, t['x'], t['z'])
         keep &= np.maximum(ends, sides) > t['wide'] * WIDE * 0.5
@@ -71,7 +74,7 @@ def main():
             if not len(free):
                 continue
             x, z = spots[free[0]]
-            if town.off_walls(x, z) < WALL:
+            if town.off_walls(x, z) < WALL or np.hypot(x - SIGN[0], z - SIGN[1]) < VIEW:
                 continue
             if any(e < 1 and s < 12 for e, s in (seat(row, x, z) for row in built if row['look'] == 'rows')):
                 continue
@@ -83,7 +86,7 @@ def main():
             for k, v in dict(x=x, z=z, tall=round(tall / TALL), wide=round(tall * dice.uniform(0.32, 0.38) / WIDE), sort=dice.integers(2, 4) << 4 | dice.integers(16)).items():
                 new[k].append(v)
     save({k: np.r_[t[k], new[k]] for k in t}, head)
-    print(int((~keep).sum()), 'old trees out,', len(new['x']), 'young ones in')
+    print(int((~keep).sum()), 'trees out,', len(new['x']), 'young ones in')
 
 
 if __name__ == '__main__':
