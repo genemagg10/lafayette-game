@@ -6,11 +6,11 @@ import { communityGarden } from './garden.ts'
 import { highlandsSign, vistaPark } from './highlands.ts'
 import {
   birdRow, blossoms, brant, cemetery, donsField, fireFlag, komorebi, memorialGazebo, methodistTower, overEasy, parkHotel,
-  perpetuaCross, shell, veteransHall, welcomeAcalanes, welcomeOakHill, welcomePleasantHill,
+  perpetuaCross, schoolPlay, shell, veteransHall, welcomeAcalanes, welcomeOakHill, welcomePleasantHill,
 } from './marks.ts'
 import { plazaPark, plazaRow } from './plaza.ts'
 import type { Site } from './site.ts'
-import { boulevard76, plazaChevron, westChevron } from './stations.ts'
+import { boulevard76, plazaChevron, stanleyShell, westChevron } from './stations.ts'
 import { parkTheater } from './theater.ts'
 import { boatingCourt } from './visitors.ts'
 
@@ -72,7 +72,9 @@ const LOOSE: { x: number; z: number; build: (site: Site) => void }[] = [
   { x: -841, z: -43, build: veteransHall },
   { x: 1737.5, z: -836.5, build: fireFlag },
   { x: 1657.6, z: -801.5, build: shell },
+  { x: 2421, z: -1580.8, build: stanleyShell },
   { x: 547.6, z: -207.4, build: methodistTower },
+  { x: 640.8, z: -153.2, build: schoolPlay },
   { x: 1025.6, z: 749, build: perpetuaCross },
   { x: 2547.5, z: -1779, build: donsField },
   { x: -1560, z: 443, build: boatingCourt },

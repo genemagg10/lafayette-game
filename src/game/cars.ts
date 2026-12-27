@@ -55,6 +55,8 @@ export interface CarState {
   empty?: boolean
   /** How far off it is drawn, for one that is seen from farther away than the rest. */
   reach?: number
+  /** The year from which it stands there. */
+  since?: number
   /** Which of the two places on its sign a bus is headed for. */
   board?: 0 | 1
 }
@@ -202,11 +204,14 @@ type Part = keyof typeof PARTS
 /** Stand-ins are a little smaller than the car, so it is never in its own stand-in's shadow. */
 const SHRINK = { cast: new THREE.Vector3(0.95, 0.97, 0.98), castLow: new THREE.Vector3(0.93, 0.95, 0.95) }
 
-/** Metres from the camera to where each model gives way to the next, and the most cars drawn in full. */
+/**
+ * Metres from the camera to where each model gives way to the next. A full parking lot has a hundred cars closer than
+ * that, so only this many of the nearest are drawn in full, in some detail, and with a shadow that shows their windows.
+ */
 const REACH = {
-  high: { full: 12, near: 28, mid: 58, middle: 110, range: 340 },
-  medium: { full: 8, near: 20, mid: 38, middle: 75, range: 260 },
-  low: { full: 4, near: 13, mid: 24, middle: 48, range: 180 },
+  high: { full: 12, some: 40, crisp: 24, near: 28, mid: 58, middle: 110, range: 340 },
+  medium: { full: 8, some: 24, crisp: 14, near: 20, mid: 38, middle: 75, range: 260 },
+  low: { full: 4, some: 12, crisp: 8, near: 13, mid: 24, middle: 48, range: 180 },
 }
 const SHIRTS = [0x8d3b34, 0x34506b, 0xb9b4a6, 0x3f5a45, 0x2b2c30, 0x9a7b4f, 0x6d5a7d, 0xd8d4c8].map((c) => new THREE.Color(c))
 /** Shadows beyond this are lost in the coarse part of the map. */
@@ -222,8 +227,8 @@ export class Fleet {
   private readonly base: string
   private readonly shirts = new WeakMap<CarState, THREE.Color>()
   private shirt = 0
-  /** Cars close enough to be drawn in full, and how far off each is. Kept between frames to save making them again. */
-  private readonly close: { car: CarState; d: number }[] = []
+  /** Cars close enough to be drawn in detail, how far off each is, and whether it is in view. Kept between frames to save making them again. */
+  private readonly close: { car: CarState; d: number; seen: boolean }[] = []
   private readonly shade: GroundPatches
   private readonly lamplight: Lamplight
   private readonly glints: Glints
@@ -304,7 +309,7 @@ export class Fleet {
     const eye = camera.position
     camera.updateWorldMatrix(true, false)
     this.view.setFromProjectionMatrix(this.out.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
-    const { full, near, mid, middle, range } = this.reach
+    const { full, some, crisp, near, mid, middle, range } = this.reach
     const night = carLamps.value > 0.02
     let close = 0
     for (const car of cars) {
@@ -323,26 +328,33 @@ export class Fleet {
       const inside = this.margin()
       const half = model.long / 2 + 0.4
       if (inside < -8.5 - half || (inside < -half && d > SHADED)) continue
-      this.pose(car)
-      if (d < SHADED && !(d < near + 6 && this.stand('cast', car))) this.stand('castLow', car)
-      if (inside < -half) continue
-      if (d < 90) this.shade.put(car.x, car.y, car.z, car.heading, model.wide + 0.6, model.long + 0.55, 0.72, car.pitch)
-      if (d < near) {
-        const row = (this.close[close] ??= { car, d })
+      const seen = inside >= -half
+      if (seen && d < 90) this.shade.put(car.x, car.y, car.z, car.heading, model.wide + 0.6, model.long + 0.55, 0.72, car.pitch)
+      if (d < mid) {
+        const row = (this.close[close] ??= { car, d, seen })
         row.car = car
         row.d = d
+        row.seen = seen
         close += 1
-      } else if (d < mid && this.put(`${car.kind}:mid`, this.frame.matrix, car)) continue
-      else if (d > middle || !this.put(`${car.kind}:far`, this.frame.matrix, car)) this.put(`${car.kind}:low`, this.frame.matrix, car)
+        continue
+      }
+      this.pose(car)
+      if (d < SHADED) this.stand('castLow', car)
+      if (seen && (d > middle || !this.put(`${car.kind}:far`, this.frame.matrix, car))) this.put(`${car.kind}:low`, this.frame.matrix, car)
     }
     this.halos.send()
     this.halos.show(night)
     this.close.length = close
     this.close.sort((a, b) => a.d - b.d)
-    for (const [i, { car }] of this.close.entries()) {
+    let drawn = 0
+    for (const [i, { car, d, seen }] of this.close.entries()) {
       this.pose(car)
-      if (i < full && this.whole(car)) continue
-      if (!this.put(`${car.kind}:mid`, this.frame.matrix, car)) this.put(`${car.kind}:far`, this.frame.matrix, car)
+      if (!(i < crisp && d < near + 6 && this.stand('cast', car))) this.stand('castLow', car)
+      if (!seen) continue
+      const rank = drawn++
+      if (rank < full && d < near && this.whole(car)) continue
+      if (rank < some && this.put(`${car.kind}:mid`, this.frame.matrix, car)) continue
+      if (!this.put(`${car.kind}:far`, this.frame.matrix, car)) this.put(`${car.kind}:low`, this.frame.matrix, car)
     }
     for (const { mesh, paint, n } of this.batches.values()) {
       mesh.shown = n

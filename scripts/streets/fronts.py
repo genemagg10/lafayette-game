@@ -4,8 +4,9 @@
     python3 scripts/streets/fronts.py          # after walks.py, before drape.py
 
 Street trees hid these from it, and the asphalt ran right up to the walls. The curbs below were measured on the 2018
-scan: every three metres, where the ground steps up by the height of a curb along seven metres of street. It can be
-run again: then it finds nothing to do.
+scan: every three metres, where the ground steps up by the height of a curb along seven metres of street. Only those
+at Lafayette Elementary, rebuilt a year after the scan, follow the photograph of 2021. It can be run again: then it
+finds nothing to do.
 """
 import sys
 from pathlib import Path
@@ -45,6 +46,15 @@ FRONTS = {
         (558.9, -291.5), (560, -289), (560.3, -287), (560.5, -285.4), (557.5, -284.8), (557.5, -291.5)],
     'Moraga Road, south of Wilkinson Lane': [
         (561.3, -278.7), (561.9, -275.1), (562.2, -272.1), (562.3, -269.5), (561.9, -266), (560, -266), (557.5, -270), (557.5, -278)],
+    'Acalanes High School, west of the drive between the solar roofs': [
+        (2407.4, -1684), (2411.9, -1672.4), (2416.2, -1661.2), (2420.6, -1650), (2424.9, -1638.8), (2429.1, -1628.1), (2426.7, -1627.2),
+        (2405, -1683.1)],
+    'Acalanes High School, east of it': [
+        (2412.6, -1687.1), (2417.1, -1675.5), (2421.4, -1664.3), (2425.8, -1653.1), (2430.1, -1641.9), (2434.5, -1630.7), (2436.1, -1628.1),
+        (2438.5, -1625.8), (2437.6, -1629.8), (2435.3, -1633.2), (2414.2, -1687.7)],
+    'Lafayette Elementary, around the classrooms of 2019': [
+        (621, -141.5), (615, -141.5), (613.9, -143.2), (613.4, -146), (612.9, -150), (612.6, -156), (612.2, -166), (611.9, -176.8),
+        (621, -176.8), (621, -171), (633.2, -171), (633.2, -165), (614.4, -165), (614.4, -143.4), (621, -143.4)],
 }
 
 # Beds with a curb: the edge by the street, then the rest of the outline, and how wide the walk behind the curb is, as
@@ -59,6 +69,16 @@ BEDS = {
         [(-98.3, -146), (-98.7, -150), (-99.3, -155), (-100.1, -160), (-100.8, -163), (-101.8, -164.6), (-103.5, -165.1),
          (-105.3, -164.6), (-106.3, -162.8), (-106.2, -160), (-106, -157.2)],
         [(-107, -156.5), (-107, -152), (-101, -145)], 0),
+    'Stanley Boulevard, by the Shell station': (
+        [(2411, -1589.4), (2412.6, -1590), (2418.1, -1592.8), (2423.2, -1595.9), (2427.6, -1598.4)],
+        [(2429.1, -1595.8), (2424.7, -1593.3), (2419.7, -1590.2), (2419.5, -1590.1), (2414.0, -1587.3), (2413.7, -1587.2), (2412.1, -1586.6)], 3),
+    'Lafayette Elementary, the lawn between Moraga Road and the drive': (
+        [(607.7, -176.6), (608.1, -166), (608.5, -156), (608.3, -153.6), (607.2, -152.6), (595, -152.6), (593.4, -153.2),
+         (592.4, -154.6), (591.8, -157)],
+        [(591, -159), (596, -161.6), (604, -162), (604, -176.6)], 2),
+    'Lafayette Elementary, the playground': (
+        [(633, -164.6), (650.4, -164.6)],
+        [(650.4, -160), (633, -160)], 0),
 }
 
 

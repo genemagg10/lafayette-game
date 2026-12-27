@@ -25,6 +25,12 @@ export interface Roads {
   any: Near
   /** Streets with an address. */
   street: Near
+  /** Whether there is asphalt at a place, or null where the streets may not have come yet. */
+  asphalt(x: number, z: number): boolean | null
+  /** Whether people walk there. */
+  path(x: number, z: number): boolean
+  /** The signs by the kerb so far, so that neighbours keep theirs apart. */
+  signs: [number, number][]
 }
 
 type Finish = Partial<Look>
@@ -182,6 +188,7 @@ function streetSide(row: ShopRow, { street }: Roads): [number, number] | null {
 /** Builds one of them. `glazing` takes the parts too fine to cast a shadow. */
 export function raiseHall(site: Site, row: HallRow, glazing: Pick<Skins, 'trim' | 'glass' | 'cloth'>, roads: Roads): Front[] {
   if (row.look === 'solar') return sunRoof(site, row), []
+  if (row.look.startsWith('cover')) return shelter(site, row, LOOKS[row.look.slice(6)]?.[0]), []
   if (row.look === 'tank') return tank(site, row), []
   if (HIGHLANDS.has(row.look)) return raiseHighlands(site, row, glazing, roads), []
   const salt = saltOf(row)
@@ -252,7 +259,7 @@ const STONES: Record<string, Stone> = {
  * A sign by the kerb, square to the street so that drivers read it from both ways. Shops share a board
  * on posts, a line each; schools, churches and offices have a low one on masonry.
  */
-function byKerb(site: Site, row: HallRow, low: boolean, { any, street }: Roads): boolean {
+function byKerb(site: Site, row: HallRow, low: boolean, { any, street, asphalt, path, signs }: Roads): boolean {
   const names = row.signs!.slice(0, 4)
   const at = street(row.x, row.z, 95)
   if (!at) return false
@@ -261,17 +268,35 @@ function byKerb(site: Site, row: HallRow, low: boolean, { any, street }: Roads):
   const longest = Math.max(...names.map((n) => n.length))
   const wide = low ? Math.min(4.2, 1.5 + longest * 0.13) : Math.min(3.4, 1.4 + longest * 0.11)
   const out = at.w / 2 + 2.3 + wide / 2
-  // Along the kerb from the middle of the lot, to the first spot that is not in a drive or up against the building.
-  for (const slide of [0, 6, -6, 11, -11, 16, -16]) {
-    const [x, z] = [at.x + nx * out - nz * slide, at.z + nz * out + nx * slide]
+  // Along the kerb from the middle of the lot, to the first green spot that is not up against the building. On a narrow
+  // strip the sign runs along the street. The asphalt of the lot will do if there is no green, as long as it is not in a
+  // drive: the sign gets a small island there.
+  const spots = [0, 0.5, 1, 1.5, 2, 3, 4, 5]
+    .flatMap((back) => [0, 3, -3, 6, -6, 9, -9, 12, -12, 15, -15, 18, -18, 21, -21].map((slide) => [at.x + nx * (out + back) - nz * slide, at.z + nz * (out + back) + nx * slide]))
+    .filter(([x, z]) => !inPlan(row, x, z, wide / 2 + 0.6) && signs.every(([sx, sz]) => Math.hypot(sx - x, sz - z) > 9))
+  const clear = ([x, z]: number[], lane?: number) => {
     const near = any(x, z, 40)
-    if (near && Math.hypot(near.x - x, near.z - z) < near.w / 2 + wide / 2 + 0.4) continue
-    if (inPlan(row, x, z, wide / 2 + 0.6)) continue
-    if (low) signStone(site, x, z, nx, nz, names, { wide, ...STONES[row.look] })
-    else tenants(site, x, z, nx, nz, names, wide)
-    return true
+    return !near || Math.hypot(near.x - x, near.z - z) > (lane ?? near.w / 2) + wide / 2 + 0.4
   }
-  return false
+  const lawn = ([x, z]: number[], ux: number, uz: number) =>
+    [-1, 0, 1].every((s) =>
+      [-0.4, 0.4].every((t) => {
+        const [px, pz] = [x + ux * s * (wide / 2 + 0.1) - uz * t, z + uz * s * (wide / 2 + 0.1) + ux * t]
+        return asphalt(px, pz) === false && !path(px, pz)
+      }),
+    )
+  const green = (ux: number, uz: number) => spots.find((spot) => lawn(spot, ux, uz) && clear(spot, 1))
+  const across = green(nx, nz)
+  const along = across ? undefined : green(-nz, nx)
+  const spot = across ?? along ?? spots.find((spot) => clear(spot))
+  if (!spot) return false
+  const [x, z] = spot
+  const [ux, uz] = along ? [-nz, nx] : [nx, nz]
+  signs.push([x, z])
+  if (asphalt(x, z)) new Frame(site.skins, x, z, ux, uz, site.ground(x, z)).box('stucco', -wide / 2 - 0.9, wide / 2 + 0.9, -0.5, 0.15, -0.8, 0.8, hex(0xc6c0b4))
+  if (low) signStone(site, x, z, ux, uz, names, { wide, ...STONES[row.look] })
+  else tenants(site, x, z, ux, uz, names, wide)
+  return true
 }
 
 function inPlan(row: ShopRow, x: number, z: number, pad: number): boolean {
@@ -324,6 +349,31 @@ export function signStone(site: Site, x: number, z: number, ux: number, uz: numb
   return f
 }
 
+/** A flat roof on posts, over parked cars or the way from one classroom to the next. A school's wear its colour. */
+function shelter(site: Site, row: ShopRow, { trim = 0xe6dccb, sash = 0x6d5d4c }: Finish = {}): void {
+  const f = new Frame(site.skins, row.x, row.z, Math.cos(row.yaw), -Math.sin(row.yaw), row.y)
+  const edge = hex(trim)
+  const steel = hex(sash)
+  row.wings.forEach(([x0, z0, x1, z1, eave, , , rgb], i) => {
+    f.box('trim', x0, x1, eave - 0.26, eave, z0, z1, edge, 't')
+    f.face('trim', [[x0, eave, z1], [x1, eave, z1], [x1, eave, z0], [x0, eave, z0]], hex(rgb))
+    site.cover(f.plot(x0, x1, z0, z1), f.y + eave)
+    const alongX = x1 - x0 > z1 - z0
+    const [a, b, near, far] = alongX ? [x0, x1, z0, z1] : [z0, z1, x0, x1]
+    const bays = Math.max(1, Math.round((b - a - 0.8) / 4.4))
+    for (let k = 0; k <= bays; k++) {
+      for (const across of [near + 0.35, far - 0.35]) {
+        const along = a + 0.4 + ((b - a - 0.8) * k) / bays
+        const [x, z] = alongX ? [along, across] : [across, along]
+        // Where two roofs cross, the way between them stays open.
+        if (row.wings.some((w, j) => j !== i && x > w[0] && x < w[2] && z > w[1] && z < w[3])) continue
+        const foot = site.ground(...place(row, x, z)) - f.y
+        f.box('trim', x - 0.06, x + 0.06, foot - 0.3, eave - 0.26, z - 0.06, z + 0.06, steel, 'tu')
+      }
+    }
+  })
+}
+
 /** Solar panels over parked cars: thin tilted decks on a line of steel posts. */
 function sunRoof(site: Site, row: ShopRow): void {
   const steel = hex(0xc9ccc9)
@@ -350,15 +400,20 @@ function sunRoof(site: Site, row: ShopRow): void {
     for (let i = 1; i < m; i++) deck(x0, x1, z0 + ((z1 - z0) * i) / m - 0.03, z0 + ((z1 - z0) * i) / m + 0.03, -0.02, 0.012, line)
     const long = alongX ? x1 - x0 : z1 - z0
     const [cx, cz] = [(x0 + x1) / 2, (z0 + z1) / 2]
+    site.cover(f.plot(x0, x1, z0, z1), f.y + y(cx, cz))
+    // A post about every nine metres, on the line between two stalls.
     const posts = Math.max(1, Math.round(long / 9))
+    const stalls = Math.max(1, Math.round(long / 2.6))
     for (let i = 0; i < posts; i++) {
-      const t = -long / 2 + (long * (i + 0.5)) / posts
+      const at = (stalls * (i + 0.5)) / posts
+      const t = long * ((at < stalls / 2 ? Math.floor(at) : Math.ceil(at)) / stalls - 0.5)
       const [x, z] = alongX ? [cx + t, cz] : [cx, cz + t]
       const top = y(x, z) - 0.14
       const [wx, wz] = place(row, x, z)
       const foot = site.ground(wx, wz) - f.y
       f.box('trim', x - 0.13, x + 0.13, foot - 0.4, top, z - 0.13, z + 0.13, steel)
       f.box('trim', x - 0.3, x + 0.3, foot - 0.4, foot + 0.7, z - 0.3, z + 0.3, hex(0xb9b5aa))
+      site.block(f.plot(x - 0.3, x + 0.3, z - 0.3, z + 0.3), f.y + foot + 0.7)
       // One arm across under the deck, following its tilt.
       if (alongX) f.bar('trim', [x, y(x, z0 + 0.6) - 0.22, z0 + 0.6], [x, y(x, z1 - 0.6) - 0.22, z1 - 0.6], 0.2, steel)
       else f.bar('trim', [x0 + 0.6, y(x0 + 0.6, z) - 0.22, z], [x1 - 0.6, y(x1 - 0.6, z) - 0.22, z], 0.2, steel)

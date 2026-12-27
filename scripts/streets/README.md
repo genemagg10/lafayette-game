@@ -39,7 +39,8 @@ Nothing is taken from Google or Apple.
    the rest of it into tile 3_5 from the 2018 and 2021 aerials, and evened out the bank at the waterline, once.
 11. **Clear lanes.** `clear.py` moves lanes that strayed off the asphalt, over a median or through a house back onto
    open road, each on its own side, then moves trunks, signs, signals, lamps, poles and hydrants out of the lanes,
-   those of the freeway too, off the trails and out of the walls. It can be run again after any change to the streets.
+   those of the freeway too, off the trails and out of the walls. A parked car with a trunk or a post in it goes. It can
+   be run again after any change to the streets.
 12. **Lamps in the lots.** `lots.py` puts 319 lamps at the heads of the stall rows, about 25 m apart. Neither the map
    nor the scan has them, so they are a guess, and it can be run again.
 
@@ -83,8 +84,9 @@ Nothing is taken from Google or Apple.
 27. **Heights.** Where trees or cars had hidden the end of a driveway, the survey led it up banks and ridges that are not
     there, by up to 6.6 m. `settle.py` puts 18 such places back on the scan's own ground.
 28. **Sidewalks by the shops.** Under street trees the survey missed six of them on Mt. Diablo Boulevard and Moraga Road,
-    and paved the street up to the walls. `fronts.py` lays 610 m2 of sidewalk there, along the curb the scan shows, and
-    two planted strips beside a parking lot and a house, 200 m2 more.
+    and paved the street up to the walls. `fronts.py` lays 610 m2 of sidewalk there, along the curb the scan shows, two
+    walks at Acalanes High, planted strips beside two parking lots and a house, and what was made new round the
+    classrooms of 2019 at Lafayette Elementary, from the photograph of 2021.
 29. **Onto the ground.** The corners of the asphalt lie on the ground, but a crest between them came through it as a patch
     of grass, at 869 spots. `drape.py` puts another corner on each such crest, and points on the edges in between. It
     does the same for the lines painted on the asphalt.
@@ -100,11 +102,17 @@ Nothing is taken from Google or Apple.
 32. **Side by side.** The lanes in `roads.json` were measured from the asphalt alone. On 12 km of Pleasant Hill Road, Deer
     Hill Road and the boulevard that sent all cars down the dashes between two lanes. `abreast.py` reads the paint and
     gives each file of cars the middle of its own lane.
+33. **Out of the walls.** No map shows the buildings that `scripts/roofs/unseen.py` adds, so the first survey had paved
+    through some. `walls.py` takes 2,700 m2 of asphalt out of them, with a metre of garden round each house.
+34. **Under the solar roofs.** The laser never saw the ground below BART's, Acalanes High's and the library's, so grass grew
+    there. The edges of the roofs give the rows away, the lines that stick out from under them the stalls, and the
+    photograph from 2018 shows the lots before the roofs stood. `shade.py` paves the rows, paints and fills them, and
+    lays the islands at their ends.
 
 After any change to the streets run `below.py`, `barriers.py`, `spans.py`, `stripes.py`, `bed.py`, `stalls.py`,
-`islands.py`, `patch.py`, `walks.py`, `fronts.py`, `strips.py`, `marks.py`, `abreast.py`, `ramps.py`, `middles.py`,
-`drape.py`, `stalls.py` without the heights, which only moves cars, `scripts/fixtures/bake.py` and `clear.py`, in this
-order. After a change to the freeway alone the second to the fifth and `clear.py` are enough, and after one to the
+`islands.py`, `patch.py`, `walks.py`, `shade.py`, `fronts.py`, `strips.py`, `walls.py`, `marks.py`, `abreast.py`, `ramps.py`,
+`middles.py`, `drape.py`, `stalls.py` without the heights, which only moves cars, `scripts/fixtures/bake.py` and
+`clear.py`, in this order. After a change to the freeway alone the second to the fifth and `clear.py` are enough, and after one to the
 ground also `creeks.py`, before the poles are baked. All of them can be run again, and so can `earth.py`, `settle.py` and
 `creeksigns.py`. How far a sidewalk really goes is settled in the game: `fit` in `pavement.ts` stops each one where the
 walk across from it begins, and paves small islands from curb to curb.

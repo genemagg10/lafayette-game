@@ -30,6 +30,7 @@ from shapely.ops import unary_union
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from medians import CURB, OX, OZ, SIDE, TILES  # noqa: E402
 from patch import WALK, Tile, area, parts  # noqa: E402
+from town import open_roof  # noqa: E402
 
 Image.MAX_IMAGE_PIXELS = None
 R = 0.25
@@ -344,10 +345,10 @@ def main(heights, *photos):
         if row['t'] in ('tertiary', 'residential', 'unclassified', 'service'):
             lanes.append(line)
     streets, ways = STRtree(axes), STRtree(lanes)
-    # Cars park under solar panels, where the scan saw no ground.
+    # Cars park under roofs on posts, where the scan saw no ground.
     decks = []
     for hall in json.loads((ROOT / 'public/data/halls.json').read_text()):
-        if hall['look'] == 'solar':
+        if open_roof(hall):
             decks += [translate(rotate(box(*w[:4]), -hall['yaw'], (0, 0), True), *hall['at']) for w in hall['wings']]
     decks = unary_union(decks).buffer(1)
 
