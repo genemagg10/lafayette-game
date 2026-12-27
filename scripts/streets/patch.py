@@ -23,6 +23,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from medians import CURB, OX, OZ, SEAM, SIDE, TILES, read, rings, write  # noqa: E402
 from ramps import Ramps, carve  # noqa: E402
 
+PLAIN = 128
+"""How light asphalt is that nobody has measured."""
 REACH = 2.4
 """Two edges closer together than twice this, in metres, with a street on one side and a ramp on the other, are one road."""
 WEDGE = 20
@@ -167,7 +169,11 @@ class Tile:
             if not (met := self.pinches()):
                 break
             self.shape(cut=unary_union([p.buffer(0.5, quad_segs=2) for p in met]))
+        # The mesher breaks on a point that comes twice in a row, too.
+        self.rings = [tuple(q[(r[0] != np.roll(r[0], -1, 0)).any(1)] for q in r) for r in self.rings]
         t, org = self.t, self.org
+        if not len(t['v']):
+            t.update(v=np.full((4, 2), -99.0), edge=np.zeros(4, int), curb=np.zeros(4, int), tone=np.full(4, PLAIN))
         rim, flags, curb = (np.concatenate(q) for q in zip(*self.rings))
         lens = np.array([len(c) for c, _, _ in self.rings])
         first = np.r_[0, np.cumsum(lens)[:-1]]

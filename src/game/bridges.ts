@@ -45,6 +45,8 @@ interface Street {
 const STREETS: Street[] = [
   // Hough Avenue
   { at: [301.1, -44.9, -0.121, -0.993], left: [[-7.5, -3.1], [5, -3.3]], right: [[-13.5, 5], [-8, 3.8], [-4, 3.1], [1.5, 3]], creek: [-11, 0.5, 11, -9.5], half: 7.5, rail: 'pipe' },
+  // The way from Mount Diablo Boulevard to the lot behind the creek
+  { at: [711, -361, 0, 1], left: [[-6.5, -4.3], [8, -4.3]], right: [[-8.5, 4.3], [6.5, 4.3]], creek: [-11, 3.5, 11, -2.3], half: 6, rail: 'beam' },
   // Moraga Boulevard
   { at: [1127.8, -330.7, -0.997, 0.074], left: [[-8.5, -6.3], [8.5, -6.3]], right: [[-8.5, 5], [8.5, 5]], creek: [-11, 1.5, 11, -2], half: 6.5, rail: 'beam' },
   // The way in to the Community Center

@@ -125,11 +125,17 @@ Nothing is taken from Google or Apple.
 38. **From tile to tile.** Along 660 m of the seams between two tiles the asphalt of one ended a few centimetres early,
     and the ground showed as a pale hairline right across the road. `seams.py` closes those cracks, gives both tiles the
     same points on their seam, and takes away the bump of up to 13 cm that many streets had there.
+39. **What the first survey left out.** It took a street for asphalt only where the scan showed enough of it, so 189 rows of
+    the map ran over bare ground. Looked at one by one, smooth and dark in the scan or gray on the photographs, about 135
+    of them are paved: Visitor Center Road at the reservoir with its loop, long drives in the hills, the lanes between the
+    apartments by the freeway, the lot of the glass offices, and one downtown behind a bridge of its own. `gaps.json`
+    holds their outlines, 55,000 m2, with their islands, curbs and stalls. `gaps.py` paves them, each as light or dark as
+    the scan shows it, and `middles.py` after it gives the narrow ones points along their middle.
 
 After any change to the streets run `below.py`, `barriers.py`, `spans.py`, `stripes.py`, `bed.py`, `stalls.py`,
-`islands.py`, `patch.py`, `walks.py`, `shade.py`, `fronts.py`, `strips.py`, `walls.py`, `verges.py`, `sidewalks.py`,
-`marks.py`, `abreast.py`, `twolane.py`, `ramps.py`, `middles.py`, `seams.py`, `drape.py`, `stalls.py` without the
-heights, which only moves cars, `scripts/fixtures/bake.py` and `clear.py`, in this order. After a change to the freeway alone the second to
+`islands.py`, `patch.py`, `walks.py`, `shade.py`, `gaps.py`, `fronts.py`, `strips.py`, `walls.py`, `verges.py`,
+`sidewalks.py`, `marks.py`, `abreast.py`, `twolane.py`, `ramps.py`, `middles.py`, `seams.py`, `drape.py`, `stalls.py`
+without the heights, which only moves cars, `scripts/fixtures/bake.py` and `clear.py`, in this order. After a change to the freeway alone the second to
 the fifth and `clear.py` are enough, and after one to the ground also `creeks.py`, before the poles are baked. All of
 them can be run again, and so can `earth.py`, `settle.py` and `creeksigns.py`. The color of the ground follows the edge
 of the asphalt, so where a street got narrower, `scripts/land/ground.py` belongs to it too. How far a sidewalk really
