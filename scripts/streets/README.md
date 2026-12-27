@@ -90,7 +90,8 @@ Nothing is taken from Google or Apple.
     together, 30 strips of sidewalk and lawn part them again, 3,300 m2, open where a driveway goes through.
 29. **Onto the ground.** The corners of the asphalt lie on the ground, but a crest between them came through it as a patch
     of grass, at 869 spots. `drape.py` puts another corner on each such crest, and points on the edges in between. It
-    does the same for the lines painted on the asphalt, and cuts off the 350 m of them that ran on over curbs and grass.
+    does the same for the lines painted on the asphalt, cuts off the 350 m of them that ran on over curbs and grass, and
+    moves a line that ran along a gutter onto the asphalt beside it, 400 m in 82 places.
 30. **Medians.** Many here are no wider than a person is long, and the first survey missed them, or took a median and the
     turn lane beside it for one wide island. In the scan they are a strip ten centimetres higher than the street.
     `strips.py` lays 29 of them between the curbs traced there, 1,800 m2, and paves 2,100 m2 of turn lanes beside them.
@@ -130,7 +131,9 @@ Nothing is taken from Google or Apple.
     of them are paved: Visitor Center Road at the reservoir with its loop, long drives in the hills, the lanes between the
     apartments by the freeway, the lot of the glass offices, and one downtown behind a bridge of its own. `gaps.json`
     holds their outlines, 55,000 m2, with their islands, curbs and stalls. `gaps.py` paves them, each as light or dark as
-    the scan shows it, and `middles.py` after it gives the narrow ones points along their middle.
+    the scan shows it, and `middles.py` after it gives the narrow ones points along their middle. One is younger than the
+    scan: the path that the city laid in 2025 between Springhill Elementary School and the lot at Briones, 8 feet wide,
+    with a fence along the road (`src/game/railfence.ts`). Its ends are known, and where it runs between them is a guess.
 40. **Side streets, as wide as they are.** Most of them run under trees. The first survey kept what it saw of them between
     the leaves, half the width or an edge with a bite out of it, and where it saw nothing it went by the line of the map,
     which in the hills lies up to 8 m beside the road. Both edges of all 160 km were measured again in the scan, metre by
@@ -166,14 +169,17 @@ Nothing is taken from Google or Apple.
     corner of the 3 m grid under a street or a lot to where the asphalt fits the scan best, all of them at once, 242,000
     of them by more than 5 cm and up to 1.1 m. Half of the asphalt is now less than 1.3 cm off the scan instead of 6,
     and 99% of it less than 18 cm instead of 37. Streets lean into their bends as they really do.
+46. **Out of the gutters.** Trees, signs and lamps were found to half a metre, and the edges of the streets were laid after
+    them, so 1,900 trunks stood with one foot in the gutter, and 87 signs and signals and 174 lamps in it. `aside.py` steps
+    each to the nearest place behind the curb, at most a metre and a half away.
 
 After any change to the streets run `below.py`, `barriers.py`, `spans.py`, `stripes.py`, `bed.py`, `stalls.py`,
 `islands.py`, `patch.py`, `walks.py`, `shade.py`, `gaps.py`, `sides.py`, `lines.py`, `fronts.py`, `strips.py`,
 `walls.py`, `verges.py`, `sidewalks.py`, `curbs.py`, `marks.py`, `abreast.py`, `twolane.py`, `level.py`,
 `creeks.py`, `ramps.py`, `slits.py`, `even.py`, `middles.py`, `seams.py`, `drape.py`, `stalls.py` without the
-heights, which only moves cars, `scraps.py`, `scripts/fixtures/bake.py` and `clear.py`, in this order. After a
-change to the freeway alone the second to the fifth and `clear.py` are enough, and after one to the ground alone
-`creeks.py` and what follows it. All of them can be run again, and so can `earth.py`, `settle.py` and
+heights, which only moves cars, `scraps.py`, `scripts/fixtures/bake.py`, `clear.py` and `aside.py`, in this order.
+After a change to the freeway alone the second to the fifth and the last two are enough, and after one to the ground
+alone `creeks.py` and what follows it. All of them can be run again, and so can `earth.py`, `settle.py` and
 `creeksigns.py`. The color of the ground follows the edge of the asphalt, so where a street got narrower,
 `scripts/land/ground.py` belongs to it too. How far a sidewalk really goes is settled in the game: `fit` in
 `pavement.ts` stops each one where the walk across from it begins, and paves small islands from curb to curb.

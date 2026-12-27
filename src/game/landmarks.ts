@@ -9,6 +9,7 @@ import {
   perpetuaCross, schoolPlay, shell, veteransHall, welcomeAcalanes, welcomeOakHill, welcomePleasantHill,
 } from './marks.ts'
 import { plazaPark, plazaRow } from './plaza.ts'
+import { pathFence } from './railfence.ts'
 import type { Site } from './site.ts'
 import { boulevard76, plazaChevron, stanleyShell, westChevron } from './stations.ts'
 import { parkTheater } from './theater.ts'
@@ -79,6 +80,7 @@ const LOOSE: { x: number; z: number; build: (site: Site) => void }[] = [
   { x: 2547.5, z: -1779, build: donsField },
   { x: -1560, z: 443, build: boatingCourt },
   { x: -1465, z: -140, build: communityGarden },
+  { x: 2128, z: -2162, build: pathFence },
 ]
 
 export function landmarkAt(x: number, z: number): Landmark | undefined {

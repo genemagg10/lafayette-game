@@ -14,6 +14,7 @@ python3 survey.py <map data> <work>         # finds the crowns
 python3 plant.py <work>                     # trees.lft: 85,914 trees in five bytes each, before the streets were measured
 python3 leaves.py <ez-tree textures> <work> # sprays of leaves, from single twigs
 python3 bake.py <ez-tree textures> <work>   # models.lft and the pictures
+python3 beyond.py <US Topo folder> <work>   # beyond.lft: the woods around the map
 ```
 
 `trees.lft` in the repository has been corrected in place since, so a fresh run loses that.
@@ -40,3 +41,7 @@ is a guess. The scan sees a tree by its top, and that can lean over a roof: `cle
 a house step out of it and dropped 15 that had no room, which leaves 85,903.
 `points.py` fetches the scan's points over any part of town.
 Anything else planted since 2018 is missing.
+
+The scan ends with the map, but the woods do not. `beyond.py` learns from the town what a crown looks like on the aerial
+photograph and looks for more out to 1.7 km past the edge: 75,000 trees in 23 KB. There a tree stands where leaves cover
+its eleven metres of ground, or 22 m further out, and its shape and size are those of some tree in town.

@@ -33,7 +33,7 @@ import { castGlow } from './people.ts'
 import { lookOften } from './mirror.ts'
 import { Picture, prefersMobile, type Quality } from './pipeline.ts'
 import { Meadow } from './meadow.ts'
-import { Forest, loadForest } from './forest.ts'
+import { Forest, loadBeyond, loadForest } from './forest.ts'
 import { Horizon, loadFarPhoto, loadHorizon } from './horizon.ts'
 import { streamSurfaces } from './cc0.ts'
 import { loadCover, loadGround } from './ground.ts'
@@ -381,7 +381,7 @@ export class Game {
       const roadway = await freeway
       if (roadway) await finish(this.world.openFreeway(roadway))
       const far = await hills
-      if (far) new Horizon(this.scene, far)
+      const country = far && new Horizon(this.scene, far)
       const trees = await woods
       if (trees) this.world.plant(new Forest(trees, height, (x, z) => this.world.creeks?.bank(x, z, 0.8) ?? [x, z]), this.quality)
       await land
@@ -512,6 +512,8 @@ export class Game {
       if (this.quality !== 'low') void loadGround(this.picture.renderer, base, 'full')
       void loadWear(base)
       void loadFarPhoto(this.picture.renderer, base)
+      const { forest } = this.world
+      if (country && forest) void loadBeyond(base).then((file) => this.world.chore(forest.surround(file, (x, z) => country.at(x, z)))).catch((err) => console.warn('the woods around the map are unavailable', err))
       for (const [car, kind, paint] of [[this.car, 'suv', 0x2f5a4d], [this.vintage, 'classic', 0x6fa9a0]] as const) {
         void loadCar(base, kind).then((model) => car.dress(kind, model, new THREE.Color(paint)), (err) => console.warn('car unavailable', err))
       }

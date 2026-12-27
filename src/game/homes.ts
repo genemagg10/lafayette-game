@@ -926,6 +926,32 @@ export class Homes {
     return new Frame().at(px, this.height.sample(px, pz), pz, Math.atan2(nx, nz))
   }
 
+  /**
+   * Where `count` carts wait for the truck, for the first house in a rectangle of town that has room for them: side by
+   * side along the edge of the street, across the driveway from the letterbox. Nowhere if nobody lives there.
+   */
+  carts(x0: number, z0: number, x1: number, z1: number, count: number): { x: number; z: number; facing: number }[] {
+    for (const home of this.within(x0, z0, x1, z1)) {
+      const drive = this.driveway(home)
+      if (!drive) continue
+      const { ax, az, bx, bz, w } = drive
+      const len = Math.hypot(bx - ax, bz - az)
+      const [dx, dz] = [(bx - ax) / len, (bz - az) / len]
+      const row: { x: number; z: number; facing: number }[] = []
+      for (let n = 0; n < count; n++) {
+        const side = w / 2 + 0.65 + n * 0.84
+        const [px, pz] = [bx + dz * side, bz - dx * side]
+        let d = -4
+        while (d < 4 && this.town.street(px + dx * d, pz + dz * d) === null) d += 0.2
+        const [x, z] = [px + dx * (d - 0.6), pz + dz * (d - 0.6)]
+        if (d === -4 || d >= 4 || this.touches(x, z, 0.4) || this.town.inCreek(x, z)) break
+        row.push({ x, z, facing: Math.atan2(dx, dz) })
+      }
+      if (row.length === count) return row
+    }
+    return []
+  }
+
   /** Give every house its number. The county's points lie within a few metres of the house they belong to. */
   address(doors: Doors[]): void {
     const nearest = new Map<Home, number>()
