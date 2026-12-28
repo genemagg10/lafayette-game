@@ -965,7 +965,7 @@ export class Traffic {
       if (now === 'go' || (now === 'slow' && ahead < 4 + nose * 2 + car.v * (nose ? 2 : 1.2))) continue
       clear = Math.min(clear, ahead + 5)
     }
-    // Stop signs stand to the right of the lane, level with the line.
+    // The place of a stop sign is in the middle of the lane, on the line.
     if (car.sign && car.sign !== car.halted) {
       const ahead = (car.sign.x - car.x) * fx + (car.sign.z - car.z) * fz
       if (ahead < -1 || ahead > 60) car.sign = null
@@ -987,9 +987,10 @@ export class Traffic {
     for (const sign of this.world.halts()) {
       if (Math.abs(sign.x - car.x) > 45 || Math.abs(sign.z - car.z) > 45 || sign.dx * fx + sign.dz * fz < 0.8) continue
       const ahead = (sign.x - car.x) * fx + (sign.z - car.z) * fz
-      const right = (sign.x - car.x) * -fz + (sign.z - car.z) * fx
-      if (ahead < 1.5 || ahead > least || right < 0.5 || right > 6.5) continue
-      least = ahead
+      const aside = Math.abs((sign.z - car.z) * fx - (sign.x - car.x) * fz)
+      // The street may bend on the way there.
+      if (ahead < 1.5 || ahead + aside > least || aside > 2.2 + ahead * 0.12) continue
+      least = ahead + aside
       best = sign
     }
     return best

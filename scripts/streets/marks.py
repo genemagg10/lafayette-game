@@ -33,7 +33,7 @@ from medians import OX, OZ, SIDE, TILES, read, write  # noqa: E402
 
 MARKS, TWO_LANE = (Path(__file__).with_name(f'{name}.json') for name in ('marks', 'twolane'))
 SYMBOLS = ['STOP', 'SLOW', 'SCHOOL', 'XING', 'PED', 'KEEP', 'CLEAR', 'SIGNAL', 'AHEAD', '25', '35', 'LEFT', 'RIGHT', 'AHEAD_ARROW', 'BIKE', 'ACCESS', 'MERGE',
-           'AHEAD_RIGHT', 'AHEAD_LEFT']
+           'AHEAD_RIGHT', 'AHEAD_LEFT', 'BUS', 'HUMP', 'MERGE_LEFT']
 """In the order of `src/game/paint.ts`."""
 TINTED = 32
 """Added to the number of a yellow symbol."""

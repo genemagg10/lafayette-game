@@ -179,18 +179,24 @@ Nothing is taken from Google or Apple.
     side, up to seven metres.
 47. **Corners and islands.** Where a sidewalk has the gray of the street, only its height tells them apart. With the
     heights of the scan lit from the side, a curb of 8 to 15 cm is a clear line. `corners.json` has the line, or the
-    outline, of 19 places where one ran through the middle of our asphalt, or where the asphalt went on behind ours,
+    outline, of 26 places where one ran through the middle of our asphalt, or where the asphalt went on behind ours,
     such as the corner by the BART lot. `corners.py` lays them.
 48. **Crosswalks from curb to curb.** They had been measured from their paint, which wears off at the ends, and stopped
-    2 to 4 m short of the curb or ran on over an island. `crosswalks.json` is the one list of them, 219: the style, the
+    2 to 4 m short of the curb or ran on over an island. `crosswalks.json` is the one list of them, 221: the style, the
     width and the middle line, each read again off the scan. `crosswalks.py` takes both sides of each to the curb by
     plain rules, lets the curb down there, with a yellow bumpy pad, and stops lane lines in front of it. Brick ones
     have no white lines, but for those of Golden Gate Way and 1st Street, and their bricks fill the corner where two
     of them meet, up to the curb.
 49. **Where cars stop.** The first survey put a stop sign on many roads that go straight on, and in a roundabout.
-    `stopsigns.json` says which of them nothing speaks for, neither paint nor the open map: 58 are gone. `halts.py`
-    then finds the stop line in front of each light and sign, or else the crosswalk, so that cars wait there and not on
-    it.
+    `stopsigns.json` says which of them nothing speaks for, neither paint nor the open map: 58 are gone. It also moves
+    16 to the lane that has the STOP on it and puts up 27 that were missing. `halts.py` then finds the stop line in
+    front of each light and sign, or else the crosswalk, so that cars wait there and not on it, and the lanes that each
+    sign speaks to, so that nobody stops for the sign of the next lane.
+50. **The words that were missing.** The first survey read what lies on the big roads. With all our paint taken away from
+    the scan, the bright spots that stay are what it missed. Read one by one they were some 160 words and arrows: the
+    yellow SLOW SCHOOL XING on both sides of the schools, SIGNAL AHEAD, KEEP CLEAR, and the STOP at the end of side
+    streets. 98 painted lines that had broken off for a metre or two go on again, and 22 stop lines that were a gutter
+    or the edge line of the road ahead are gone. All of it is in `marks.json`, so `marks.py` lays it.
 
 After any change to the streets run `below.py`, `barriers.py`, `spans.py`, `stripes.py`, `bed.py`, `stalls.py`,
 `islands.py`, `patch.py`, `walks.py`, `shade.py`, `gaps.py`, `sides.py`, `lines.py`, `fronts.py`, `strips.py`,

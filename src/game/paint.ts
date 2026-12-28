@@ -95,7 +95,7 @@ const FINE = 0.2
 /** No street is steeper than this from side to side. */
 const SLOPE = 0.3
 
-export const SYMBOLS = ['STOP', 'SLOW', 'SCHOOL', 'XING', 'PED', 'KEEP', 'CLEAR', 'SIGNAL', 'AHEAD', '25', '35', 'LEFT', 'RIGHT', 'AHEAD_ARROW', 'BIKE', 'ACCESS', 'MERGE', 'AHEAD_RIGHT', 'AHEAD_LEFT', 'BUS'] as const
+export const SYMBOLS = ['STOP', 'SLOW', 'SCHOOL', 'XING', 'PED', 'KEEP', 'CLEAR', 'SIGNAL', 'AHEAD', '25', '35', 'LEFT', 'RIGHT', 'AHEAD_ARROW', 'BIKE', 'ACCESS', 'MERGE', 'AHEAD_RIGHT', 'AHEAD_LEFT', 'BUS', 'HUMP', 'MERGE_LEFT'] as const
 
 export class Coat {
   readonly position: number[] = []
@@ -429,6 +429,8 @@ const SHAPES: Partial<Record<(typeof SYMBOLS)[number], Draw>> = {
   RIGHT: poly(ARROWS.RIGHT!),
   AHEAD_ARROW: poly(ARROWS.AHEAD_ARROW!),
   MERGE: poly(ARROWS.MERGE!),
+  MERGE_LEFT: poly(ARROWS.MERGE!.map((v, k) => (k % 2 ? v : 128 - v))),
+  HUMP: poly([4, 252, 64, 4, 124, 252]),
   AHEAD_RIGHT: poly(ARROWS.AHEAD_RIGHT!),
   AHEAD_LEFT: poly(ARROWS.AHEAD_LEFT!),
   BIKE: (g) => {
