@@ -18,7 +18,7 @@ export interface PostsFile {
   names: string[]
   /** Pole x and z, the way its traffic runs, metres of arm, lanes, stop line x and z, street ahead, junction, and 1 for whoever goes second. */
   signals: number[][]
-  /** x, z, the way its traffic runs, that street, street ahead, and how many metres farther on its traffic stops. */
+  /** x, z, the way its traffic runs, that street, street ahead, how many metres farther on its traffic stops, and how far to the left each of its lanes is. */
   stops: number[][]
   /** x, z, the way the first street runs, both streets. */
   corners: number[][]
@@ -239,15 +239,15 @@ export class Posts {
   brooks: THREE.Object3D | null = null
   /** Every street lamp, with the ones on top of signal poles. */
   readonly lamps: Lamp[]
-  /** Where traffic stops for a sign, and the way it is going. */
+  /** Where traffic stops for a sign, in the middle of its lane, and the way it is going. */
   readonly stops: { x: number; z: number; dx: number; dz: number }[]
   private readonly cells = new Map<string, { x: number; z: number; y: number; r: number }[]>()
 
   constructor(file: PostsFile, height: Heightfield) {
     this.lamps = file.lamps.map(([x, z, h, kind]) => ({ x, z, heading: (h * Math.PI) / 180, acorn: kind === 1, hung: kind === 2, heads: kind > 2 ? kind - 2 : 0 }))
-    this.stops = file.stops.map(([x, z, h, , , far = 0]) => {
+    this.stops = file.stops.flatMap(([x, z, h, , , far = 0, ...lanes]) => {
       const [dx, dz] = bearing(h)
-      return { x: x + dx * far, z: z + dz * far, dx, dz }
+      return lanes.map((left) => ({ x: x + dx * far + dz * left, z: z + dz * far - dx * left, dx, dz }))
     })
     for (const [x, z, h, , , bx, bz, , junction, second] of file.signals) {
       const [dx, dz] = bearing(h)

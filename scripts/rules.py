@@ -12,8 +12,8 @@ no sense. These are the things that anybody walking down the street would notice
     4. A crosswalk goes from curb to curb, or to the next crosswalk or a path.
     5. A stop line lies across its own lane and no other, on the asphalt and in front of the crosswalk.
     6. Words and arrows lie on the asphalt, clear of crosswalks, stop lines and each other.
-    7. Lane lines stop at a crosswalk.
-    8. Cars stop at the stop line of a light or a stop sign, or short of the crosswalk.
+    7. Lane lines stop at a crosswalk, and do not break off for a metre or two anywhere else.
+    8. Cars stop at the stop line of a light or a stop sign, or short of the crosswalk, and every sign on a street has traffic.
 
 It ends with an error if a rule is broken in a place that is not in `KNOWN`.
 """
@@ -31,8 +31,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'scripts/streets'), str(ROOT / 'scripts')]
 import town  # noqa: E402
 from aside import CURB, OFF, Rim, Traffic  # noqa: E402
-from clear import TRUNK, along, guess  # noqa: E402
-from halts import Street, way  # noqa: E402
+from clear import TRUNK  # noqa: E402
+from halts import Street, lanes, way  # noqa: E402
 from medians import TILES  # noqa: E402
 from patch import Tile  # noqa: E402
 from ramps import Ramps  # noqa: E402
@@ -50,30 +50,22 @@ KNOWN = {
     (4, 1636.0, 490.2): 'the trail goes on from here',
     (4, 2182.8, 923.4): 'the end of a drive',
     (5, 1287.6, -600.4): 'the way into a lot runs beside it',
+    (5, -856.1, -83.5): 'a drive joins the road right behind it',
+    (7, 757.9, -226.1): 'the walkway beside 1st Street is not drawn yet',
+    (7, 77.8, 1657.1): 'the asphalt goes on beside this line',
+    (8, -198.7, -308.3): 'the way out of a lot, where no traffic runs',
 }
 """Places that break a rule and are left alone: the rule, x and z, and why."""
 LOW = 4.5
 """Metres over a street that a wire has to leave."""
 EDGE = 0.15
 """Metres that anything may be over the edge of the asphalt: no survey is better than that."""
+CHINK = 2.5
+"""Metres. A shorter break in a painted line is none."""
+SOLID = 0, 1, 2, 10
+"""The styles of the lines that have no gaps of their own."""
 FLAT = 0.64
 """The cosine between a lane and a stop line from which on the lane does not cross it but runs along it."""
-
-
-def lanes():
-    """A place every metre on each lane that the traffic drives, and the way it goes there."""
-    for row in town.roads():
-        if row['path'] or len(row['p']) < 2 or along(row['p'])[0] < 12:
-            continue
-        length, at = along(row['p'])
-        ways = 2 if row.get('o') else 4
-        offs = np.array(row['l'], float).reshape(ways, -1) / 10 if 'l' in row else np.repeat(np.array(guess(row), float)[:, None], 2, 1)
-        d = np.append(np.arange(offs.shape[1] - 1) * 10.0, length)
-        s = np.arange(0, length, 1.0)
-        spot, right = at(s)
-        for way_, off in enumerate(offs):
-            side = 1 if way_ < 2 else -1
-            yield spot + right * (np.interp(s, d, off) * side)[:, None], np.column_stack([right[:, 1], -right[:, 0]]) * side
 
 
 class Town:
@@ -159,6 +151,13 @@ def held(all_):
             yield 3, (x, z), 'a stay hangs low over the asphalt'
 
 
+def tips(line):
+    """Both ends of a line, and the way it would go on from there."""
+    for s, back in ((0, min(3, line.length)), (line.length, max(line.length - 3, 0))):
+        a, b = (np.array(line.interpolate(v).coords[0]) for v in (s, back))
+        yield a, (a - b) / np.hypot(*(a - b))
+
+
 def painted(all_):
     """Rules 4 to 7."""
     for k, (_, a, b) in enumerate(all_.walks):
@@ -210,6 +209,17 @@ def painted(all_):
         inside = sum(line.intersection(all_.shapes[k].buffer(-0.1)).length for k in all_.across.query(line))
         if inside > 0.4:
             yield 7, line.interpolate(0.5, normalized=True).coords[0], f'{inside:.1f} m of a line in a crosswalk'
+    ends = [(kind in (0, 10), *end) for kind, line in all_.lines if kind in SOLID and line.length > 3 for end in tips(line)]
+    at, goes = (np.array([end[k] for end in ends]) for k in (1, 2))
+    every = STRtree([line for _, line in all_.lines])
+    for i, j in cKDTree(at).query_pairs(CHINK):
+        way = at[j] - at[i]
+        far = np.hypot(*way)
+        if far > 0.3 and ends[i][0] == ends[j][0] and goes[i] @ way > 0.96 * far and goes[j] @ way < -0.96 * far:
+            gap = LineString([at[i], at[j]])
+            closed = len(every.query(gap.centroid, 'dwithin', distance=0.25))
+            if not closed and not any(len(tree.query(gap, 'dwithin', distance=0.3)) for tree in (all_.across, bars)):
+                yield 7, gap.centroid.coords[0], f'{far:.1f} m missing in a line'
 
 
 def halting(_):
@@ -223,6 +233,8 @@ def halting(_):
             far = street.ahead(at, d, across)
             if far is not None and abs(far) > 0.5:
                 yield 8, at, f'traffic stops {abs(far):.1f} m ' + ('past' if far < 0 else 'short of') + ' its line'
+            if name == 'stops' and len(row) < 7 and row[3] >= 0:
+                yield 8, at, 'a stop sign that nobody drives up to'
 
 
 def main():
