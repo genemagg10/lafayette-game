@@ -19,7 +19,7 @@ export class Horizon {
   private peak: Mesh
   private readonly cards: InstancedMesh
   private readonly height: Heightfield
-  private readonly group: Group
+  readonly group: Group
 
   constructor(scene: Scene, height: Heightfield, oak: CanvasTexture) {
     // Fallback cone until the DEM mesh arrives. Broad and low, past the

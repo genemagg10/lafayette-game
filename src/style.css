@@ -874,6 +874,36 @@ body:has(#cast:not([hidden])) #touch { display: none !important; }
 #wheel button[data-travel="bike"] { left: 0; bottom: 28px; }
 #wheel button[data-travel="walk"] { left: 0; top: 46px; }
 
+#maps-attrib {
+  position: fixed; right: max(0.6rem, env(safe-area-inset-right));
+  bottom: max(0.35rem, env(safe-area-inset-bottom));
+  z-index: 6; display: flex; align-items: center; gap: 0.45rem;
+  max-width: min(42rem, 72vw); padding: 0.25rem 0.45rem;
+  background: rgba(255, 255, 255, 0.88); border-radius: 6px;
+  color: #1c2430; font-size: 0.68rem; line-height: 1.25; pointer-events: none;
+}
+#maps-attrib[hidden] { display: none; }
+#maps-attrib img { height: 18px; width: auto; display: block; }
+
+@media (max-height: 480px) {
+  #title {
+    justify-content: flex-start;
+    align-items: stretch;
+    overflow: auto;
+    padding: max(0.45rem, env(safe-area-inset-top)) max(0.7rem, env(safe-area-inset-right)) max(0.45rem, env(safe-area-inset-bottom)) max(0.7rem, env(safe-area-inset-left));
+  }
+  #title h1 { font-size: 1.85rem; line-height: 1; }
+  #title .card {
+    max-width: none;
+    max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 0.9rem);
+    overflow: auto;
+    padding: 0.7rem 0.85rem 0.65rem;
+  }
+  #title .lede { font-size: 0.88rem; margin: 0.3rem 0 0.45rem; }
+  #title .facts { margin-top: 0.35rem; }
+  #title .credit { margin-top: 0.4rem; }
+}
+
 @media (max-width: 800px) {
   #map { grid-template-columns: 1fr; grid-template-rows: 1fr auto; }
   .map-side { padding-bottom: 1rem; }

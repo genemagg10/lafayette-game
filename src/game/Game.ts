@@ -20,6 +20,7 @@ import { Horizon } from './horizon.ts'
 import { loadDiablo } from './diablo.ts'
 import { dressCc0Props, loadCc0Maps, loadHdri } from './cc0.ts'
 import { buildFreeway } from './freeway.ts'
+import { PhotorealTown } from './photoreal.ts'
 import { dressLandmarks } from './landmarks.ts'
 import { Wildlife } from './wildlife.ts'
 import { addBanners } from './banners.ts'
@@ -175,6 +176,8 @@ export class Game {
   private townClock: THREE.Group | null = null
   private clock = new THREE.Vector3()
   private hoof = 0
+  private photoreal: PhotorealTown | null = null
+  private freeway: THREE.Group | null = null
   private traffic!: Traffic
   private collect!: Collectibles
   private discover!: Discover
@@ -350,7 +353,8 @@ export class Game {
       this.world = new World(this.scene, meta, height, roads, water, tileset, textures, base)
       if (cc0) this.world.applyCc0(cc0)
       this.world.setStorefronts(storefronts)
-      this.scene.add(buildFreeway(BART_MEDIAN, (x, z) => height.sample(x, z)))
+      this.freeway = buildFreeway(BART_MEDIAN, (x, z) => height.sample(x, z))
+      this.scene.add(this.freeway)
       void dressCc0Props(this.scene, base, (x, z) => height.sample(x, z))
       if (this.quality === 'high') {
         const hdri = await loadHdri(base)
@@ -363,6 +367,24 @@ export class Game {
       this.horizon = new Horizon(this.scene, height, textures.oak)
       const diablo = await loadDiablo(base)
       if (diablo) this.horizon.useDiablo(diablo)
+      if (this.picture.renderer) {
+        this.photoreal = new PhotorealTown(this.scene, this.camera, this.picture.renderer, base)
+        const spawnY = height.sample(meta.spawn.x, meta.spawn.z)
+        if ((import.meta.env.VITE_GOOGLE_MAPS_KEY ?? '').trim()) this.hud.loading('Looking up the real town…')
+        const photoreal = await this.photoreal.start(this.quality, () => {
+          this.world.root.visible = false
+          if (this.freeway) this.freeway.visible = false
+          this.horizon.group.visible = false
+          this.meadow.setVisible(false)
+        })
+        if (photoreal) {
+          this.world.photorealGround = (x, z, refY) => this.photoreal?.ground(x, z, refY) ?? null
+          this.photoreal.update(spawnY)
+        } else {
+          this.photoreal = null
+          this.hud.loading('Streaming downtown tiles…')
+        }
+      }
       dressLandmarks(this.scene, height)
       this.wildlife = new Wildlife(this.scene)
       this.wildlife.onHonk = () => this.audio.honkGoose()
@@ -655,6 +677,9 @@ export class Game {
     const streamZ = this.mode === 'title' ? this.camera.position.z : memory && portals ? portals.holdZ : pos.z
     const airborne = this.mode === 'title' || this.ride === 'heli' || this.walker.flying
     this.world.update(streamX, streamZ, airborne, this.camera, this.atmo.time)
+    if (this.photoreal?.active && this.meta) {
+      this.photoreal.update(this.world.height.sample(this.meta.spawn.x, this.meta.spawn.z))
+    }
     if (this.mode === 'play') this.traffic.update(dt, this.atmo.time, pos.x, pos.z, this.world)
     if (this.mode === 'title' && !this.picking) {
       this.milo.group.visible = false

@@ -73,6 +73,13 @@ function palette(season: Season, kind: 'blade' | 'flower', n: number): number {
  */
 export class Meadow {
   season: Season = 'summer'
+
+  setVisible(on: boolean): void {
+    this.blades.visible = on
+    this.flowers.visible = on
+    this.carpet.visible = on
+    this.tufts.visible = on
+  }
   private quality: 'low' | 'medium' | 'high'
   private dirty = true
   private cool = 0

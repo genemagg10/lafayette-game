@@ -354,9 +354,13 @@ export class World {
 
   /** Flat floor while a memory portal has moved the walker off the heightfield. */
   memoryFloor: number | null = null
+  /** Photoreal ground, when the Google tiles are covering the town. */
+  photorealGround: ((x: number, z: number, refY: number | null) => number | null) | null = null
 
   surface(x: number, z: number, refY: number | null): number {
     if (this.memoryFloor !== null) return this.memoryFloor
+    const tiled = this.photorealGround?.(x, z, refY)
+    if (tiled != null) return tiled
     const ground = this.height.sample(x, z)
     let best = ground
     let bestScore = 0

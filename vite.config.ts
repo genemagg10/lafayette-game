@@ -8,7 +8,7 @@ export default defineConfig({
     alias: [
       { find: 'three/webgpu', replacement: 'three/src/Three.WebGPU.js' },
       { find: 'three/tsl', replacement: 'three/src/nodes/TSL.js' },
-      { find: /^three$/, replacement: 'three/src/Three.WebGPU.js' },
+      { find: /^three$/, replacement: '/src/three-webgpu-shim.js' },
     ],
   },
   plugins: [

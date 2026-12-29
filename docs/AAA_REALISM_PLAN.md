@@ -157,6 +157,22 @@ Weight: local recognition first, AAA feel second. Real data where the license al
 
 No keys or tokens belong in this repo.
 
+## Photoreal mode
+
+Gene picked both paths. The hand-built town stays the automatic fallback. Photoreal mode loads Google Photorealistic 3D Tiles from `https://tile.googleapis.com/v1/3dtiles/root.json` through `3d-tiles-renderer`, on WebGPU with the existing WebGL2 fallback.
+
+The key is read only from `import.meta.env.VITE_GOOGLE_MAPS_KEY` at build time. It is never committed. Gene creates a key restricted by HTTP referrer and adds it when he builds. If the key is missing, the root tileset fails, the first ground tile does not arrive, quality is Soft, or the device reports 2 GB of memory or less, the game stays on the hand-built town and says nothing about the miss.
+
+Tiles are recentered on the baked map origin (37.888 N, 122.125 W) and rotated so east and south match the town frame. Downtown play still starts on the Plaza and Mt. Diablo Boulevard, about 37.8858 N, 122.1186 W. After the first ground hit, the tileset is shifted vertically so the boulevard matches the heightfield. Walking uses a downward ray against the tiles, and falls back to the heightfield if a ray misses. When the tiles are covering the town, the hand-built terrain, roads, buildings, freeway dressing, meadow, and Diablo horizon hide. Characters, geese, landmarks, sky, sun, fog, and the filmic grade stay.
+
+Phone tiers use a higher error target and a smaller tile cache. Tiles fade in as they stream. The loading line says the real town is being looked up. The Google Maps logo and the copyright strings collected from visible tiles stay on screen while photoreal mode is active. Tiles are not written to offline storage. The browser may keep them only as the response Cache-Control headers allow.
+
+A build without the key is the fallback town. To build with photoreal mode:
+
+```bash
+VITE_GOOGLE_MAPS_KEY=your-referrer-restricted-key npm run build
+```
+
 ## Vertical slice success
 
 A Lafayette local walks Mt. Diablo Boulevard at golden hour, sees Diablo, the Plaza, the marquee, and the library, hears the town, and can hand the iPad to an 8-year-old without a fail state. Desktop Vivid should look like a small AAA diorama. The phone should still ramble.
