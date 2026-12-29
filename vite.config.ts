@@ -1,5 +1,8 @@
 import { unlinkSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
+
+const threeShim = fileURLToPath(new URL('./src/three-webgpu-shim.js', import.meta.url))
 
 export default defineConfig({
   // Relative so a dist folder works at a domain root and under /lafayette-game/.
@@ -8,7 +11,7 @@ export default defineConfig({
     alias: [
       { find: 'three/webgpu', replacement: 'three/src/Three.WebGPU.js' },
       { find: 'three/tsl', replacement: 'three/src/nodes/TSL.js' },
-      { find: /^three$/, replacement: '/src/three-webgpu-shim.js' },
+      { find: /^three$/, replacement: threeShim },
     ],
   },
   plugins: [

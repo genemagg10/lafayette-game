@@ -153,7 +153,7 @@ Weight: local recognition first, AAA feel second. Real data where the license al
 | NAIP | future roof/ground reference | public domain |
 | Meta/WRI canopy | future trees | CC BY 4.0 |
 | Mapillary | future street reference | CC BY-SA 4.0 |
-| Google Maps / Street View / 3D Tiles | not in the playable build | key, billing, ToS |
+| Google Photorealistic 3D Tiles | optional photoreal mode when a referrer-restricted key is baked in | Google Maps Platform terms; logo and tile copyright stay on screen |
 
 No keys or tokens belong in this repo.
 
